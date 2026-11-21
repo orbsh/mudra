@@ -770,18 +770,22 @@ pub struct MudraStore {
 
 #[cfg(feature = "engine")]
 impl MudraStore {
-    pub fn open(path: &Path) -> fjall::Result<Self> {
-        let store = FjallStore::open(path, "mudra")?;
+    /// Open every collection: `Collection::open` is the only entry point now —
+    /// it attaches the declaration to the store's meta row (okm ADR-0074), so
+    /// the assembly is fallible even when the engine opened.
+    pub fn open(path: &Path) -> StoreResult<Self> {
+        let store = FjallStore::open(path, "mudra")
+            .map_err(|e| StoreError::Engine(format!("fjall open: {e}")))?;
         Ok(Self {
-            tags: Collection::new(store.clone()),
-            pages: Collection::new(store.clone()),
-            page_tags: Collection::new(store.clone()),
-            instances: Collection::new(store.clone()),
-            site_widths: Collection::new(store.clone()),
-            state: Collection::new(store.clone()),
-            history: Collection::new(store.clone()),
-            events: Collection::new(store.clone()),
-            hooks: Collection::new(store.clone()),
+            tags: Collection::open(store.clone())?,
+            pages: Collection::open(store.clone())?,
+            page_tags: Collection::open(store.clone())?,
+            instances: Collection::open(store.clone())?,
+            site_widths: Collection::open(store.clone())?,
+            state: Collection::open(store.clone())?,
+            history: Collection::open(store.clone())?,
+            events: Collection::open(store.clone())?,
+            hooks: Collection::open(store.clone())?,
             db: store,
             history_index: std::cell::RefCell::new(HistoryIndex::default()),
             history_index_built: std::cell::Cell::new(false),

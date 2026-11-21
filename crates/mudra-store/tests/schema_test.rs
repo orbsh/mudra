@@ -99,6 +99,18 @@ fn page_by_target_reverse_lookup() {
 }
 
 #[test]
+fn absent_row_reads_as_ok_none_not_an_error() {
+    // Contract: absence is an ANSWER, not a failure (okm get_row ->
+    // Result<Option<R>>). A key that was never written reads back
+    // `Ok(None)`; only an engine refusal is an `Err`. The store's read
+    // verbs inherit this: they map `None` to their own empty answer.
+    let (_d, s) = open_tmp();
+    let missing = s.pages.get_row(&PageKey { id: 9_999_999 }).unwrap();
+    assert!(missing.is_none());
+    assert!(s.site_width("never-written.test").unwrap().is_none());
+}
+
+#[test]
 fn page_children_subtree() {
     // Contract: by_parent carries the CDP openerId subtree.
     let (_d, s) = open_tmp();
