@@ -349,9 +349,12 @@
   }
 
   // Order: the row that starts with what you typed (if any), then the typed text
-  // itself, then everything else in the order it came back. `bare` is the url
-  // without its scheme — nobody types `https://`, and the typed text is compared
-  // against the part a person would actually type.
+  // itself, then everything else in the order it came back. `bare` is the url as
+  // a person would type it — no scheme, no `www.` — so `xinminghui` matches
+  // `www.xinminghui.com/` and not only the rows that happen to start with it.
+  const bareAddr = (u) => String(u || "")
+    .replace(/^[a-z][a-z0-9+.-]*:\/\//i, "")
+    .replace(/^www\./i, "");
   function addressRows(typed, rows) {
     const q = typed ? typed.label.trim().toLowerCase() : "";
     const lead = q ? rows.find((r) => String(r.bare || "").toLowerCase().startsWith(q)) : null;
@@ -369,7 +372,7 @@
           .filter((p) => !s || (p.title + " " + p.url + " " + p.ctx).toLowerCase().includes(s))
           .map((p) => ({
             label: `[${p.ctx}] ${p.title.slice(0, 60)}`, value: p.id, kind: "page",
-            bare: String(p.url || "").replace(/^[a-z][a-z0-9+.-]*:\/\//i, ""),
+            bare: bareAddr(p.url),
           }))
       : [];
     // Paint on the keystroke, but only rows that belong to THIS query: a
@@ -399,7 +402,7 @@
         .filter((h) => !livePages.some((p) => p.url === h.url)) // a live page wins over its history row
         .map((h) => ({
           label: h.url, desc: h.title, value: h.url, kind: "url",
-          bare: String(h.url || "").replace(/^[a-z][a-z0-9+.-]*:\/\//i, ""),
+          bare: bareAddr(h.url),
         }));
       rememberAnswer(s, hist);
       cmdApi.setItems([...addressRows(typed, [...pageC, ...hist])]);
