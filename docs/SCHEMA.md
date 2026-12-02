@@ -165,17 +165,28 @@ index bodies and no 12-byte ones. The reverse read above is a lead face
   History is panel-invisible; the open verb's own notification already
   rides along.
 - consumption: `POST /history {query, limit}` → `MudraStore::history_search`,
-  the address bar's four-leg ranking fused with RRF (equal weight, k=60):
-  1. the addressing text's BM25 — the query's tokens contained in the
-     scheme-stripped address or the title. The URL's noise is controlled
-     HERE, in scoring, not by holding the URL out of recall: idf gives what
-     every address shares (a scheme, a common host) almost no weight, and
-     the scheme is not part of the addressing text at all;
-  2. subsequence similarity (`sim_score`) over the same two halves — the
+  the address bar's layered ranking (2026-12-02; it was four legs fused with
+  RRF before, which compared leg *positions* and threw the relevance score
+  away — a typed site name lost to a page that repeated the token in its
+  path). A layer is a claim about what was typed, strongest first:
+  0. the query names the row's SITE — the registrable host label, matched as
+     the same word, its prefix, or (for a two/three-letter query only) its
+     letters in order: `xinminghui` → `xinminghui.com`, `gh` → `github`;
+  1. the query names another label of the host (`news.ycombinator.com`
+     answers to "news") — weaker, which is what keeps a github-hosted page
+     starting with "rust" below `rust-lang.org`;
+  2. the addressing text's BM25 — the query's tokens contained in the
+     scheme-stripped address or the title. Here BM25 decides *membership*,
+     not order. The URL's noise is controlled in the score, not by holding
+     the URL out of recall: idf gives what every address shares almost no
+     weight, and the scheme is not part of the addressing text at all;
+  3. subsequence similarity (`sim_score`) over the same two halves — the
      query whose letters are in an address but not contiguous ("ghb" →
-     github);
-  3. visits and 4. recency. These two order the recalled set; they never
-     put a row into it.
+     github).
+  Inside 0/1: the site you open most (its busiest page) first, then the
+  site's root (fewest host labels, fewest path segments), then that row's
+  opens. Inside 2/3: visits, then recency, then the shorter address. Visits
+  and recency never put a row into the list; they order it.
   Recall is a pass over every row, and that pass is also the census: N, df and
   avgdl are the corpus's own numbers, not a counter stand-in or an average
   over the recalled set. Leg 2 is what forces it — a subsequence is not a
@@ -201,12 +212,12 @@ index bodies and no 12-byte ones. The reverse read above is a lead face
   without changing a score: a row's 128-bit char mask rejects it before
   either half is read (a row missing one query character can hold neither the
   token nor the subsequence), an ASCII query over an ASCII row runs on bytes
-  and stops once every query character is placed, and each leg hands the
-  fusion at most `LEG_DEPTH` (1024) ranks, selected rather than sorted.
+  and stops once every query character is placed, and the token half hands
+  back at most `LEG_DEPTH` (1024) rows — it is only a membership set now,
+  selected rather than sorted, and the site layer needs no recall at all.
   If the log ever grows enough to hurt, an index comes back in front of the
   pass as a pruner — never as the definition of recall.
-  A row absent from a leg collects nothing from it, so an address matching
-  neither recall leg never appears for a non-empty query however often it
+  A row no layer claims never appears for a non-empty query however often it
   was opened. The empty query is not a search at all: it answers the most
   recently opened rows, newest first, from a bounded heap over the corpus —
   the bar's first state asks "where was I", not "what matches". No

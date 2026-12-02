@@ -220,12 +220,26 @@ scoring (2026-10-14):
 - **Recall**: token substring **containment** with *no length floor* (a two-letter
   fragment is a token like any other) ∪ **subsequence** (`ghb` → github; `ycombinat` →
   news.ycombinator.com, matched mid-address).
-- **Score**: BM25 over the addressing text (URL noise absorbed by idf, not by excluding
-  URLs from recall) + visit count + recency → four equal-weight RRF legs. The scan that
-  recalls is also the census, so the BM25 statistics are exact.
-- Addresses hit by neither recall leg never appear under a non-empty query, however often
-  they were visited. The empty query is not a search: it answers the most recently opened
-  rows, newest first (the bar opens on an empty line and asks "where was I").
+- **Order: layers, not weights** (2026-12-02). Four legs fused with reciprocal-rank
+  fusion — text, fuzzy, visits, recency, equal weight, k=60 — was replaced. RRF compares
+  leg *positions* and throws the relevance score away, so `xinminghui` returned the
+  mattermost page that repeats the token in its path (text rank 0, 145 opens) above the
+  shop's own root (text rank 132, 26 opens); and lowering the popularity weights made it
+  worse, not better (`gh` then led with ghostty, 2 opens, over github, 1412). What the
+  query claims now decides, in this order:
+  0. it names the row's **site** — same label, its prefix, or (two/three letters only)
+     its letters in order: `xinminghui` → `xinminghui.com`, `gh` → `github`;
+  1. it names **another label of the host** (`news.ycombinator.com` answers to "news");
+  2. the query's **tokens are contained** in the address or the title (BM25 decides
+     membership here, not order);
+  3. the query's **letters are in order** in one of them (`ghb`).
+  Inside layer 0/1 the site you open most leads (its busiest page), then its root (fewest
+  host labels, fewest path segments), then that row's opens; inside 2/3 it is opens, then
+  recency, then the shorter address. A site name means the site, not the deepest page of
+  it — `xinminghui` returns `www.xinminghui.com/` first, whatever the counts elsewhere.
+- Addresses that no layer claims never appear under a non-empty query, however often they
+  were visited. The empty query is not a search: it answers the most recently opened rows,
+  newest first (the bar opens on an empty line and asks "where was I").
 - `by_addr` / `by_title` are retired: a subsequence has no index to answer from, so recall
   is one full pass, and the index lost its pruning target. The pass runs over a resident
   corpus (`HistoryIndex`, folded addressing text, kept in step by the two write paths), not
