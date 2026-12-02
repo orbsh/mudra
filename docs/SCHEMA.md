@@ -169,24 +169,38 @@ index bodies and no 12-byte ones. The reverse read above is a lead face
   RRF before, which compared leg *positions* and threw the relevance score
   away — a typed site name lost to a page that repeated the token in its
   path). A layer is a claim about what was typed, strongest first:
-  0. the query names the row's SITE — the registrable host label, matched as
-     the same word, its prefix, or (for a two/three-letter query only) its
-     letters in order: `xinminghui` → `xinminghui.com`, `gh` → `github`;
-  1. the query names another label of the host (`news.ycombinator.com`
-     answers to "news") — weaker, which is what keeps a github-hosted page
-     starting with "rust" below `rust-lang.org`;
-  2. the addressing text's BM25 — the query's tokens contained in the
+  0. a host label IS the query — the most literal claim: `sap` →
+     `sap.xinminghui.com`, `news` → `news.ycombinator.com`, `xinminghui` →
+     `xinminghui.com`;
+  1. the SITE's name starts like the query — a prefix of the registrable host
+     label, or (for a two/three-letter query only) its letters in order:
+     `xinminghui` → `xinminghui.com`, `gh` → `github`;
+  2. a SUBDOMAIN's name starts like it (`news.ycombinator.com`,
+     `rustpython.github.io`) — weaker, which is what keeps a github-hosted
+     page below `rust-lang.org`;
+  3. the addressing text's BM25 — the query's tokens contained in the
      scheme-stripped address or the title. Here BM25 decides *membership*,
      not order. The URL's noise is controlled in the score, not by holding
      the URL out of recall: idf gives what every address shares almost no
      weight, and the scheme is not part of the addressing text at all;
-  3. subsequence similarity (`sim_score`) over the same two halves — the
+  4. subsequence similarity (`sim_score`) over the same two halves — the
      query whose letters are in an address but not contiguous ("ghb" →
      github).
-  Inside 0/1: the site you open most (its busiest page) first, then the
-  site's root (fewest host labels, fewest path segments), then that row's
-  opens. Inside 2/3: visits, then recency, then the shorter address. Visits
-  and recency never put a row into the list; they order it.
+  The name is found by splitting the host on dots, not by consulting a list of
+  endings: the suffix's last label can be anything (`.com`, `.top`, or the one
+  letter of a house LAN like `gitea.s`), so the name is the label left of it —
+  `gitea.s` → gitea, `sap.xinminghui.com` → xinminghui. The one structure kept
+  is the compound suffix (`.com.cn`, `.co.uk`), where the last two labels are one
+  suffix; its middle label is a closed vocabulary, not an ending. A port is not
+  part of the name (`localhost:9001` is the host `localhost`), and a path is
+  compared by segment count, so a host's `/` sorts before its `/ai`.
+  Inside 0-2: the unit you open most first (its busiest page) — the HOST when
+  the query named a subdomain, or the site's other traffic would answer for
+  `sap`; the SITE when it named the site — then that unit's root (fewest host
+  labels, fewest path segments), then that row's opens. Inside 3/4: visits,
+  then recency, then the shorter address. Visits and recency never put a row
+  into the list; they order it. A trailing dot is where the name ends, not
+  part of it: `sap.` and `sap` are one query.
   Recall is a pass over every row, and that pass is also the census: N, df and
   avgdl are the corpus's own numbers, not a counter stand-in or an average
   over the recalled set. Leg 2 is what forces it — a subsequence is not a

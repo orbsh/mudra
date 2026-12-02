@@ -227,16 +227,27 @@ scoring (2026-10-14):
   shop's own root (text rank 132, 26 opens); and lowering the popularity weights made it
   worse, not better (`gh` then led with ghostty, 2 opens, over github, 1412). What the
   query claims now decides, in this order:
-  0. it names the row's **site** — same label, its prefix, or (two/three letters only)
-     its letters in order: `xinminghui` → `xinminghui.com`, `gh` → `github`;
-  1. it names **another label of the host** (`news.ycombinator.com` answers to "news");
-  2. the query's **tokens are contained** in the address or the title (BM25 decides
+  0. a host label **is** the query — the most literal claim there is: `sap` →
+     `sap.xinminghui.com`, `news` → `news.ycombinator.com`, `xinminghui` →
+     `xinminghui.com`;
+  1. the **site's name starts like** the query — a prefix of the registrable label, or
+     (two/three letters only) its letters in order: `xinminghui` → `xinminghui.com`,
+     `gh` → `github` (both spellings are one claim: splitting them by kind handed the
+     top to whichever one happened to be a prefix);
+  2. a **subdomain's name starts like** it — `news` → `news.ycombinator.com`,
+     `rust` → `rustpython.github.io` (weaker, which is what keeps a page hosted on
+     github below `rust-lang.org`);
+  3. the query's **tokens are contained** in the address or the title (BM25 decides
      membership here, not order);
-  3. the query's **letters are in order** in one of them (`ghb`).
-  Inside layer 0/1 the site you open most leads (its busiest page), then its root (fewest
-  host labels, fewest path segments), then that row's opens; inside 2/3 it is opens, then
-  recency, then the shorter address. A site name means the site, not the deepest page of
-  it — `xinminghui` returns `www.xinminghui.com/` first, whatever the counts elsewhere.
+  4. the query's **letters are in order** in one of them (`ghb`).
+  Inside 0–2 the unit you open most leads — the **host** when the query named a
+  subdomain (the site's other traffic must not answer for `sap`), the **site** when it
+  named the site — then that unit's root (fewest host labels, fewest path segments),
+  then that row's opens; inside 3/4 it is opens, then recency, then the shorter
+  address. A site name means the site, not the deepest page of it: `xinminghui` returns
+  `www.xinminghui.com/` first, and `sap` returns `sap.xinminghui.com/` before its own
+  `/manage/…` pages, whatever the counts elsewhere. A trailing dot is where the name
+  ends, not part of it (`sap.` is `sap`).
 - Addresses that no layer claims never appear under a non-empty query, however often they
   were visited. The empty query is not a search: it answers the most recently opened rows,
   newest first (the bar opens on an empty line and asks "where was I").
