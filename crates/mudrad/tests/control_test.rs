@@ -237,6 +237,30 @@ fn open_creates_an_instance_when_none_exists() {
 }
 
 #[test]
+fn open_treats_an_empty_ctx_as_absent() {
+    // A caller that has not resolved its context yet sends `ctx: ""`. That must
+    // fall back to the current context, not become a context: the empty name
+    // built the path `profiles/` (join("")) and every such window shared the
+    // root profile -- which is why extension caches were cleared on a profile no
+    // browser used, and the window kept running a stale or broken worker.
+    let mut h = Harness::new();
+    let sit = TagKey { id: 1 };
+    h.store.tags.put(&sit, &Tag { name: "situation".into(), parent_id: -1, ..Default::default() }).unwrap();
+    let inbox = TagKey { id: h.store.next_id(state::TAG_ID).unwrap() as u32 };
+    h.store.tags.put(&inbox, &Tag { name: "inbox".into(), parent_id: sit.id as i32, ..Default::default() }).unwrap();
+    h.store.put_state_text(state::CURRENT_CONTEXT, "inbox").unwrap();
+
+    let r = h.verb("/open", json!({"url": "https://z.test", "ctx": ""})).unwrap();
+    assert_eq!(r["mode"], "new");
+    assert_eq!(r["ctx"], "inbox", "empty ctx resolves like an absent one: {r}");
+    let calls = h.calls();
+    assert!(
+        matches!(&calls[0], Call::LaunchNew { ctx, .. } if ctx == "inbox"),
+        "{calls:?}"
+    );
+}
+
+#[test]
 fn open_replaces_a_dead_instance_row_and_carries_config() {
     // Contract (the zombie-join blood lesson): DB running=1 alone never
     // means alive — pid liveness decides. A dead row is replaced by a new

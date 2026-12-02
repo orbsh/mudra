@@ -21,9 +21,16 @@ use std::io;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 
-/// The five cache points chromium keeps for `--load-extension` source dirs
+/// The cache points chromium keeps for `--load-extension` source dirs
 /// (measured in the Python tree: bumping manifest version is NOT enough).
-pub const EXTENSION_CACHE_POINTS: [&str; 5] = [
+pub const EXTENSION_CACHE_POINTS: [&str; 6] = [
+    // The registration itself, not only its scripts. A registration left over
+    // from an extension state chromium no longer accepts keeps `sendMessage`
+    // answering "Could not establish connection. Receiving end does not exist."
+    // for the whole life of the profile -- clearing ScriptCache alone cannot
+    // bring the worker back (measured: the same profile works the moment this
+    // directory is gone).
+    "Default/Service Worker/Database",
     "Default/Service Worker/ScriptCache",
     "Default/Code Cache",
     "Default/Cache",
@@ -35,7 +42,8 @@ pub const EXTENSION_CACHE_POINTS: [&str; 5] = [
 /// window the content script it loaded last time: chromium caches content
 /// scripts per profile, so a window opened before the extension sources changed
 /// keeps running the old code even after a reload.
-pub const EXTENSION_SCRIPT_CACHE_POINTS: [&str; 4] = [
+pub const EXTENSION_SCRIPT_CACHE_POINTS: [&str; 5] = [
+    "Default/Service Worker/Database",
     "Default/Service Worker/ScriptCache",
     "Default/Code Cache",
     "Default/Extension Scripts",

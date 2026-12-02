@@ -200,7 +200,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
             return Err("need url".into());
         }
         let url = spawn::normalize_url(raw);
-        let ctx = match body.get("ctx").and_then(Value::as_str) {
+        let ctx = match body.get("ctx").and_then(Value::as_str).filter(|c| !c.is_empty()) {
             Some(c) => c.to_string(),
             None => {
                 let by_tab = self.ctx_for_tab(
@@ -379,7 +379,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
             return Err("need url".into());
         }
         let url = spawn::normalize_url(raw);
-        let ctx = match body.get("ctx").and_then(Value::as_str) {
+        let ctx = match body.get("ctx").and_then(Value::as_str).filter(|c| !c.is_empty()) {
             Some(c) => c.to_string(),
             None => self.current_ctx()?,
         };
@@ -398,7 +398,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
         if query.is_empty() {
             return Err("need query".into());
         }
-        let ctx = match body.get("ctx").and_then(Value::as_str) {
+        let ctx = match body.get("ctx").and_then(Value::as_str).filter(|c| !c.is_empty()) {
             Some(c) => c.to_string(),
             None => self.current_ctx()?,
         };
@@ -418,7 +418,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
 
     /// POST /close_ctx {ctx?} — SIGTERM the instance; watcher teardown follows.
     pub fn close_ctx(&mut self, body: &Value) -> Result<Value, String> {
-        let ctx = match body.get("ctx").and_then(Value::as_str) {
+        let ctx = match body.get("ctx").and_then(Value::as_str).filter(|c| !c.is_empty()) {
             Some(c) => c.to_string(),
             None => self.current_ctx()?,
         };
@@ -432,7 +432,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
     /// POST /ctx {ctx} — switch the current context (situation leaf check
     /// in the store; bump notifies the panel header).
     pub fn set_ctx(&mut self, body: &Value) -> Result<Value, String> {
-        let ctx = body.get("ctx").and_then(Value::as_str).unwrap_or_default();
+        let ctx = body.get("ctx").and_then(Value::as_str).filter(|c| !c.is_empty()).unwrap_or_default();
         match self.store.set_context(ctx).map_err(serr)? {
             Some(epoch) => {
                 self.rt.notify(epoch);
@@ -492,7 +492,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
 
     /// POST /pages {ctx?} — open-page list (across contexts).
     pub fn pages(&mut self, body: &Value) -> Result<Value, String> {
-        let ctx = body.get("ctx").and_then(Value::as_str);
+        let ctx = body.get("ctx").and_then(Value::as_str).filter(|c| !c.is_empty());
         let mut out = Vec::new();
         for (k, inst) in self.running_instances()? {
             if ctx.is_some_and(|c| c != inst.profile) {
@@ -680,7 +680,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
         // running-only scan blanked the panel at exactly that moment. The CLI
         // and the extension still pass a ctx and get the old single-context
         // answer.
-        let ctx = body.get("ctx").and_then(Value::as_str).map(str::to_string);
+        let ctx = body.get("ctx").and_then(Value::as_str).filter(|c| !c.is_empty()).map(str::to_string);
         // `q` is the database search behind the panel's Enter: the store's
         // page recall (the matcher /focus and the bar's history filter use).
         // Every keystroke before that is filtered on the client.
@@ -1046,7 +1046,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
     /// passthrough, port of `mudra targets`; no DB read — the answer is
     /// whatever chromium says right now).
     pub fn targets(&mut self, body: &Value) -> Result<Value, String> {
-        let ctx = match body.get("ctx").and_then(Value::as_str) {
+        let ctx = match body.get("ctx").and_then(Value::as_str).filter(|c| !c.is_empty()) {
             Some(c) => c.to_string(),
             None => self.current_ctx()?,
         };
@@ -1067,7 +1067,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
         if query.is_empty() {
             return Err("need query".into());
         }
-        let ctx = match body.get("ctx").and_then(Value::as_str) {
+        let ctx = match body.get("ctx").and_then(Value::as_str).filter(|c| !c.is_empty()) {
             Some(c) => c.to_string(),
             None => self.current_ctx()?,
         };
@@ -1124,7 +1124,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
             "reload" => ("Page.reload", json!({"ignoreCache": false})),
             other => return Err(format!("unknown nav cmd {other:?}")),
         };
-        let ctx = match body.get("ctx").and_then(Value::as_str) {
+        let ctx = match body.get("ctx").and_then(Value::as_str).filter(|c| !c.is_empty()) {
             Some(c) => c.to_string(),
             None => self.current_ctx()?,
         };
@@ -1180,7 +1180,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
     pub fn page_action(&mut self, body: &Value) -> Result<Value, String> {
         let op = body.get("op").and_then(Value::as_str).unwrap_or_default();
         let url = body.get("url").and_then(Value::as_str).unwrap_or_default();
-        let ctx = match body.get("ctx").and_then(Value::as_str) {
+        let ctx = match body.get("ctx").and_then(Value::as_str).filter(|c| !c.is_empty()) {
             Some(c) => c.to_string(),
             None => self.current_ctx()?,
         };
@@ -1240,7 +1240,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
     /// a workspace (cmd_move port: focus each then move; niri move acts
     /// on the focused window).
     pub fn move_ctx(&mut self, body: &Value) -> Result<Value, String> {
-        let ctx = body.get("ctx").and_then(Value::as_str).unwrap_or_default().to_string();
+        let ctx = body.get("ctx").and_then(Value::as_str).filter(|c| !c.is_empty()).unwrap_or_default().to_string();
         let workspace = body.get("workspace").and_then(Value::as_str).unwrap_or_default().to_string();
         if workspace.is_empty() {
             return Err("need workspace".into());
@@ -1338,7 +1338,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
     /// a routing rule — which sing-box already owns. A `proxy` in the body is
     /// therefore refused, not ignored.
     pub fn conf(&mut self, body: &Value) -> Result<Value, String> {
-        let ctx = body.get("ctx").and_then(Value::as_str).unwrap_or_default();
+        let ctx = body.get("ctx").and_then(Value::as_str).filter(|c| !c.is_empty()).unwrap_or_default();
         if ctx.is_empty() {
             return Err("need ctx".into());
         }
