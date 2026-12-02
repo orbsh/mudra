@@ -7,15 +7,12 @@
 // fetch and a socket — measured), and MV3 gives content scripts no cross-origin
 // privilege. The extension's own context is the only exempt one.
 //
-// The link is a Port per page (`content.js`), not one-shot messages: replies
-// pair by `id`, a disconnect fails in-flight calls immediately, and the page
-// pings every 20s, which resets this worker's idle timer while the page is
-// visible. A hidden page's timers are throttled, so a stopped worker is normal;
-// the page's call layer repeats a read verb on a fresh port when a call meets a
-// teardown, and wakes this worker on focus. The failure that does not come back
-// — a worker whose script cache was evicted under it — was mudrad's own doing
-// and is fixed: it no longer clears a profile's extension caches while a browser
-// holds that profile.
+// The link is `runtime.sendMessage`, not a Port: a Port is torn down together
+// with this worker, and a call posted to a port that just died is dropped
+// silently — the page then waits out its timeout, which read as "the address bar
+// stopped working" after any idle period. A message starts a stopped worker by
+// itself and is queued until it can be handled, so the page needs no keepalive
+// and no reconnect logic. Replies carry the page's `id` back for correlation.
 
 const MUDRAD = "http://127.0.0.1:8899";
 
@@ -36,19 +33,17 @@ async function post(path, body) {
 
 const tabIdOf = (sender) => (sender && sender.tab ? sender.tab.id : undefined);
 
-// ---- the page link: one port per page, request/response by id -------------
-chrome.runtime.onConnect.addListener((port) => {
-  if (port.name !== "mudra") return;
-  const tabId = tabIdOf(port.sender);
-  port.onMessage.addListener(async (msg) => {
-    if (!msg) return;
-    // A ping is the page's keepalive and its wake-up call. Answering it costs
-    // nothing (no mudrad round trip) and lets the page tell "the worker is up"
-    // from "the message went nowhere".
-    if (msg.type === "ping") {
-      try { port.postMessage({ id: msg.id, ok: true }); } catch { /* page gone */ }
-      return;
-    }
+// ---- the page link: one message per verb, answered asynchronously ----------
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (!msg || typeof msg !== "object") return false;
+  const tabId = tabIdOf(sender);
+  // A ping is the page's wake-up call (it boots this worker on focus); answering
+  // it locally costs nothing and tells the page the bridge is up.
+  if (msg.type === "ping") {
+    sendResponse({ id: msg.id, ok: true });
+    return false;
+  }
+  (async () => {
     let reply;
     try {
       // inside the try on purpose: a throw up here happens before any answer,
@@ -60,9 +55,10 @@ chrome.runtime.onConnect.addListener((port) => {
     }
     reply.id = msg.id;
     try {
-      port.postMessage(reply);
+      sendResponse(reply);
     } catch { /* page gone mid-call: nothing to answer */ }
-  });
+  })();
+  return true; // the answer is async
 });
 
 // One verb against mudrad. A throw becomes `{ok: false, err}` at the port, and

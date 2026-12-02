@@ -14,26 +14,23 @@
   // answers resolves to `undefined` — which used to read as success (`r.ok`
   // undefined is not false) and printed "opened in a new window" for a window
   // that never existed. No answer is a failure, and it has to say so.
-  // ---- transport: one port to the extension worker ----
+  // ---- transport: one message per verb to the extension worker ----
   // A content script cannot reach 127.0.0.1 itself on an https page: the page's
   // mixed-content / private-network rules block both fetch and a socket
-  // (measured on github.com: fetch → TypeError, ws → error in 2ms), and MV3
+  // (measured on github.com: fetch -> TypeError, ws -> error in 2ms), and MV3
   // gives content scripts no cross-origin privilege. The extension's own
-  // context is the only exempt one, so every verb rides this port.
+  // context is the only exempt one, so every verb rides one message.
   //
-  // The port is also the keepalive, but a conditional one: a port message
-  // resets the worker's 30s idle timer, and this side pings every 20s — while
-  // the page is visible. A hidden page's timers are throttled (measured in a
-  // background tab: the 20s interval ran six times, then stopped), so a stopped
-  // worker is the normal state of a window that has been in the background, not
-  // a broken one. Hence two defenses that do not depend on being visible:
-  //   - a call that meets a teardown reconnects and repeats once (`send`);
-  //   - the page wakes the worker on focus/visibility, before the first key.
-  // The permanent failure is a different bug, already fixed: `mudrad` used to
-  // delete a profile's extension caches under a live browser, after which the
-  // worker could not come back ("Receiving end does not exist" for good).
-  const PORT_NAME = "mudra";
-  const HEARTBEAT_MS = 20000;
+  // A `runtime.connect` Port was tried first and was the wrong tool: a port is
+  // *torn down with the worker*, and a call posted to a port that just died is
+  // dropped in silence — the page then sits out its whole timeout, so the
+  // address bar went blank for seconds after any idle period. `sendMessage` is
+  // the browser's own wake-up path: it starts a stopped worker and is queued
+  // until the worker is ready, and when there is nothing left to answer (the
+  // extension context is gone) it rejects at once instead of hanging. Nothing
+  // needs a keepalive any more, so the 20s ping is gone with it: a dead worker
+  // is no longer something the page has to prevent, only something a call may
+  // pay 100-200ms to wake.
   const CALL_TIMEOUT_MS = 2500;
   // A call that starts a process has its own budget: the first one after the
   // extension loads into a cold profile pays the worker's boot too, and the
@@ -42,101 +39,61 @@
   // this verb is 15s; give the wire the whole of it rather than inventing a
   // shorter one that turns a real answer into "timeout".
   const SLOW_CALL_TIMEOUT_MS = 20000;
-  let workerPort = null;
-  let portSeq = 0;
-  const portWaiting = new Map(); // id -> resolve(reply)
+  let callSeq = 0;
 
-  function portOpen() {
-    if (workerPort) return workerPort;
-    let port;
-    try {
-      port = chrome.runtime.connect({ name: PORT_NAME });
-    } catch (e) {
-      return null;
-    }
-    port.onMessage.addListener((r) => {
-      const done = portWaiting.get(r && r.id);
-      if (!done) return;
-      portWaiting.delete(r.id);
-      done(r);
-    });
-    port.onDisconnect.addListener(() => {
-      void chrome.runtime.lastError; // the disconnect itself is the message
-      if (workerPort === port) workerPort = null;
-      // fail what is in flight now instead of letting each call sit out its
-      // timeout: the worker closed the link, so nothing is coming. `link_closed`
-      // marks it as a teardown rather than an answer — `send` reconnects and
-      // repeats a read verb instead of showing this to the user.
-      for (const [id, done] of portWaiting)
-        done({ ok: false, err: "extension worker closed the link", link_closed: true });
-      portWaiting.clear();
-    });
-    workerPort = port;
-    return port;
-  }
-
-  if (typeof setInterval === "function") {
-    setInterval(() => {
-      if (!workerPort) return;
-      try {
-        workerPort.postMessage({ id: 0, type: "ping" });
-      } catch {
-        workerPort = null; // a dead port must not be pinged forever
-      }
-    }, HEARTBEAT_MS);
-  }
-
-  // One call, one reply, paired by id. No answer is a failure and says so.
+  // One call, one reply. Two shapes of silence are possible and both come back
+  // as a value: a rejected send (nothing could take the message) and a worker
+  // that took it and died before answering.
   function sendOnce(msg, budget) {
-    const port = portOpen();
-    if (!port) return Promise.resolve({ ok: false, err: `no link to the extension worker (${msg.type})` });
-    const id = ++portSeq;
-    return new Promise((res) => {
-      const timer = setTimeout(() => {
-        portWaiting.delete(id);
-        res({ ok: false, err: `extension worker timeout (${msg.type})` });
-      }, budget);
-      portWaiting.set(id, (r) => { clearTimeout(timer); res(r); });
+    const id = ++callSeq;
+    const wire = (async () => {
       try {
-        port.postMessage({ ...msg, id });
+        const r = await chrome.runtime.sendMessage({ ...msg, id });
+        if (!r || typeof r !== "object") return { ok: false, err: `no answer (${msg.type})` };
+        return r;
       } catch (e) {
-        portWaiting.delete(id);
-        clearTimeout(timer);
-        workerPort = null;
-        res({ ok: false, err: String(e) });
+        // "Extension context invalidated", "Receiving end does not exist": the
+        // bridge is gone, not the verb.
+        return { ok: false, err: String((e && e.message) || e), unreachable: true };
       }
-    });
+    })();
+    const deadline = new Promise((res) =>
+      setTimeout(() => res({ ok: false, err: `timeout (${msg.type})` }), budget));
+    return Promise.race([wire, deadline]);
   }
 
-  // Verbs that only read. A call whose link closed before any reply can be sent
-  // again on a fresh port and mean the same thing twice; `new` and `visit`
-  // cannot (a second one would open a second window / count the address twice),
-  // so for those the teardown stays an error the user sees.
+  // Verbs that only read. A call that met a dead bridge can be sent again and
+  // mean the same thing twice; `new` and `visit` cannot (a second one would open
+  // a second window / count the address twice), so for those the failure stays
+  // an error the user sees.
   const REPEATABLE = new Set(["ping", "status", "history", "pages", "tags"]);
 
-  // The browser terminates a service worker on its own schedule (30s idle), and
-  // the page's keepalive is a timer — which a hidden page loses. So a call can
-  // meet a teardown that began a moment earlier, and that is not a failure of
-  // the verb: reconnect and send it once more. Measured: a call that wakes a
-  // stopped worker answers in ~160ms against ~120ms warm, so the repeat is cheap
-  // and the list arrives instead of an error row.
+  // Repeat a read verb once when the bridge blinked — waking a stopped worker
+  // costs ~160ms against ~120ms warm (measured), which is a list that arrives
+  // instead of an error row. Anything else the worker says is an answer.
   async function send(msg, budget = CALL_TIMEOUT_MS) {
     const first = await sendOnce(msg, budget);
-    if (first.ok !== false || !first.link_closed || !REPEATABLE.has(msg.type)) return first;
+    if (first.ok !== false) return first;
+    if (!(first.unreachable || first.link_closed) || !REPEATABLE.has(msg.type)) return first;
     return sendOnce(msg, budget);
   }
 
-  // The wake is the one cost a keystroke can meet that is not the query itself
-  // (measured 40ms cold vs warm on the same call). The page knows when it is
-  // about to be used again — focus, or becoming visible — so the wake happens
-  // then, before the first key, not on it.
+  // The wake is the one cost a keystroke can meet that is not the query itself.
+  // The page knows when it is about to be used again — focus, or becoming
+  // visible — so the wake happens then, before the first key, not on it.
   const warmUp = () => {
     if (document.hidden) return;
-    if (!workerPort) portOpen();
     send({ type: "ping" }, 1500);
   };
   addEventListener("focus", warmUp);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) warmUp(); });
+
+  // Keeping the worker warm is a latency choice, not a correctness one: a
+  // message wakes a stopped worker by itself (~120ms, measured), and a visible
+  // page can pay nothing for a 20s keepalive instead. A hidden page's timers are
+  // throttled by the browser, so this stops there — which is exactly why no call
+  // path may depend on it.
+  setInterval(() => { if (!document.hidden) send({ type: "ping" }, 1500); }, 20000);
 
   // ---- state ----
   let mode = "normal";      // state machine: normal / hint / insert / command
@@ -323,6 +280,30 @@
   // response, not another round trip.
   const HISTORY_LIMIT = 30;
 
+  // The list a keystroke paints must never be "whatever was there before": the
+  // command names of a moment ago read as "the filter does not respond". So the
+  // address line paints in three steps — cached rows for the longest matching
+  // prefix (or an empty list) on the keystroke, the real answer when it lands,
+  // and an error row only when there is nothing cached to stand in.
+  const historyAnswers = new Map(); // query -> url rows, most recent last
+  const HISTORY_ANSWER_CAP = 64;
+
+  function rememberAnswer(query, rows) {
+    historyAnswers.delete(query);
+    historyAnswers.set(query, rows);
+    if (historyAnswers.size > HISTORY_ANSWER_CAP) {
+      historyAnswers.delete(historyAnswers.keys().next().value);
+    }
+  }
+
+  function nearestAnswer(query) {
+    for (let i = query.length; i > 0; i--) {
+      const hit = historyAnswers.get(query.slice(0, i));
+      if (hit) return hit;
+    }
+    return historyAnswers.get("") || null;
+  }
+
   async function filterAddress(verb, arg) {
     const mine = ++historySeq;
     clearTimeout(historyTimer);
@@ -332,12 +313,21 @@
           .filter((p) => !s || (p.title + " " + p.url + " " + p.ctx).toLowerCase().includes(s))
           .map((p) => ({ label: `[${p.ctx}] ${p.title.slice(0, 60)}`, value: p.id, kind: "page" }))
       : [];
-    // live pages are local state: they paint on the keystroke, no round trip
-    if (pageC.length && cmdApi) cmdApi.setItems(pageC);
+    // Pain on the keystroke, but only rows that belong to THIS query: a
+    // stale-prefix row under a longer query is a row Enter would take you to by
+    // mistake. Re-typing a query you already ran (backspace, second look) is
+    // instant; a new one shows an empty list for ~100ms instead of the wrong one.
+    const cached = historyAnswers.get(s);
+    if (cmdApi) cmdApi.setItems([...pageC, ...(cached || [])]);
     const fire = async () => {
       const hr = await send({ type: "history", query: arg || "", limit: HISTORY_LIMIT });
       if (mine !== historySeq || !cmdApi) return; // a newer keystroke already asked
       if (hr.ok === false) {
+        // The bridge blinked. Keep the cached rows on screen — a list that is
+        // merely stale beats a list that empties itself while the user types —
+        // and only when there is nothing to show does the reason appear.
+        const stale = cached || nearestAnswer(s);
+        if (stale) return cmdApi.setItems([...pageC, ...stale]); // stale beats blank while the bridge is down
         // An empty list would read as "nothing matches what you typed"; the truth
         // is the bridge is down (dead service worker, mudrad restart). Say which.
         return cmdApi.setItems([{ label: `! ${hr.err || "history failed"}`, value: "", kind: "error" }]);
@@ -345,6 +335,7 @@
       const hist = (hr.candidates || [])
         .filter((h) => !livePages.some((p) => p.url === h.url)) // a live page wins over its history row
         .map((h) => ({ label: h.url, desc: h.title, value: h.url, kind: "url" }));
+      rememberAnswer(s, hist);
       cmdApi.setItems([...pageC, ...hist]);
     };
     // the bar's first state (an empty line) has no next keystroke coming: ask now
