@@ -27,6 +27,11 @@ const MudraConfig = {
     seqTimeout: 1200,                // ms a key waits for its sequence partner (y → yy / yt)
     scrollStepLines: 1,              // lines per scroll key (h/j/k/l)
     pageOverlapLines: 5,             // lines kept when paging with pageDown/pageUp (overlap)
+    // What `:open <text>` / `:new <text>` does when the text is not an address.
+    // `{q}` is the URL-encoded query; the rule for "is this an address" is not
+    // configurable on purpose (it is Chrome's). config.kdl's
+    // `browser { search }` overrides this default.
+    browserSearch: "https://www.google.com/search?q={q}",
   },
   storage: chrome.storage.local,
 

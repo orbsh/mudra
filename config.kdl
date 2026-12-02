@@ -13,6 +13,12 @@ browser {
     // a rule system here would duplicate it while being impossible to constrain
     // from outside. Empty/absent = direct.
     // proxy "127.0.0.1:7890"
+
+    // What the address line does with text that is not an address: `{q}` is the
+    // URL-encoded query. This is the only "what does Enter mean" knob — the rule
+    // itself is Chrome's: a scheme, or one token naming a host (a dot,
+    // localhost, an IP, a :port) opens; anything else searches.
+    search "https://www.google.com/search?q={q}"
 }
 
 bar {

@@ -285,7 +285,7 @@
   // address line paints in three steps — cached rows for the longest matching
   // prefix (or an empty list) on the keystroke, the real answer when it lands,
   // and an error row only when there is nothing cached to stand in.
-  const historyAnswers = new Map(); // query -> url rows, most recent last
+  const historyAnswers = new Map(); // query -> history rows, most recent last
   const HISTORY_ANSWER_CAP = 64;
 
   function rememberAnswer(query, rows) {
@@ -304,39 +304,105 @@
     return historyAnswers.get("") || null;
   }
 
+  // ---- what the typed line means ---------------------------------------------
+  // Enter takes items[0] (the bar resets the highlight on every keystroke), so
+  // the first row IS the decision. It is the text you typed — an address to go
+  // to, or a query to search — unless a row *starts* with those characters, in
+  // which case that row is the decision and sits above it. The rule for
+  // "address or query" is Chrome's, in the small: a scheme, or one token that
+  // names a host (a dot, localhost, an IP, an explicit :port). Everything else
+  // — any space, any bare word — searches.
+  const SEARCH_FALLBACK = "https://www.google.com/search?q={q}";
+  let searchTemplate = SEARCH_FALLBACK; // refreshed from config.kdl's browser { search }
+  const refreshSearchTemplate = () => {
+    MudraConfig.all()
+      .then((c) => { if (c.browserSearch) searchTemplate = String(c.browserSearch); })
+      .catch(() => {});
+  };
+
+  function looksLikeAddress(text) {
+    const t = (text || "").trim();
+    if (!t || /\s/.test(t)) return false;
+    if (/^[a-z][a-z0-9+.-]*:/i.test(t)) return true; // http:, chrome:, mailto:, about:
+    const head = t.split(/[/?#]/)[0].toLowerCase();
+    if (head === "localhost") return true;
+    if (/^\d{1,3}(\.\d{1,3}){3}(:\d+)?$/.test(head)) return true; // IPv4[:port]
+    if (head.includes(":")) return true; // host:port (and [::1]:80)
+    return /^[^\s.]+\.[^\s.]+$/.test(head); // one dot, both sides non-empty
+  }
+
+  function searchUrl(text) {
+    const tpl = searchTemplate.includes("{q}") ? searchTemplate : searchTemplate + "{q}";
+    return tpl.replace("{q}", encodeURIComponent((text || "").trim()));
+  }
+
+  // The row for the literal text: label is what you typed, desc says what Enter
+  // will do with it. The value is the URL that will be opened either way — the
+  // extension resolves it here, so mudrad never has to guess (its
+  // `normalize_url` still serves callers that hand it raw text).
+  function typedRow(text) {
+    const t = (text || "").trim();
+    if (!t) return null;
+    return looksLikeAddress(t)
+      ? { label: t, desc: "open", value: t, kind: "literal" }
+      : { label: t, desc: "search", value: searchUrl(t), kind: "literal" };
+  }
+
+  // Order: the row that starts with what you typed (if any), then the typed text
+  // itself, then everything else in the order it came back. `bare` is the url
+  // without its scheme — nobody types `https://`, and the typed text is compared
+  // against the part a person would actually type.
+  function addressRows(typed, rows) {
+    const q = typed ? typed.label.trim().toLowerCase() : "";
+    const lead = q ? rows.find((r) => String(r.bare || "").toLowerCase().startsWith(q)) : null;
+    const rest = lead ? rows.filter((r) => r !== lead) : rows;
+    return [...(lead ? [lead] : []), ...(typed ? [typed] : []), ...rest];
+  }
+
   async function filterAddress(verb, arg) {
     const mine = ++historySeq;
     clearTimeout(historyTimer);
     const s = (arg || "").toLowerCase();
+    const typed = typedRow(arg);
     const pageC = verb === "open" && role === "console"
       ? livePages
           .filter((p) => !s || (p.title + " " + p.url + " " + p.ctx).toLowerCase().includes(s))
-          .map((p) => ({ label: `[${p.ctx}] ${p.title.slice(0, 60)}`, value: p.id, kind: "page" }))
+          .map((p) => ({
+            label: `[${p.ctx}] ${p.title.slice(0, 60)}`, value: p.id, kind: "page",
+            bare: String(p.url || "").replace(/^[a-z][a-z0-9+.-]*:\/\//i, ""),
+          }))
       : [];
-    // Pain on the keystroke, but only rows that belong to THIS query: a
+    // Paint on the keystroke, but only rows that belong to THIS query: a
     // stale-prefix row under a longer query is a row Enter would take you to by
     // mistake. Re-typing a query you already ran (backspace, second look) is
-    // instant; a new one shows an empty list for ~100ms instead of the wrong one.
+    // instant; a new one shows its own first row (~100ms before the history
+    // lands) instead of the wrong one.
     const cached = historyAnswers.get(s);
-    if (cmdApi) cmdApi.setItems([...pageC, ...(cached || [])]);
+    if (cmdApi) cmdApi.setItems([...addressRows(typed, [...pageC, ...(cached || [])])]);
     const fire = async () => {
       const hr = await send({ type: "history", query: arg || "", limit: HISTORY_LIMIT });
       if (mine !== historySeq || !cmdApi) return; // a newer keystroke already asked
       if (hr.ok === false) {
-        // The bridge blinked. Keep the cached rows on screen — a list that is
-        // merely stale beats a list that empties itself while the user types —
-        // and only when there is nothing to show does the reason appear.
+        // The bridge blinked. Keep what is on screen — a stale list beats one
+        // that empties itself while the user types — and say why only when the
+        // typed row is all there is (Enter still does the reasonable thing,
+        // and the verb's own error will say the rest).
         const stale = cached || nearestAnswer(s);
-        if (stale) return cmdApi.setItems([...pageC, ...stale]); // stale beats blank while the bridge is down
-        // An empty list would read as "nothing matches what you typed"; the truth
-        // is the bridge is down (dead service worker, mudrad restart). Say which.
-        return cmdApi.setItems([{ label: `! ${hr.err || "history failed"}`, value: "", kind: "error" }]);
+        const rows = addressRows(typed, [...pageC, ...(stale || [])]);
+        if (stale) return cmdApi.setItems(rows);
+        return cmdApi.setItems([
+          ...rows,
+          { label: `! ${hr.err || "history failed"}`, value: "", kind: "error" },
+        ]);
       }
       const hist = (hr.candidates || [])
         .filter((h) => !livePages.some((p) => p.url === h.url)) // a live page wins over its history row
-        .map((h) => ({ label: h.url, desc: h.title, value: h.url, kind: "url" }));
+        .map((h) => ({
+          label: h.url, desc: h.title, value: h.url, kind: "url",
+          bare: String(h.url || "").replace(/^[a-z][a-z0-9+.-]*:\/\//i, ""),
+        }));
       rememberAnswer(s, hist);
-      cmdApi.setItems([...pageC, ...hist]);
+      cmdApi.setItems([...addressRows(typed, [...pageC, ...hist])]);
     };
     // the bar's first state (an empty line) has no next keystroke coming: ask now
     if (!(arg || "").trim()) await fire();
@@ -475,10 +541,10 @@
     // Both verbs have two entry points: the key types the verb into the line
     // (`a` ≡ `:open `, which is why completion and the key share one surface),
     // and pickCmd fires the verb once the line carries an address.
-    open:    { defaultKey: "a", aliases: ["o"], desc: "open url / filter pages + history",
-               run: (arg) => (arg.trim() ? openCurrent(arg) : enterCommand("open ")) },
-    new:     { defaultKey: "A", aliases: ["O"], desc: "open url in a new window",
-               run: (arg) => (arg.trim() ? openNew(arg) : enterCommand("new ")) },
+    open:    { defaultKey: "a", aliases: ["o"], desc: "open a url, search, or filter history",
+               run: (arg) => (arg.trim() ? openCurrent((typedRow(arg) || {}).value || arg) : enterCommand("open ")) },
+    new:     { defaultKey: "A", aliases: ["O"], desc: "open a url or search in a new window",
+               run: (arg) => (arg.trim() ? openNew((typedRow(arg) || {}).value || arg) : enterCommand("new ")) },
     pages:   { defaultKey: "P", desc: "switch page (mudrad)", run: () => showPages() },
     fillPassword: { defaultKey: "b", desc: "fill password from bitwarden (guest)", run: () => fillPassword() },
     q:       { defaultKey: null, desc: "close this page", run: () => closeSelf() },
@@ -656,9 +722,12 @@
       return flashBar(res.ok === false ? (res.err || "focus failed") : "switched");
     }
     if (URL_VERBS.has(name)) {
-      // The highlighted history row wins, else what was typed. A bare `:open`
-      // with no address arms the line (`:open `) instead of re-entering itself.
-      const url = cand && cand.kind === "url" ? cand.value : arg;
+      // items[0] is the decision (see `addressRows`): the row that starts with
+      // what you typed, or the typed text itself resolved to an address or a
+      // search. Anything else highlighted that is not a url row still means
+      // "the text I typed" — the fallback is never the first history hit.
+      const picked = cand && (cand.kind === "url" || cand.kind === "literal") ? cand.value : "";
+      const url = picked || (typedRow(arg) || {}).value || "";
       if (!url) return enterCommand(`${name} `);
       return name === "new" ? openNew(url) : openCurrent(url);
     }
@@ -673,6 +742,10 @@
 
   const enterCommand = async (initial) => {
     setMode("command");
+    // The search template is read when the line opens, not per keystroke: it is
+    // needed synchronously to label the typed row, and a `:set browserSearch`
+    // lands on the next open (the file is the source of truth, see sw.js).
+    refreshSearchTemplate();
     // Backspace on an empty line leaves command mode: without a hook the key
     // was dead, and a dead Backspace reads as "the space won't delete".
     cmdApi = await MudraBar.openCommand(filterCmd, pickCmd, () => {

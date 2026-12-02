@@ -53,7 +53,9 @@ const GROUP_TABLES: &[(&str, &[(&str, &str)])] = &[
     // Launch-only, never extension config: which proxy every window is started
     // with. It is a file setting because a store row is the wrong home for it —
     // a store rebuild (SCHEMA's prototype policy) used to erase it silently.
-    ("browser", &[("proxy", "browserProxy")]),
+    // `search` is the same group's other half but NOT launch-only: the address
+    // line needs it at the moment of Enter, so it goes out to the extension.
+    ("browser", &[("proxy", "browserProxy"), ("search", "browserSearch")]),
 ];
 
 /// Settings the extension must never see: they change a launch, not a bar.
@@ -311,6 +313,29 @@ scroll { stepLines 3 }
         assert_eq!(cfg["statusFont"], json!("12px monospace")); // repo layer survives
         assert_eq!(cfg["statusBg"], json!("#ff0000")); // user layer wins
         assert_eq!(cfg["scrollStepLines"], json!(3)); // untouched by the user layer
+    }
+
+    #[test]
+    fn browser_search_reaches_the_extension_but_the_proxy_does_not() {
+        // The two halves of the `browser` group have opposite audiences: the
+        // proxy is a launch setting (stripped from /config), the search template
+        // is read by the address line at Enter time and must survive the strip.
+        let dir = tempfile::tempdir().unwrap();
+        let default = write(
+            dir.path(),
+            "default.kdl",
+            r#"browser {
+    proxy "127.0.0.1:7890"
+    search "https://example.test/s?q={q}"
+}
+"#,
+        );
+        let user = write(dir.path(), "user.kdl", "browser { search \"https://u.test/?q={q}\" }\n");
+        let cfg = load(&default, &user).unwrap();
+        assert_eq!(cfg["browserSearch"], json!("https://u.test/?q={q}"));
+        assert_eq!(cfg["browserProxy"], json!("127.0.0.1:7890")); // still parsed, stripped later
+        assert!(LAUNCH_ONLY_KEYS.contains(&"browserProxy"));
+        assert!(!LAUNCH_ONLY_KEYS.contains(&"browserSearch"));
     }
 
     #[test]
