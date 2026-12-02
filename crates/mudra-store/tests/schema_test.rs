@@ -476,6 +476,77 @@ fn history_search_layers_a_site_name_above_a_path_match() {
         hits[0].url, "https://github.com/orbsh/wiki",
         "single letters rank by opens, not by site"
     );
+
+    // ...and what a subdomain name means: `sap` names sap.xinminghui.com, so the
+    // site's other traffic cannot answer for it, an unrelated site whose name
+    // merely contains those letters cannot outrank it, and the subdomain's root
+    // comes before its own pages (`sap.` is the same query — a trailing dot is
+    // how a host name is finished, not part of the name).
+    let (_d3, mut s) = open_tmp();
+    s.history_bump("http://sap.xinminghui.com/", "sap", 100).unwrap();
+    s.history_bump("http://sap.xinminghui.com/Manage/Index", "index", 101).unwrap();
+    for _ in 0..3 {
+        s.history_bump("http://sap.xinminghui.com/manage/WeChatLogin", "login", 102).unwrap();
+    }
+    for _ in 0..40 {
+        s.history_bump(
+            "https://mattermost.xinminghui.com/xinminghui/channels/ai",
+            "ai",
+            103,
+        )
+        .unwrap();
+    }
+    s.history_bump("https://shawnxie.top/blogs/history/", "history", 104).unwrap();
+    for q in ["sap", "sap."] {
+        let hits = s.history_search(q, 10).unwrap();
+        let urls: Vec<&str> = hits.iter().map(|h| h.url.as_str()).collect();
+        assert_eq!(urls[0], "http://sap.xinminghui.com/", "`{q}`: the named host's root leads: {urls:?}");
+        assert!(
+            hits.iter().all(|h| !h.url.contains("shawnxie") && !h.url.contains("mattermost"))
+                || urls[1].contains("sap."),
+            "`{q}`: nothing else sits above the named host: {urls:?}"
+        );
+    }
+}
+
+#[test]
+fn history_search_names_a_host_without_a_tld_list() {
+    // The name is the label left of the public suffix, and that is found by
+    // splitting on dots — not by consulting a list of endings. A list is always
+    // one entry short (`.top` was missing, and `sap` matched `shawnxie.top` as a
+    // subsequence across the dot), and it cannot know a house LAN at all:
+    // `gitea.s`, `box.d`, `s3.d` are hosts whose suffix is one letter. The only
+    // structure kept is the compound suffix (`.com.cn`, `.co.uk`), whose middle
+    // label is a closed vocabulary and not an ending.
+    let (_d, mut s) = open_tmp();
+    for _ in 0..3 {
+        s.history_bump("http://gitea.s/ai", "ai", 100).unwrap();
+    }
+    s.history_bump("http://gitea.s/", "gitea", 101).unwrap();
+    s.history_bump("https://gitlab.com/explore", "explore", 102).unwrap();
+    s.history_bump("https://www.xinminghui.com.cn/", "shop", 103).unwrap();
+    s.history_bump(
+        "https://mattermost.xinminghui.com.cn/channels/ai",
+        "ai",
+        104,
+    )
+    .unwrap();
+    s.history_bump("http://localhost:9001/rustfs/console", "console", 105).unwrap();
+
+    let hits = s.history_search("gitea", 10).unwrap();
+    let urls: Vec<&str> = hits.iter().map(|h| h.url.as_str()).collect();
+    assert_eq!(urls[0], "http://gitea.s/", "a one-letter suffix is still a suffix: {urls:?}");
+
+    // `.com.cn` is one suffix in two labels: the site is xinminghui, so typing
+    // it reaches both its hosts, and the root leads.
+    let hits = s.history_search("xinminghui", 10).unwrap();
+    let urls: Vec<&str> = hits.iter().map(|h| h.url.as_str()).collect();
+    assert_eq!(urls[0], "https://www.xinminghui.com.cn/", "{urls:?}");
+    assert!(urls.iter().any(|u| u.contains("mattermost")), "the site's other host: {urls:?}");
+
+    // a port is not part of the name
+    let hits = s.history_search("localhost", 10).unwrap();
+    assert_eq!(hits[0].url, "http://localhost:9001/rustfs/console");
 }
 
 // ================= Event (ns 8): append-only log & cursor replay =================

@@ -551,32 +551,55 @@ struct HistoryText {
 /// one-letter last label counts as a TLD — this machine's services live on
 /// `.d` and `.s`.
 fn site_parts(addr: &str) -> (String, String, u16, u16) {
-    const TLDS: &[&str] = &[
-        "com", "org", "net", "io", "cn", "dev", "sh", "ai", "so", "co", "me", "app", "test",
-        "xyz", "info", "rs", "nu", "hk", "jp", "uk", "de", "tech", "blog", "wiki", "gov", "edu",
-        "cc", "tv", "us", "site", "web", "page", "news", "live", "media", "store", "online",
-        "cloud", "network", "design", "art", "fun", "run", "zone", "space", "one", "plus", "ink",
-        "lat", "email", "world", "today", "video", "photo", "life", "ninja", "codes", "tools",
-    ];
+    // The middle labels of a COMPOUND suffix (`.com.cn`, `.co.uk`, `.gov.cn`).
+    // This is not a list of endings — those are open-ended (`.s`, `.d` on a
+    // house LAN, `.top`, `.shop`, and every new gTLD) and a list of them is
+    // always one entry short. These few words are the closed vocabulary that
+    // makes a suffix take two labels; anything else simply isn't compound.
+    const COMPOUND: &[&str] = &["com", "co", "net", "org", "gov", "edu", "ac", "or", "ne", "go"];
     let (host, rest) = match addr.find('/') {
         Some(i) => (&addr[..i], &addr[i..]),
         None => (addr, ""),
     };
-    let segs = rest.matches('/').count() as u16;
-    let mut labels: Vec<&str> = host.split('.').filter(|l| !l.is_empty()).collect();
+    // Path SEGMENTS, not slashes: `/` is the root and `/ai` is one segment
+    // below it, so the root sorts first for its own site name.
+    let segs = rest.split('/').filter(|s| !s.is_empty()).count() as u16;
+    // A port is not part of the name: `localhost:9001` is the host `localhost`.
+    let name = match host.rsplit_once(':') {
+        Some((h, p)) if !h.contains(':') && p.chars().all(|c| c.is_ascii_digit()) => h,
+        _ => host,
+    };
+    let mut labels: Vec<&str> = name.split('.').filter(|l| !l.is_empty()).collect();
     if labels.first() == Some(&"www") {
         labels.remove(0);
     }
-    let numeric = !host.is_empty() && host.chars().all(|c| c.is_ascii_digit() || c == '.');
-    let has_tld = !numeric && labels.len() >= 2 && {
-        let last = labels[labels.len() - 1];
-        last.len() == 1 || TLDS.contains(&last)
+    let numeric = !name.is_empty() && name.chars().all(|c| c.is_ascii_digit() || c == '.');
+    // Which label carries the name: the one left of the public suffix. Split on
+    // dots and count: `gitea.s` → gitea, `sap.xinminghui.com` → xinminghui,
+    // `xinminghui.com.cn` → xinminghui.
+    let depth = if numeric || labels.len() < 2 {
+        0
+    } else if labels.len() >= 3
+        && labels[labels.len() - 1].chars().count() <= 2
+        && COMPOUND.contains(&labels[labels.len() - 2])
+    {
+        2
+    } else {
+        1
     };
-    // The site is the registrable label; `named` is what a person could have
-    // typed — every label but the TLD, so `news.ycombinator.com` answers to
-    // "news" as well as to "ycombinator".
-    let site = if has_tld { labels[labels.len() - 2].to_string() } else { host.to_string() };
-    let named = if has_tld { labels[..labels.len() - 1].join(".") } else { host.to_string() };
+    // `site` is the name — what site popularity is keyed on. `named` is what a
+    // person could have typed: every label the name does not sit under, so
+    // `news.ycombinator.com` answers to "news" as well as to "ycombinator".
+    let site = if depth == 0 {
+        host.to_string()
+    } else {
+        labels[labels.len() - 1 - depth].to_string()
+    };
+    let named = if depth == 0 {
+        host.to_string()
+    } else {
+        labels[..labels.len() - depth].join(".")
+    };
     (site, named, labels.len().max(1) as u16, segs)
 }
 
@@ -677,6 +700,11 @@ struct HistoryIndex {
     /// The PEAK, not the sum: a sum rewards a site for having been crawled
     /// into a hundred one-visit rows (`nfnews` beat `news` that way).
     site_peak: std::collections::HashMap<String, u64>,
+    /// host -> its busiest row. Same question, smaller unit: when the query
+    /// names a SUBDOMAIN (`sap` → `sap.xinminghui.com`), the host is what was
+    /// asked about, and the site's traffic (mattermost, on the same site)
+    /// must not answer for it.
+    host_peak: std::collections::HashMap<String, u64>,
 }
 
 impl HistoryIndex {
@@ -691,6 +719,8 @@ impl HistoryIndex {
         }
         let row = &self.rows[self.at[&id]];
         let peak = self.site_peak.entry(row.site.clone()).or_insert(0);
+        *peak = (*peak).max(row.visits);
+        let peak = self.host_peak.entry(row.host.clone()).or_insert(0);
         *peak = (*peak).max(row.visits);
     }
 
@@ -726,25 +756,33 @@ impl HistoryIndex {
     /// rows are candidates; the layers say in what order. A layer is a claim
     /// about what the user meant, strongest first:
     ///
-    ///   0. the query names the row's SITE — a prefix of the registrable label
-    ///      (`xinminghui` → `xinminghui.com`, whatever subdomain) or a
-    ///      subsequence of it (`gh` → `github`). Both spellings are one claim,
-    ///      "the site I mean", and the layer needs two characters: one letter
-    ///      is not a site name;
-    ///   1. the query names another label of the host — `news.ycombinator.com`
-    ///      answers to "news". Weaker than the site itself, which is what keeps
-    ///      `rustpython.github.io` (a page on github) below `rust-lang.org`;
-    ///   2. the query's tokens are contained in the address or the title;
-    ///   3. the query's letters are in one of them, in order.
+    ///   0. a host label IS the query (`sap` → `sap.xinminghui.com`, `news` →
+    ///      `news.ycombinator.com`, `xinminghui` → `xinminghui.com`). The most
+    ///      literal claim there is: it names that host and nothing else,
+    ///      whoever owns the domain;
+    ///   1. the SITE's name starts like the query — a prefix of the registrable
+    ///      label (`xinminghui` → `xinminghui.com`, whatever subdomain) or, for
+    ///      a two/three-letter query, its letters in order (`gh` → `github`).
+    ///      Both spellings are one claim, "the site I mean": splitting them by
+    ///      kind handed the top to whichever one happened to be a prefix. One
+    ///      letter is not a site name;
+    ///   2. a SUBDOMAIN's name starts like it (`news` → `news.ycombinator.com`,
+    ///      `rust` → `rustpython.github.io`) — weaker, which is what keeps a
+    ///      page hosted on github below `rust-lang.org`;
+    ///   3. the query's tokens are contained in the address or the title;
+    ///   4. the query's letters are in one of them, in order.
     ///
-    /// Inside layer 0 the site whose busiest page you open most comes first
-    /// (which is how `gh` reaches github.com whose own root was opened once),
-    /// then that site's root (fewest host labels, fewest path segments), then
-    /// this row's own opens: a site name means the site, not the deepest page
-    /// of it. Inside 1/2 it is opens, then recency, then the shorter
-    /// address.
+    /// Inside 0..=2 the unit you open most comes first — the host when the query
+    /// named a subdomain (the site's other traffic must not answer for it), the
+    /// site when it named the site — then that unit's root (fewest host labels,
+    /// fewest path segments), then this row's own opens: a site name means the
+    /// site, not the deepest page of it. Inside 3/4 it is opens, then recency,
+    /// then the shorter address.
     fn search(&self, q: &str, limit: usize) -> Vec<History> {
+        // A trailing dot is how people finish a host name (`sap.` says "this
+        // host, its root"); it is part of the address, not of the name.
         let ql = q.trim().to_lowercase();
+        let ql = ql.trim_end_matches('.').to_string();
         if ql.is_empty() {
             return self.recent(limit);
         }
@@ -782,11 +820,11 @@ impl HistoryIndex {
         let site_query = qlen >= 2;
         // two or three letters is how people abbreviate a site name
         let abbrev = qlen <= 3;
-        let mut hits: Vec<(u8, u8, &HistoryText)> = Vec::new();
+        let mut hits: Vec<(u8, u8, u64, &HistoryText)> = Vec::new();
         for r in rows {
-            // One site layer, not two: `gh` is a prefix of ghostty and a
-            // subsequence of github, and both are the same claim ("this is a
-            // site I might mean") — splitting them by kind handed the top to
+            // One site layer for prefix and abbreviation: `gh` is a prefix of
+            // ghostty and a subsequence of github, both the same claim ("this is
+            // a site I might mean") — splitting them by kind handed the top to
             // whichever spelling happened to be a prefix.
             let site_q = if site_query { label_match(&ql, &qc, &r.site, abbrev) } else { 3 };
             let label_q = if site_query {
@@ -798,33 +836,43 @@ impl HistoryIndex {
             } else {
                 3
             };
-            let layer = if site_q < 3 {
-                0 // the registrable label itself: "this is the site I mean"
+            // Exactness outranks everything: a label that IS the query names
+            // that host and nothing else, whoever owns the domain
+            // (`sap` → `sap.xinminghui.com`, not `shawnxie.top`).
+            let layer = if label_q == 0 {
+                0
+            } else if site_q < 3 {
+                1 // the site's own name starts like the query
             } else if label_q < 3 {
-                1 // another label of the host (`news.ycombinator.com` answers to "news")
+                2 // a subdomain's name starts like it (`rustpython.github.io`)
             } else if text.contains(&r.id) {
-                2
-            } else if fuzzy.contains(&r.id) {
                 3
+            } else if fuzzy.contains(&r.id) {
+                4
             } else {
                 continue; // no claim on this query at all
             };
-            hits.push((layer, site_q.min(label_q), r));
+            // Which traffic answers for this row: the host it named when the
+            // name was a subdomain, the site when it was the site's own name.
+            let peak = match layer {
+                0 if site_q != 0 => self.host_peak.get(&r.host),
+                _ => self.site_peak.get(&r.site),
+            }
+            .copied()
+            .unwrap_or(0);
+            hits.push((layer, site_q.min(label_q), peak, r));
         }
         hits.sort_by(|a, b| {
-            let (la, qa, ra) = a;
-            let (lb, qb_, rb) = b;
+            let (la, qa, pa, ra) = a;
+            let (lb, qb_, pb, rb) = b;
             la.cmp(lb).then_with(|| match la {
-                // "I typed a site": the site you open most first (its busiest
-                // page, which is how `gh` reaches github.com whose own root was
-                // opened once), then its root (fewest labels, fewest segments),
+                // "I typed a site": the site (or host) you open most first,
+                // which is how `gh` reaches github.com whose own root was opened
+                // once, then that unit's root (fewest labels, fewest segments),
                 // then this row's own count — a site name means the site, not
                 // the deepest page of it.
-                0 | 1 => self
-                    .site_peak
-                    .get(&rb.site)
-                    .unwrap_or(&0)
-                    .cmp(self.site_peak.get(&ra.site).unwrap_or(&0))
+                0..=2 => pb
+                    .cmp(pa)
                     // same popularity: the closer spelling first ("news" is
                     // news.cn's own name, and only letters-in-order of nfnews)
                     .then_with(|| qa.cmp(qb_))
@@ -844,7 +892,7 @@ impl HistoryIndex {
             })
         });
         hits.truncate(limit);
-        hits.into_iter().map(|(_, _, r)| r.history()).collect()
+        hits.into_iter().map(|(_, _, _, r)| r.history()).collect()
     }
 }
 
@@ -1478,16 +1526,18 @@ impl MudraStore {
     /// (it was four legs fused with RRF until 2026-12-02 — see
     /// [`HistoryIndex::search`] for why that had to go, and for the order
     /// inside each layer):
-    ///   0. the query names the row's site — the registrable host label as the
-    ///      same word, its prefix, or (two/three letters) its letters in order:
+    ///   0. a host label IS the query: `sap` → `sap.xinminghui.com`, `news` →
+    ///      `news.ycombinator.com`, `xinminghui` → `xinminghui.com`;
+    ///   1. the site's name starts like the query — the registrable host label
+    ///      as its prefix or (two/three letters) its letters in order:
     ///      `xinminghui` → `xinminghui.com`, `gh` → `github`;
-    ///   1. the query names another label of the host (`news.ycombinator.com`
-    ///      answers to "news");
-    ///   2. the query's tokens are contained in the scheme-stripped address or
+    ///   2. a subdomain's name starts like it (`news.ycombinator.com`,
+    ///      `rustpython.github.io`);
+    ///   3. the query's tokens are contained in the scheme-stripped address or
     ///      the title — BM25 decides membership here, weighted by how rare each
     ///      token is (idf is what keeps a URL's noise from scoring: what every
     ///      address shares weighs nothing);
-    ///   3. the query's letters are in order in one of the two halves
+    ///   4. the query's letters are in order in one of the two halves
     ///      (`sim_score`: "ghb" → github).
     ///
     /// Visits and recency order the list within a layer; they never put a row
