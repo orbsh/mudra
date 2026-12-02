@@ -49,7 +49,10 @@ launcher 只保留 `p`（Page 热路径单动作）。面板成为 tag-forest �
   private network：实测 fetch 直接 TypeError、ws 2ms 内报错），而 MV3 也不再给 content
   script 跨域权限 —— 扩展自己的 context 是唯一豁免者。所以每个页面对 service worker 开一条
   **Port**（`{id, type, ...}` 进、`{id, ok, ...}` 出），worker 再 `POST` 上面这些动词。
-  Port 同时是心跳：页面每 20s 发一次 ping，有页面开着 worker 就不会因空闲被回收。
+  Port 同时是心跳：页面每 20s 发一次 ping，但这只在页面可见时成立——隐藏页的定时器被节流
+  （实测后台标签页的 20s 间隔跑了六次就停），所以"worker 已停"是窗口在后台待过的常态。
+  撞上回收的调用会换一条新 Port 重发一次（只限读动词；`new`/`visit` 绝不重发），页面在
+  focus／重新可见时先唤醒 worker。
 
 ### 面板窗口的调试口（9480）
 

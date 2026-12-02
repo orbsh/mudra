@@ -216,18 +216,27 @@ scoring (2026-10-14):
 - `by_addr` / `by_title` are retired: a subsequence has no index to answer from, so recall
   is one full pass, and the index lost its pruning target. The pass runs over a resident
   corpus (`HistoryIndex`, folded addressing text, kept in step by the two write paths), not
-  over the table: a table read per query measured 490 ms on the 60k-row store, the corpus
-  answers in 10-40 ms and the empty query in ~1 ms (`docs/SCHEMA.md`, History).
-- The bar asks **once per typing pause** (120 ms debounce) and **30 candidates deep** — three
+  over the table: a table read per query measured 490 ms on the 60k-row store. Over the
+  corpus one query costs 40–80 ms and the empty query ~2 ms. Three prunes carry that, and
+  none of them changes a score: a per-row 128-bit char mask rejects a row before either half
+  is read, an ASCII query over an ASCII row runs on bytes and stops once every query
+  character is placed, and each leg hands the fusion at most 1024 ranks, selected rather
+  than sorted (`docs/SCHEMA.md`, History).
+- The bar asks **once per typing pause** (60 ms debounce) and **30 candidates deep** — three
   times the display depth, since the list scrolls. One query per keystroke was what made
-  typing feel slow: the requests queued on the daemon's single store lock, so a six-letter
-  word meant six passes end to end.
+  typing feel slow, and the requests also queue on the daemon's single store lock, which is
+  why the query cost itself had to come down.
 - **Transport**: every verb rides one Port per page to the extension's service worker, which
   forwards it to mudrad over `POST :8899`. A content script cannot reach `127.0.0.1` itself on
   an https page (measured: `fetch` → `TypeError: Failed to fetch`, socket → error in 2 ms) and
   MV3 gives it no cross-origin privilege, so the extension context is the only exempt one. The
-  port pairs replies by `id` and the page pings it every 20 s: a worker with a page open never
-  idles out.
+  port pairs replies by `id` and the page pings it every 20 s, which holds only while the page
+  is visible: a hidden page's timers are throttled (measured: the 20 s interval stopped after
+  six ticks in a background tab), so a stopped worker is the normal state of a window that has
+  been in the background. Two defenses make that invisible: a call that meets a teardown
+  reconnects and repeats once (read verbs only — `new` and `visit` are never repeated, a second
+  one would open a second window / count the address twice), and the page wakes the worker on
+  focus or visibility change, before the first key.
 - **A worker that dies stays dead** — and that was this daemon's own doing: clearing a
   profile's `Default/Service Worker/…` under a LIVE browser evicts the worker's script, after
   which every message answers `Receiving end does not exist` until the browser exits. Reproduced

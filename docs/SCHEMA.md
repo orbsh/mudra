@@ -14,6 +14,13 @@ Design premises (locked in `ADR-rust-fullstack.md`, not reopened here):
 - One engine (`fjall`), one store handle.
 - Schema change = delete the store and rebuild (prototype policy).
 - Key discipline: fixed-width binary segments, no separators.
+- Every key starts with the table's two-byte ns header, and the high bit of
+  its first byte is the **generation** — the parity of the table's declared
+  layout version (okm ADR-0075 §2). mudra declares no version, so it rides
+  okm's default (`1`) and the header reads `[0x80, ns]`. A version bump moves
+  every key of a table and is a store rebuild, not an in-place edit; the
+  hex-lock tests pin both the version and the header bytes so a bump cannot
+  land by accident.
 
 ## Collections
 
@@ -186,8 +193,12 @@ index bodies and no 12-byte ones. The reverse read above is a lead face
   the first read. Paying it with a table read meant one point read, one
   payload decode and two folded strings per row per query: 490 ms on the
   60k-row store, issued once per keystroke. Over the corpus the same law
-  answers in 10-40 ms (41 ms for a one-letter query, where nearly every row
-  is a candidate), and the empty query in ~1 ms.
+  answers in 40-80 ms (the empty query in ~2 ms), and three prunes carry that
+  without changing a score: a row's 128-bit char mask rejects it before
+  either half is read (a row missing one query character can hold neither the
+  token nor the subsequence), an ASCII query over an ASCII row runs on bytes
+  and stops once every query character is placed, and each leg hands the
+  fusion at most `LEG_DEPTH` (1024) ranks, selected rather than sorted.
   If the log ever grows enough to hurt, an index comes back in front of the
   pass as a pruner — never as the definition of recall.
   A row absent from a leg collects nothing from it, so an address matching
