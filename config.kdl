@@ -1,7 +1,19 @@
 // mudra example config (KDL v2). Copy to ~/.config/mudra/config.kdl to take effect.
+// Three layers, later wins: this file ← ~/.config/mudra/config.kdl ← ~/.config/mudra/local.kdl.
+// `local.kdl` is for settings that belong to one machine and must not be committed
+// (the deployed tree is a git worktree, so edits there show up as repository changes).
 // Missing entries fall back to built-in defaults (frontend/shared/lib.js MudraConfig.defaults).
 // The extension fetches this via GET /config at startup and re-applies it on every
 // sync; only keys pinned with :set (chrome.storage.local) win over this file.
+
+// Launch settings, read by mudrad itself and never sent to the extension.
+browser {
+    // Every window is started with --proxy-server=<this>. One value for all
+    // contexts on purpose: which backend a request takes is sing-box's job, and
+    // a rule system here would duplicate it while being impossible to constrain
+    // from outside. Empty/absent = direct.
+    // proxy "127.0.0.1:7890"
+}
 
 bar {
     font "12px monospace"      // status bar font

@@ -268,9 +268,13 @@ pub(crate) async fn run_verb(d: &Arc<Daemon>, path: &str, req: Value) -> Result<
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let out = {
+        // Launch-only settings come from the config files, re-read here so an
+        // edit takes effect on the next window without a daemon restart
+        // (three small files; the verbs are human-paced).
+        let proxy = crate::config::browser_proxy(&d.config_default);
         // store derefs by coercion (concrete field type); rt is generic,
         // so the explicit deref is required there.
-        let mut c = Controller { store: &mut store, rt: &mut *rt, pending: &mut pending };
+        let mut c = Controller { store: &mut store, rt: &mut *rt, pending: &mut pending, proxy };
         c.handle(path, &req)
     };
     if out.is_ok() {
@@ -333,7 +337,16 @@ pub fn config_default_path(
 /// chrome.storage values on any failure).
 pub fn config_response(default_path: &std::path::Path, user_path: &std::path::Path) -> (u16, String) {
     match crate::config::load(default_path, user_path) {
-        Ok(cfg) => (200, json!({"ok": true, "config": cfg}).to_string()),
+        Ok(mut cfg) => {
+            // Launch-only settings are file settings mudrad reads itself; the
+            // extension must not store them as bar keys.
+            if let Some(map) = cfg.as_object_mut() {
+                for key in crate::config::LAUNCH_ONLY_KEYS {
+                    map.remove(*key);
+                }
+            }
+            (200, json!({"ok": true, "config": cfg}).to_string())
+        }
         Err(e) => (500, json!({"ok": false, "err": format!("config: {e}")}).to_string()),
     }
 }

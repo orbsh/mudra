@@ -34,6 +34,11 @@ pub struct Controller<'a, R: Runtime> {
     /// page carries no CDP openerId, so the page-tree parent link travels
     /// through this queue instead (see `watch::PendingParent`).
     pub pending: &'a mut Vec<crate::watch::PendingParent>,
+    /// `browser { proxy … }` from config.kdl, resolved per request by the
+    /// caller. Every context shares it: which backend a request takes is
+    /// sing-box's job, and a second rule system here could not be constrained
+    /// from outside (see SCHEMA's Instance note). `None` = direct.
+    pub proxy: Option<String>,
 }
 
 impl<'a, R: Runtime> Controller<'a, R> {
@@ -242,18 +247,19 @@ impl<'a, R: Runtime> Controller<'a, R> {
         // alive? join. dead? new instance reusing the old row's config.
         let alive = inst.as_ref().filter(|(_, i)| i.running == 1 && spawn::pid_alive(i.pid));
         if let Some((_, i)) = alive {
-            let (port, proxy, ext) = (i.port as u16, or_none(&i.proxy), or_none(&i.extensions));
-            self.rt.launch_join(&ctx, &url, proxy, ext).map_err(|e| e.to_string())?;
+            let (port, ext) = (i.port as u16, or_none(&i.extensions));
+            self.rt.launch_join(&ctx, &url, self.proxy.as_deref(), ext).map_err(|e| e.to_string())?;
             let title = self.store.page_title_for_url(&url).map_err(serr)?.unwrap_or_default();
             self.store.history_bump(&url, &title, crate::watch::now_ms()).map_err(serr)?;
             self.hand_off_parent(parent, port, &url);
             return Ok(json!({"mode": "joined", "port": port, "ctx": ctx}));
         }
-        // new instance: reuse the old row's config when present
-        let (proxy, ext) = inst
+        // new instance: the proxy comes from config.kdl (per-context rows no
+        // longer carry one); extensions stay per-context
+        let proxy = self.proxy.clone();
+        let ext = inst
             .as_ref()
-            .map(|(_, i)| (or_none(&i.proxy).map(str::to_string), or_none(&i.extensions).map(str::to_string)))
-            .unwrap_or((None, None));
+            .and_then(|(_, i)| or_none(&i.extensions).map(str::to_string));
         let reuse = inst.as_ref().map(|(k, _)| k.clone());
         let port = spawn::free_port(9200, 200).map_err(|e| e.to_string())?;
         let pid = self.rt.launch_new(&ctx, &url, port, proxy.as_deref(), ext.as_deref())?;
@@ -380,7 +386,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
         let (_, inst) = self
             .alive_instance_for(&ctx)?
             .ok_or(format!("ctx {ctx:?} not running; use open first"))?;
-        self.rt.launch_join(&ctx, &url, or_none(&inst.proxy), or_none(&inst.extensions))?;
+        self.rt.launch_join(&ctx, &url, self.proxy.as_deref(), or_none(&inst.extensions))?;
         self.store.history_bump(&url, "", crate::watch::now_ms()).map_err(serr)?;
         Ok(json!({"mode": "joined", "port": inst.port, "ctx": ctx}))
     }
@@ -1324,13 +1330,22 @@ impl<'a, R: Runtime> Controller<'a, R> {
         Ok(json!({"site": domain, "measured": prop, "proportion": band, "band": frac}))
     }
 
-    /// POST /conf {ctx, proxy?, extensions?} — per-instance proxy/ext
-    /// persistence (cmd_conf port). Omitted fields stay untouched;
-    /// "" clears (the CLI spells 'none'/'default' as "").
+    /// POST /conf {ctx, extensions?} — per-instance extension list (cmd_conf
+    /// port), plus a read of the one launch setting that is NOT per-instance.
+    /// The proxy lives in `config.kdl` as `browser { proxy "…" }` for every
+    /// context: it used to be a column on this row, so a store rebuild (or a
+    /// row rewrite) could erase it without a trace, and a per-context proxy is
+    /// a routing rule — which sing-box already owns. A `proxy` in the body is
+    /// therefore refused, not ignored.
     pub fn conf(&mut self, body: &Value) -> Result<Value, String> {
         let ctx = body.get("ctx").and_then(Value::as_str).unwrap_or_default();
         if ctx.is_empty() {
             return Err("need ctx".into());
+        }
+        if body.get("proxy").is_some() {
+            return Err(
+                "proxy is not per-context: declare it in config.kdl as\n  browser { proxy \"127.0.0.1:7890\" }\n(all contexts share it; routing is sing-box's job)".into(),
+            );
         }
         // situation-leaf check mirrors Python: refuse a non-leaf ctx
         let mut leaf = false;
@@ -1355,14 +1370,15 @@ impl<'a, R: Runtime> Controller<'a, R> {
         if !leaf {
             return Err(format!("not a situation leaf: {ctx:?}"));
         }
-        let proxy = body.get("proxy").and_then(Value::as_str);
         let extensions = body.get("extensions").and_then(Value::as_str);
         let k = self.store.config_row(ctx).map_err(serr)?;
-        self.store.instance_set_config(&k, proxy, extensions).map_err(serr)?;
+        // proxy: None = untouched (and it stays untouched forever now)
+        self.store.instance_set_config(&k, None, extensions).map_err(serr)?;
         let row = self.store.instances.get_row(&k).map_err(serr)?.ok_or("row vanished")?;
         Ok(json!({
             "ctx": ctx,
-            "proxy": or_none(&row.proxy).map(Value::from).unwrap_or(Value::Null),
+            "proxy": self.proxy.clone().map(Value::from).unwrap_or(Value::Null),
+            "proxy_source": "config.kdl browser { proxy … }",
             "extensions": or_none(&row.extensions).map(Value::from).unwrap_or(Value::Null),
         }))
     }

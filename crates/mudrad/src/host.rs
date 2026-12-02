@@ -727,8 +727,9 @@ pub async fn supervise(d: std::sync::Arc<Daemon>) {
 /// same as the merge.
 fn load_decls(d: &Arc<Daemon>) -> Vec<Decl> {
     let user = crate::config::user_config_path().unwrap_or_default();
+    let local = crate::config::local_config_path().unwrap_or_default();
     let mut decls: Vec<Decl> = Vec::new();
-    for path in [&d.config_default, &user] {
+    for path in [&d.config_default, &user, &local] {
         let Ok(text) = std::fs::read_to_string(path) else { continue };
         let cfg = match crate::config::parse(&text) {
             Ok(cfg) => cfg,

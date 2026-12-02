@@ -50,7 +50,15 @@ const GROUP_TABLES: &[(&str, &[(&str, &str)])] = &[
     ("progress", &[("height", "progressHeight"), ("colors", "progressColors")]),
     ("sequence", &[("timeout", "seqTimeout")]),
     ("ui", &[("thumbnails", "thumbnails"), ("indent", "indent")]),
+    // Launch-only, never extension config: which proxy every window is started
+    // with. It is a file setting because a store row is the wrong home for it —
+    // a store rebuild (SCHEMA's prototype policy) used to erase it silently.
+    ("browser", &[("proxy", "browserProxy")]),
 ];
+
+/// Settings the extension must never see: they change a launch, not a bar.
+/// `config_response` strips them, so `:set` cannot misread them as bar keys.
+pub const LAUNCH_ONLY_KEYS: &[&str] = &["browserProxy"];
 
 /// Flat keys that must land as JSON integers (the typed-read targets).
 const INT_KEYS: &[&str] = &[
@@ -234,6 +242,39 @@ pub fn load(default_path: &std::path::Path, user_path: &std::path::Path) -> Resu
 pub fn user_config_path() -> Option<std::path::PathBuf> {
     std::env::var_os("HOME")
         .map(|h| std::path::PathBuf::from(h).join(".config/mudra/config.kdl"))
+}
+
+/// The machine layer, `~/.config/mudra/local.kdl`, folded in after the user
+/// layer. It exists for settings that belong to THIS machine and must not be
+/// committed: the deployed tree is a git worktree, so anything written into
+/// `config.kdl` there shows up as a repository edit. Git-ignored by name.
+pub fn local_config_path() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME")
+        .map(|h| std::path::PathBuf::from(h).join(".config/mudra/local.kdl"))
+}
+
+/// Resolve a launch-only setting from the three layers, last one wins.
+/// A file that fails to parse is not fatal here: the caller is about to spawn
+/// a browser, and a broken config must not stop a window from opening (the
+/// `/config` endpoint reports the same error properly to the extension).
+pub fn launch_setting(default: &std::path::Path, key: &str) -> Option<String> {
+    let user = user_config_path().unwrap_or_default();
+    let local = local_config_path().unwrap_or_default();
+    let mut out = None;
+    for path in [default, user.as_path(), local.as_path()] {
+        let Ok(text) = std::fs::read_to_string(path) else { continue };
+        if let Ok(cfg) = parse(&text)
+            && let Some(Value::String(v)) = cfg.get(key)
+        {
+            out = Some(v.clone());
+        }
+    }
+    out.map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+}
+
+/// The `browser { proxy … }` a window is launched with, if any.
+pub fn browser_proxy(default: &std::path::Path) -> Option<String> {
+    launch_setting(default, "browserProxy").filter(|v| !matches!(v.as_str(), "none" | "off"))
 }
 
 #[cfg(test)]

@@ -154,7 +154,7 @@ impl Harness {
     fn verb(&mut self, path: &str, body: Value) -> Result<Value, String> {
         let Harness { store, rt, .. } = self;
         let mut pending = Vec::new();
-        let mut c = Controller { store, rt, pending: &mut pending };
+        let mut c = Controller { store, rt, pending: &mut pending, proxy: None };
         c.handle(path, &body)
     }
 
@@ -240,7 +240,9 @@ fn open_creates_an_instance_when_none_exists() {
 fn open_replaces_a_dead_instance_row_and_carries_config() {
     // Contract (the zombie-join blood lesson): DB running=1 alone never
     // means alive — pid liveness decides. A dead row is replaced by a new
-    // debug-port instance reusing the row (same id, proxy/extensions).
+    // debug-port instance reusing the row (same id, extensions). The proxy on
+    // that old row is deliberately ignored now: it is a launch setting from
+    // config.kdl, and every context shares it.
     let mut h = Harness::new();
     let k = seeded(&mut h);
     // kill the liveness: pid -> nonexistent, running flag left at 1
@@ -252,11 +254,43 @@ fn open_replaces_a_dead_instance_row_and_carries_config() {
     let r = h.verb("/open", json!({"url": "https://c.test"})).unwrap();
     assert_eq!(r["mode"], "new", "a dead pid must never be joined");
     let calls = h.calls();
-    assert!(matches!(&calls[0], Call::LaunchNew { proxy: Some(p), .. } if p == "http://p:1"), "proxy carried: {calls:?}");
+    assert!(
+        matches!(&calls[0], Call::LaunchNew { proxy: None, .. }),
+        "the stale row proxy must not be launched with: {calls:?}"
+    );
     let (k2, inst2) = h.store.instance_for_context("work").unwrap().unwrap();
     assert_eq!(k2, k, "old row reused (id stable)");
     assert_ne!(inst2.pid, u32::MAX);
     assert_eq!(inst2.extensions, "/e1", "extensions carried");
+}
+
+#[test]
+fn launch_takes_the_proxy_from_the_controller_not_the_row() {
+    // `browser { proxy … }` reaches every new window, dead row or not — the
+    // row no longer has a say (a store rebuild used to lose it).
+    let mut h = Harness::new();
+    seeded(&mut h);
+    h.store.put_state_text(state::CURRENT_CONTEXT, "work").unwrap();
+    let mut pending = Vec::new();
+    let mut c = Controller {
+        store: &mut h.store,
+        rt: &mut h.rt,
+        pending: &mut pending,
+        proxy: Some("127.0.0.1:7890".into()),
+    };
+    c.handle("/add", &json!({"url": "https://x.test", "ctx": "work"})).unwrap();
+    let r = c.handle("/open", &json!({"url": "https://y.test", "ctx": "inbox"})).unwrap();
+    assert_eq!(r["mode"], "new");
+    let calls = h.rt.take_calls();
+    // add joins (no spawn); the open of a fresh context spawns with the proxy
+    assert!(
+        matches!(&calls[0], Call::LaunchJoin { .. }),
+        "add must join, not spawn: {calls:?}"
+    );
+    assert!(
+        matches!(&calls[1], Call::LaunchNew { proxy: Some(p), .. } if p == "127.0.0.1:7890"),
+        "{calls:?}"
+    );
 }
 
 #[test]
@@ -809,33 +843,31 @@ fn col_remember_snaps_and_show_lists_bands() {
 }
 
 #[test]
-fn conf_checks_leaf_and_persists_omitted_fields_untouched() {
+fn conf_reads_the_proxy_from_the_file_and_refuses_a_per_context_one() {
+    // The proxy is a launch setting shared by every context (routing is
+    // sing-box's job), so a per-context write is refused rather than stored:
+    // a row that only looks authoritative is how the setting vanished before.
     let mut h = Harness::new();
-    seeded(&mut h); // work leaf, instance proxy=http://p:1 extensions=/e1
-    let e = h.verb("/conf", json!({"ctx": "nope", "proxy": "x"})).unwrap_err();
+    seeded(&mut h); // work leaf, instance extensions=/e1
+    let e = h.verb("/conf", json!({"ctx": "work", "proxy": "127.0.0.1:7890"})).unwrap_err();
+    assert!(e.contains("config.kdl"), "{e}");
+    assert!(e.contains("browser { proxy"), "{e}");
+
+    // the leaf check still owns every other field
+    let e = h.verb("/conf", json!({"ctx": "nope", "extensions": "/e2"})).unwrap_err();
     assert!(e.contains("not a situation leaf"), "{e}");
 
-    let r = h.verb("/conf", json!({"ctx": "work", "proxy": "http://q:2"})).unwrap();
-    assert_eq!(r["proxy"], "http://q:2");
-    assert_eq!(r["extensions"], "/e1", "omitted field stays");
+    // read: proxy from the launch setting (none in this harness), extensions
+    // from the row
+    let r = h.verb("/conf", json!({"ctx": "work"})).unwrap();
+    assert_eq!(r["proxy"], Value::Null);
+    assert_eq!(r["extensions"], "/e1");
 
-    // an unseen-but-legal leaf pre-creates a stopped row (running=0)
-    let sit = h
-        .store
-        .tag_by_name("situation")
-        .unwrap()
-        .into_iter()
-        .find(|(_, t)| t.parent_id == -1)
-        .unwrap()
-        .0;
-    let personal = TagKey { id: h.store.next_id(state::TAG_ID).unwrap() as u32 };
-    h.store.tags.put(&personal, &Tag { name: "personal".into(), parent_id: sit.id as i32, ..Default::default() }).unwrap();
-    // 'none'/'default' -> "" is the thin CLI's spelling job (Python
-    // cmd_conf resolved it before the write); the backend stays literal.
-    let r = h.verb("/conf", json!({"ctx": "personal", "proxy": ""})).unwrap();
-    assert_eq!(r["proxy"], Value::Null, "empty string clears the proxy");
-    let (_, inst) = h.store.instance_for_context("personal").expect("store read").expect("stopped row");
-    assert_eq!(inst.running, 0);
+    // extensions still write through, and only them
+    let r = h.verb("/conf", json!({"ctx": "work", "extensions": ""})).unwrap();
+    assert_eq!(r["extensions"], Value::Null, "empty clears");
+    let (_, inst) = h.store.instance_for_context("work").expect("store read").expect("row");
+    assert_eq!(inst.proxy, "http://p:1", "the row's proxy column is never touched");
 }
 
 #[test]

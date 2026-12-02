@@ -179,9 +179,6 @@ enum Cmd {
     Conf {
         /// situation leaf
         ctx: String,
-        /// proxy e.g. 127.0.0.1:7890, or 'none'
-        #[arg(long)]
-        proxy: Option<String>,
         /// comma-separated extension dirs, or 'default'
         #[arg(long = "ext")]
         ext: Option<String>,
@@ -247,7 +244,7 @@ fn main() {
         Cmd::Dev { on } => dev(on),
         Cmd::Add { url, ctx } => add(&url, ctx),
         Cmd::Close { query, ctx } => close(query, ctx),
-        Cmd::Conf { ctx, proxy, ext } => conf(&ctx, proxy, ext),
+        Cmd::Conf { ctx, ext } => conf(&ctx, ext),
         Cmd::Col { action, site } => col(&action, site),
         Cmd::Tag {
             action,
@@ -533,17 +530,9 @@ fn close(query: Option<String>, ctx: Option<String>) -> i32 {
     0
 }
 
-fn conf(ctx: &str, proxy: Option<String>, ext: Option<String>) -> i32 {
+fn conf(ctx: &str, ext: Option<String>) -> i32 {
     let mut body = json!({"ctx": ctx});
-    // Python resolved the spellings CLI-side: none/off -> clear, default -> clear
-    if let Some(p) = proxy {
-        let p = if matches!(p.to_lowercase().as_str(), "none" | "off") {
-            String::new()
-        } else {
-            p
-        };
-        body["proxy"] = json!(p);
-    }
+    // Python resolved the spellings CLI-side: default -> clear
     if let Some(e) = ext {
         let e = if matches!(e.to_lowercase().as_str(), "default" | "") {
             String::new()
@@ -553,9 +542,12 @@ fn conf(ctx: &str, proxy: Option<String>, ext: Option<String>) -> i32 {
         body["extensions"] = json!(e);
     }
     let r = ctl("/conf", body);
-    let proxy = r["proxy"].as_str().unwrap_or("(none)");
-    let ext = r["extensions"].as_str().unwrap_or("(default surfingkeys)");
+    // The proxy is not per-context: it is one `browser { proxy … }` in
+    // config.kdl, shared by every window (routing belongs to sing-box).
+    let proxy = r["proxy"].as_str().unwrap_or("(none — direct)");
+    let ext = r["extensions"].as_str().unwrap_or("(default)");
     println!("ctx {}: proxy={proxy}  extensions={ext}", repr(ctx));
+    println!("  proxy lives in config.kdl: browser {{ proxy \"127.0.0.1:7890\" }}");
     0
 }
 

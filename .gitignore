@@ -18,5 +18,8 @@ build/
 mudra.sqlite
 *.sqlite3
 node_modules/
+# machine-local config layer (~/.config/mudra/local.kdl when the config dir is
+# this worktree: per-machine settings like browser proxy must not be committed)
+local.kdl
 # rust
 /target
