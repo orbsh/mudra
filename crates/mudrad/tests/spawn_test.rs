@@ -175,19 +175,27 @@ fn stale_singleton_lock_is_reported_but_live_one_is_not() {
 // ================= extension cache points (dev_mode lesson) =================
 
 #[test]
-fn clear_extension_caches_removes_all_five_points() {
-    // Contract: dev_mode clears exactly the five measured cache points;
-    // bumping the manifest version is not enough (chromium serves old
-    // SW/content code from them).
+fn clear_extension_caches_removes_every_measured_point() {
+    // Contract: dev_mode clears exactly the measured cache points; bumping the
+    // manifest version is not enough (chromium serves old SW/content code from
+    // them). The worker's registration lives in `Service Worker/Database` and
+    // is the one that matters most: a registration chromium no longer accepts
+    // keeps `sendMessage` answering "Receiving end does not exist" for the life
+    // of the profile, and no amount of ScriptCache wiping fixes it.
     let dir = std::env::temp_dir().join(format!("mudra-cache-{}", std::process::id()));
     for sub in EXTENSION_CACHE_POINTS {
         std::fs::create_dir_all(dir.join(sub)).unwrap();
         std::fs::write(dir.join(sub).join("blob"), b"cached").unwrap();
     }
-    assert_eq!(EXTENSION_CACHE_POINTS.len(), 5, "the measured five, no fewer");
+    assert_eq!(
+        EXTENSION_CACHE_POINTS.len(),
+        EXTENSION_CACHE_POINTS.iter().collect::<std::collections::HashSet<_>>().len(),
+        "no duplicates in the list"
+    );
+    assert!(EXTENSION_CACHE_POINTS.contains(&"Default/Service Worker/Database"), "the registration counts");
 
     let cleared = clear_extension_caches(&dir);
-    assert_eq!(cleared, 5);
+    assert_eq!(cleared, 6);
     for sub in EXTENSION_CACHE_POINTS {
         assert!(!dir.join(sub).exists(), "{sub} must be gone");
     }
@@ -209,7 +217,8 @@ fn clear_extension_script_caches_spares_the_http_cache() {
         std::fs::write(dir.join(sub).join("blob"), b"cached").unwrap();
     }
 
-    assert_eq!(clear_extension_script_caches(&dir), 4);
+    assert_eq!(clear_extension_script_caches(&dir), 5);
+    assert!(!dir.join("Default/Service Worker/Database").exists(), "the registration goes with the scripts");
     for sub in EXTENSION_SCRIPT_CACHE_POINTS {
         assert!(!dir.join(sub).exists(), "{sub} must be gone");
     }
