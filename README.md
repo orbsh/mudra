@@ -64,7 +64,7 @@ process that spawns/kills windows and writes the store.
 | `mudra goto <url>` / `back` / `forward` / `reload` `[--ctx LEAF]` | navigation |
 | `mudra page move-here\|swap\|close <url> [--ctx]` | page-mode actions on the selected page |
 | `mudra move <ctx> <workspace>` | move that context's windows to a workspace (niri) |
-| `mudra conf <ctx> [--proxy <p>] [--ext <csv>]` | per-context proxy / extension list (applied on next open/add) |
+| `mudra conf <ctx> [--ext <csv>]` | per-context extension list (applied on next open/add); the proxy is not per-context — it is `browser { proxy … }` in config.kdl |
 | `mudra col [remember\|show] [site]` | column-width memory (niri) |
 | `mudra tag init\|add\|remove [tag_id] [page_id]` | tag-forest seed / page assignment (`page_id` omitted = focused page) |
 | `mudra hook set\|ls\|rm <name> [--code\|--file] [--matches] [--enable\|--disable]` | page-side hooks (ns 9) |
@@ -86,7 +86,7 @@ acceptance criteria: **`docs/SCHEMA.md`** (Chinese twin: `docs/SCHEMA.zh-CN.md`)
 | 2 | Page | `id: u64` → `instance_id`, `target_id` (CDP string), `url`, `title`, `position`, `opened_at`, `closed_at`, `deleted_at`, `parent_id` (opener page); access `by_instance`, `by_parent`, `by_target`; the addressing text is *not* indexed |
 | — | page_tag | junction, no ns of its own: one edge entry lives in Page ns 2, the other in Tag ns 1 |
 | 3 | *retired* | permanent hole — no slot reuse |
-| 4 | Instance | `id: u32` → `profile` (situation leaf), `port`, `pid`, `running`, `proxy`, `extensions`; access `by_profile` |
+| 4 | Instance | `id: u32` → `profile` (situation leaf), `port`, `pid`, `running`, `extensions`; access `by_profile`. The `proxy` column is a record of what the window was launched with — it is never read back (see config.kdl `browser { proxy … }`) |
 | 5 | SiteWidth | site → column-width proportion (0–1) |
 | 6 | State | fixed slots: `current_context`, `sort`, `dev_mode`, and the `tag_id` / `page_id` / `instance_id` counters |
 | 7 | History | address visits, `by_url` func index; written by `/open` and `/add` via `history_bump`; **no epoch bump** |
@@ -117,9 +117,11 @@ acceptance criteria: **`docs/SCHEMA.md`** (Chinese twin: `docs/SCHEMA.zh-CN.md`)
 - **Epoch discipline**: a write reports whether anything actually changed, and only then
   does the epoch bump. The panel never polls — it hears the epoch number and re-pulls.
 - Spawn flags: `chromium --app=<url> --remote-debugging-port=<dyn>
-  --user-data-dir=<profile> --no-first-run`, plus `--proxy-server=<url>`
-  (`--proxy-bypass-list` optional) and `--load-extension=<dir1>,<dir2>` from the instance
-  row. The default extension is the in-repo `frontend/`.
+  --user-data-dir=<profile> --no-first-run`, plus `--proxy-server=<url>` when
+  config.kdl declares `browser { proxy … }` (one value for every context —
+  routing is sing-box's job, not a second rule system here) and
+  `--load-extension=<dir1>,<dir2>` from the instance row. The default extension
+  is the in-repo `frontend/`.
 
 ## Pages, windows & CDP
 
@@ -226,23 +228,40 @@ scoring (2026-10-14):
   times the display depth, since the list scrolls. One query per keystroke was what made
   typing feel slow, and the requests also queue on the daemon's single store lock, which is
   why the query cost itself had to come down.
-- **Transport**: every verb rides one Port per page to the extension's service worker, which
-  forwards it to mudrad over `POST :8899`. A content script cannot reach `127.0.0.1` itself on
-  an https page (measured: `fetch` → `TypeError: Failed to fetch`, socket → error in 2 ms) and
-  MV3 gives it no cross-origin privilege, so the extension context is the only exempt one. The
-  port pairs replies by `id` and the page pings it every 20 s, which holds only while the page
-  is visible: a hidden page's timers are throttled (measured: the 20 s interval stopped after
-  six ticks in a background tab), so a stopped worker is the normal state of a window that has
-  been in the background. Two defenses make that invisible: a call that meets a teardown
-  reconnects and repeats once (read verbs only — `new` and `visit` are never repeated, a second
-  one would open a second window / count the address twice), and the page wakes the worker on
-  focus or visibility change, before the first key.
-- **A worker that dies stays dead** — and that was this daemon's own doing: clearing a
-  profile's `Default/Service Worker/…` under a LIVE browser evicts the worker's script, after
-  which every message answers `Receiving end does not exist` until the browser exits. Reproduced
-  in a clean profile (answer, wipe the five cache points, 45 s later: dead). mudrad now clears
-  those caches only when nothing holds the profile (`spawn::profile_in_use` — the panel outlives
-  daemon restarts, so its second spawn was joining a live browser).
+- **Transport**: every verb is one `runtime.sendMessage` to the extension's service
+  worker, which forwards it to mudrad over `POST :8899`. A content script cannot reach
+  `127.0.0.1` itself on an https page (measured: `fetch` -> `TypeError: Failed to fetch`,
+  socket -> error in 2 ms) and MV3 gives it no cross-origin privilege, so the extension
+  context is the only exempt one. Messaging rather than a `runtime.connect` Port, because a
+  Port is torn down with the worker: a call posted to a port that just died is dropped in
+  silence and the page sits out its whole timeout, which is what "the address filter stopped
+  responding" turned out to be. A message is the browser's own wake-up path — it starts a
+  stopped worker and is queued until the worker is ready, and it rejects in milliseconds when
+  there is nothing left to answer, so the page needs no keepalive and no reconnect. A read
+  verb is still repeated once when the bridge blinked (never `new`/`visit`: a second one
+  would open a second window / count the address twice), and a 20 s ping keeps the worker
+  warm while the page is visible — a latency choice, not a correctness one (a wake costs
+  ~120 ms, measured).
+- **The list never waits in silence**: the address line paints cached rows for the exact
+  query it is about to ask (re-typing a query is instant, `6 ms` measured), an empty list
+  while a new one is on the wire, and the answer when it lands — `171-214 ms` cold with the
+  worker killed before the keystroke, `~150 ms` warm on the 67k-row log. Only rows belonging
+  to this query are ever painted, so Enter can never take a stale row.
+- **A worker that dies stays dead.** Twice over. Clearing a profile's
+  `Default/Service Worker/…` under a LIVE browser evicts the worker's script, after which every
+  message answers `Receiving end does not exist` until the browser exits (reproduced in a clean
+  profile: answer, wipe, 45 s later dead), so mudrad clears caches only when nothing holds the
+  profile (`spawn::profile_in_use` — the panel outlives daemon restarts, so its second spawn was
+  joining a live browser). And the *registration* outlives a script-cache wipe: a profile whose
+  `Default/Service Worker/Database` came from an extension state chromium no longer accepts keeps
+  answering `Could not establish connection. Receiving end does not exist.` for every verb, no
+  matter how often `ScriptCache` is cleared — measured on the same profile, which works the
+  moment that directory is gone. The cold-start clear therefore takes the registration with the
+  scripts.
+- **A window's profile is its context.** `--user-data-dir=<data dir>/profiles/<ctx>`, and an
+  empty `ctx` from a caller that has not resolved one yet is treated as absent (it used to
+  resolve to the *empty* name, i.e. `profiles/` — one shared profile for every such window, which
+  is also why the cache clearing above never touched the profile chromium actually used).
 
 ## Extension plane
 

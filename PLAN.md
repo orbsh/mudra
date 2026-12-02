@@ -19,6 +19,10 @@
   - [x] 控制台 `events` / `hooks` 两个视图 — 2026-10-13
 - [x] 部署：cargo 产物 + systemd user 服务 + `MUDRA_FRONTEND_DIR` — 2026-09-29，2026-10-21 修（`GET /config` 恒 500 那条）
 - [x] 存储换代 — 2026-12-02 — okm 由 3f03384 提到 d9e8220c：文档布局 generation 1（key 头字节 `0x80|ns_hi`，okm ADR-0075 §2），旧库是 generation 0 且 payload 编码不同，按"删库重建"政策重建 store；60,125 行历史经 `/export` → `/import` 回灌，标签树 `/tag_seed` 重建（与旧树逐节点一致，29 节点），当前 ctx 复位到 inbox。旧库保留在 `~/.local/share/mudra/store.gen0-20261202`
+- [x] 代理从 store 搬到文件 — 2026-12-02 — 每窗口一个 `--proxy-server`，但值只在 `config.kdl` 的 `browser { proxy … }`（机器本地层 `~/.config/mudra/local.kdl`，git 忽略），所有上下文共用一个值：选哪条后端是 sing-box 的职责，mudra 再长一套规则既重复又没法从外部约束。Instance 行的 `proxy` 列降级为"这次怎么拉起的"记录，`/conf` 只读、拒绝按上下文写代理。此前的空格来自把设置存在原型期可删的 store 里
+- [x] 键位改名的兼容层 — 2026-12-02 — profile 里 `f→hints`、`w→scrollPageUp` 这类旧命令名在改名后静默失效（`f` 成了死键，这就是"hint 不能用了"）；现在读取时过别名表（hints→hint、scrollPageUp→pageUp…），未知/多字符绑定在状态条报一次并列进 `?` 清单，`keyToCommand` 改成一次建 key→command 索引
+- [x] 补全链路的传输换掉 — 2026-12-02 — Port 与 worker 同生同死，发给刚死掉的 Port 的消息被静默丢弃、页面坐等 2.5s 超时，"地址过滤动不动就没反应"就是这个；改成 `runtime.sendMessage`（浏览器自己会唤醒 worker，无接收方时毫秒级拒），删掉心跳/重连逻辑，列表改成"按键即画本 query 的缓存（重复查询 6ms）→ 空列表 → 答案落地（冷 171–214ms / 温 ~150ms，67k 行）"，且只画属于当前 query 的行，避免 Enter 落到过期的行上
+- [x] 两条"扩展整条链不通"的根因 — 2026-12-02 — ①`ctx: ""` 被当成上下文名，于是窗口的 `--user-data-dir` 落在 `profiles/`（所有这类窗口共用一个 profile），而冷启动清理清的是 `profiles/<ctx>`：清的地方和用的地方从来不是一个。现在空 ctx 等同于没给。②`Default/Service Worker/Database` 里的旧注册比脚本缓存活得久，留着它每条消息都是 `Could not establish connection. Receiving end does not exist.`，清多少次 `ScriptCache` 都没用（同一 profile 实测：只删这个目录立刻恢复）；清理清单把它并进去了
 
 ## 路线（未做）
 

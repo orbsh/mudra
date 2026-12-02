@@ -109,7 +109,11 @@ index bodies and no 12-byte ones. The reverse read above is a lead face
 
 - key: `id: u32` (auto-increment via the `instance_id` counter).
 - payload: `profile` (situation leaf name), `port`, `pid`, `running`,
-  `proxy`, `extensions`.
+  `proxy`, `extensions`. `proxy` is a record of the launch, not a setting:
+  nothing reads it back. The window's proxy is `browser { proxy … }` in
+  config.kdl — one value for every context (which backend a request takes is
+  sing-box's job; a second rule system here could not be constrained from
+  outside), and a store rebuild must never be able to erase it.
 - access method: `by_profile` func index on `profile`.
 
 ### SiteWidth (ns 5)

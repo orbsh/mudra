@@ -47,12 +47,11 @@ launcher 只保留 `p`（Page 热路径单动作）。面板成为 tag-forest �
   `/config`（`ui.thumbnails` 开关）。响应均带 `Access-Control-Allow-Origin: *`。
 - **扩展的地址栏不直连 `:8899`**：https 页上浏览器禁止页面自身访问 127.0.0.1（mixed content /
   private network：实测 fetch 直接 TypeError、ws 2ms 内报错），而 MV3 也不再给 content
-  script 跨域权限 —— 扩展自己的 context 是唯一豁免者。所以每个页面对 service worker 开一条
-  **Port**（`{id, type, ...}` 进、`{id, ok, ...}` 出），worker 再 `POST` 上面这些动词。
-  Port 同时是心跳：页面每 20s 发一次 ping，但这只在页面可见时成立——隐藏页的定时器被节流
-  （实测后台标签页的 20s 间隔跑了六次就停），所以"worker 已停"是窗口在后台待过的常态。
-  撞上回收的调用会换一条新 Port 重发一次（只限读动词；`new`/`visit` 绝不重发），页面在
-  focus／重新可见时先唤醒 worker。
+  script 跨域权限 —— 扩展自己的 context 是唯一豁免者。所以每个动词都是一条
+  **`runtime.sendMessage`**（`{id, type, ...}` 进、`{id, ok, ...}` 出），worker 再 `POST` 上面这些动词。
+  用消息而不是 Port：Port 与 worker 同生同死，发给刚死掉的 Port 的消息被静默丢弃，页面随后
+  坐等整个超时（这正是"过滤不动了"的原因）；消息会把停掉的 worker 唤醒、被拒时毫秒级返回。
+  可见期间每 20s 一条 ping 只是让唤醒成本（约 120ms）不落在按键上；`new`/`visit` 遇桥断绝不重发。
 
 ### 面板窗口的调试口（9480）
 

@@ -42,7 +42,7 @@ mudra ui                          # web 控制台
 | `mudra goto <url>` / `back` / `forward` / `reload` `[--ctx LEAF]` | 导航 |
 | `mudra page move-here\|swap\|close <url> [--ctx]` | 对选中页做页级动作 |
 | `mudra move <ctx> <workspace>` | 把该上下文的窗口移到某 workspace（niri） |
-| `mudra conf <ctx> [--proxy <p>] [--ext <csv>]` | 按上下文设置代理 / 扩展清单（下次 open/add 生效） |
+| `mudra conf <ctx> [--ext <csv>]` | 按上下文设置扩展清单（下次 open/add 生效）；代理不是按上下文的——它在 config.kdl 的 `browser { proxy … }` |
 | `mudra col [remember\|show] [site]` | 列宽记忆（niri） |
 | `mudra tag init\|add\|remove [tag_id] [page_id]` | tag 森林种子 / 页指派（省略 `page_id` = 聚焦页） |
 | `mudra hook set\|ls\|rm <name> [--code\|--file] [--matches] [--enable\|--disable]` | 页面侧钩子（ns 9） |
@@ -62,7 +62,7 @@ mudra ui                          # web 控制台
 | 2 | Page | `id: u64` → `instance_id`、`target_id`（CDP 字符串）、`url`、`title`、`position`、`opened_at`、`closed_at`、`deleted_at`、`parent_id`（开它的页）；访问法 `by_instance`、`by_parent`、`by_target`；指称文本**不设索引** |
 | — | page_tag | junction，自己不占 ns：一条边落在 Page ns 2，另一条落在 Tag ns 1 |
 | 3 | *退役* | 永久空洞——槽位不复用 |
-| 4 | Instance | `id: u32` → `profile`（situation 叶）、`port`、`pid`、`running`、`proxy`、`extensions`；访问法 `by_profile` |
+| 4 | Instance | `id: u32` → `profile`（situation 叶）、`port`、`pid`、`running`、`extensions`；访问法 `by_profile`。`proxy` 列只记录窗口当时用什么代理拉起，永不被读回（代理见 config.kdl 的 `browser { proxy … }`） |
 | 5 | SiteWidth | 站点 → 列宽比例（0–1） |
 | 6 | State | 定长槽位：`current_context`、`sort`、`dev_mode`，以及 `tag_id` / `page_id` / `instance_id` 三个计数器 |
 | 7 | History | 地址访问记录，`by_url` 函数索引；由 `/open`、`/add` 经 `history_bump` 写入；**不 bump epoch** |
@@ -81,7 +81,7 @@ mudra ui                          # web 控制台
 - 拉起的实例带 `PDEATHSIG`：daemon 死掉不会留下孤儿浏览器。
 - 控制台的数据来自同一 API 的 shaped reads（`/forest`、`/ctx_pages`、`/events`、`/hook_list`）；WebSocket 只承载 epoch 失效帧，从不承载数据。
 - **epoch 纪律**：写操作报告"是否有实际变化"，只有变了才 bump epoch。控制台从不轮询——听到 epoch 数字后重拉。
-- 拉起参数：`chromium --app=<url> --remote-debugging-port=<动态端口> --user-data-dir=<profile> --no-first-run`，外加实例行里的 `--proxy-server=<url>`（`--proxy-bypass-list` 可选）与 `--load-extension=<dir1>,<dir2>`。默认扩展是仓内 `frontend/`。
+- 拉起参数：`chromium --app=<url> --remote-debugging-port=<动态端口> --user-data-dir=<profile> --no-first-run`，外加 config.kdl 声明 `browser { proxy … }` 时的 `--proxy-server=<url>`（所有上下文共用一个值——选哪条后端是 sing-box 的事，不在这里再长一套规则）与实例行里的 `--load-extension=<dir1>,<dir2>`。默认扩展是仓内 `frontend/`。
 
 ## 页面、窗口与 CDP
 
@@ -125,8 +125,9 @@ mudra ui                          # web 控制台
 - 两条召回腿都不命中的地址，无论访问多少次都不出现在非空查询里。空查询不是搜索：它答的是最近打开的若干行（新的在前）——地址栏是空行打开的，那时问的是"我刚才在哪"。
 - `by_addr` / `by_title` 已退役：子序列没有索引可答，召回就是一次全读，索引失去了剪枝对象。这一趟跑在常驻语料（`HistoryIndex`：指称文本已折好，由两条写路径同步维护）上，不跑在表上——拿表读来付是 60k 行上每查询 490ms，语料上一次 40–80ms、空查询约 2ms。这个代价由三道剪枝撑起来，且都不改分数：每行一个 128 位字符掩码，缺任一查询字符的行在两个半边都没读之前就出局；ASCII 查询碰上 ASCII 行（几乎全是）走字节路径，且查询字符全部落位即停；每条腿最多交给融合 1024 个名次，用选择而非全排序（`docs/SCHEMA.zh-CN.md` History 节）。
 - 地址栏**每段打字停顿问一次**（60ms 去抖）、**取 30 条候选**（显示深度的三倍，列表可滚）。每按键一次查询才是"打字卡"的真凶，且请求在 daemon 那把 store 锁上排队——所以查询本身的代价必须先降下来。
-- **传输**：每个动词都走"页面 → service worker 的一条 Port → `POST :8899`"。content script 在 https 页上够不到 `127.0.0.1`（实测：`fetch` → `TypeError: Failed to fetch`，socket → 2ms 内报错），MV3 也不给它跨域权限，扩展 context 是唯一豁免者。Port 按 `id` 配对回答，页面每 20s 发一次 ping——这只在页面可见时成立：隐藏页的定时器被节流（实测后台标签页的 20s 间隔跑了六次就停），所以"worker 已停"是窗口在后台待过的常态，不是坏掉。两件事让它不可见：撞上回收的调用换一条新 Port 重发一次（只限读动词；`new`/`visit` 绝不重发，第二次会多开一个窗口／多记一次访问），页面在 focus／重新可见时先把 worker 唤醒，赶在第一个按键之前。
-- **worker 一旦真死就再也活不过来**——而这事是 mudrad 自己干的：在浏览器**正在跑**该 profile 时清 `Default/Service Worker/…`，worker 的脚本就没了，之后每条消息都是 `Receiving end does not exist` 直到该浏览器退出。已在干净 profile 里复现（先能答，抹掉五个缓存点，45s 后全死）。现在只有"没人占着这个 profile"时才清缓存（`spawn::profile_in_use`——面板是跨 daemon 重启存活的，它第二次 spawn 其实是 join 一个活着的浏览器）。
+- **传输**：每个动词都是一条 `runtime.sendMessage` 到扩展的 service worker，再由它 `POST :8899`。content script 在 https 页上够不到 `127.0.0.1`（实测 `fetch` → `TypeError: Failed to fetch`，socket → 2ms 内报错），MV3 也不给它跨域权限，扩展 context 是唯一豁免者。用消息而不是 `runtime.connect` 的 Port，是因为 Port 与 worker 同生同死：发给刚死掉的 Port 的消息会被静默丢弃，页面随即坐等自己的整个超时——这就是"地址过滤不动了"的真身。消息是浏览器自带的唤醒通道：worker 停了它会把消息排队并把它启动起来，没有 worker 能接收时它毫秒级报错，所以页面既不需要心跳也不需要重连。桥眨了一下眼时读动词仍会重发一次（`new`/`visit` 绝不重发：第二次会多开一个窗口／多记一次访问），可见期间每 20s 一条 ping 让 worker 保持温热——那是延迟选择，不是正确性依赖（实测唤醒一次约 120ms）。
+- **worker 一旦真死就再也活不过来**，而且有两条路。其一：在浏览器**正在跑**该 profile 时清 `Default/Service Worker/…`，worker 的脚本就没了，之后每条消息都是 `Receiving end does not exist` 直到该浏览器退出（干净 profile 复现：先能答，抹掉，45s 后全死），所以现在只有"没人占着这个 profile"时才清（`spawn::profile_in_use`——面板跨 daemon 重启存活，它第二次 spawn 其实是 join 一个活着的浏览器）。其二：**注册本身比脚本缓存活得久**——`Default/Service Worker/Database` 里留着 chromium 已不再接受的注册时，每一条消息都会得到 `Could not establish connection. Receiving end does not exist.`，清多少次 `ScriptCache` 都没用（同一个 profile 实测：只删这个目录，立刻恢复）。所以冷启动的清理把注册和脚本一起清掉。
+- **窗口的 profile 就是它的上下文**：`--user-data-dir=<数据目录>/profiles/<ctx>`。调用方还没解析出上下文时发来的空 `ctx` 按"没给"处理——它以前会被当成一个叫空字符串的上下文，于是这些窗口共用 `profiles/` 这一个 profile，上面那条清缓存也就永远清在错的地方。
 
 ## 扩展面
 

@@ -91,7 +91,10 @@ Rust 重写的 mudrad 用单一 fjall store 取代 sqlite 文件，经 okm 静�
 
 - key：`id: u32`（自增，走 `instance_id` 计数器）。
 - payload：`profile`（situation 叶名）、`port`、`pid`、`running`、
-  `proxy`、`extensions`。
+  `proxy`、`extensions`。`proxy` 是"这次怎么拉起的"的记录，不是设置：
+  没有代码读回它。窗口的代理来自 config.kdl 的 `browser { proxy … }`——
+  所有上下文共用一个值（选哪条后端是 sing-box 的事，在这里再长一套规则
+  外部约束不了），而且删库重建永远不该能把它抹掉。
 - 访问方法：`by_profile` func 索引（对 `profile`）。
 
 ### SiteWidth（ns 5）
