@@ -279,18 +279,25 @@ fn physical_key_layout_is_locked() {
     assert_eq!(<HookKey as okm_core::KeyEncode>::KEY_LEN, 8);
     assert_eq!(&PageKey { id: 258 }.encode(), &[0, 0, 0, 0, 0, 0, 1, 2]);
 
-    // document ns prefixes: [0 ns_hi][ns_lo] per declaration order
-    assert_eq!(<Tag as Document>::NS_PREFIX, vec![0, 1]);
-    assert_eq!(<Page as Document>::NS_PREFIX, vec![0, 2]);
-    assert_eq!(<Instance as Document>::NS_PREFIX, vec![0, 4]);
-    assert_eq!(<SiteWidth as Document>::NS_PREFIX, vec![0, 5]);
-    assert_eq!(<State as Document>::NS_PREFIX, vec![0, 6]);
-    assert_eq!(<History as Document>::NS_PREFIX, vec![0, 7]);
-    assert_eq!(<Event as Document>::NS_PREFIX, vec![0, 8]);
-    assert_eq!(<Hook as Document>::NS_PREFIX, vec![0, 9]);
+    // document ns prefixes: [ns_hi | generation parity][ns_lo] (okm ADR-0075 §2).
+    // The high bit of the first byte is the parity of the declared layout
+    // version — mudra declares none, so it takes okm's default. Pinning the
+    // versions here is deliberate: a bump moves every key's first byte and is a
+    // store migration, so it must fail this test and be updated on purpose.
+    assert_eq!(<Tag as Document>::LAYOUT_VERSION, 1, "mudra layouts are generation 1");
+    assert_eq!(<Page as Document>::LAYOUT_VERSION, 1);
+    let generation_hi = 0x80; // (layout version 1) & 1, shifted into the ns's high bit
+    assert_eq!(<Tag as Document>::NS_PREFIX, vec![generation_hi, 1]);
+    assert_eq!(<Page as Document>::NS_PREFIX, vec![generation_hi, 2]);
+    assert_eq!(<Instance as Document>::NS_PREFIX, vec![generation_hi, 4]);
+    assert_eq!(<SiteWidth as Document>::NS_PREFIX, vec![generation_hi, 5]);
+    assert_eq!(<State as Document>::NS_PREFIX, vec![generation_hi, 6]);
+    assert_eq!(<History as Document>::NS_PREFIX, vec![generation_hi, 7]);
+    assert_eq!(<Event as Document>::NS_PREFIX, vec![generation_hi, 8]);
+    assert_eq!(<Hook as Document>::NS_PREFIX, vec![generation_hi, 9]);
 
     // page_tag is a relation table of its own: the pair is the key, page first
-    assert_eq!(<PageTag as Document>::NS_PREFIX, vec![0, 3]);
+    assert_eq!(<PageTag as Document>::NS_PREFIX, vec![generation_hi, 3]);
     assert_eq!(<PageTagKey as okm_core::KeyEncode>::KEY_LEN, 12);
     assert_eq!(
         &PageTagKey { page: 1, tag: 2 }.encode(),

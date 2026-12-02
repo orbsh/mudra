@@ -18,6 +18,7 @@
   - [x] 页面钩子（Tampermonkey 式）：Hook collection（ns 9）与 `/hook_*` 动词 — 2026-10-13
   - [x] 控制台 `events` / `hooks` 两个视图 — 2026-10-13
 - [x] 部署：cargo 产物 + systemd user 服务 + `MUDRA_FRONTEND_DIR` — 2026-09-29，2026-10-21 修（`GET /config` 恒 500 那条）
+- [x] 存储换代 — 2026-12-02 — okm 由 3f03384 提到 d9e8220c：文档布局 generation 1（key 头字节 `0x80|ns_hi`，okm ADR-0075 §2），旧库是 generation 0 且 payload 编码不同，按"删库重建"政策重建 store；60,125 行历史经 `/export` → `/import` 回灌，标签树 `/tag_seed` 重建（与旧树逐节点一致，29 节点），当前 ctx 复位到 inbox。旧库保留在 `~/.local/share/mudra/store.gen0-20261202`
 
 ## 路线（未做）
 

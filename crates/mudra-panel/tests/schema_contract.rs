@@ -34,11 +34,19 @@ mod tests {
         let dir = tempfile::tempdir().expect("tmpdir");
         let store =
             mudra_store::MudraStore::open(&dir.path().join("store")).expect("open store");
-        // the full-range scan prefix is exactly the two-byte ns header
+        // the full-range scan prefix is the two-byte ns header: ns in the low
+        // byte, and in the high byte the generation bit — the parity of the
+        // table's layout version (okm ADR-0075 §2). mudra declares no layout
+        // version, so it rides okm's default (1), and the bit is set.
+        assert_eq!(
+            mudra_store::State::LAYOUT_VERSION,
+            1,
+            "a generation bump moves every key; it must fail here on purpose"
+        );
         assert_eq!(
             schema::state_prefix(),
-            vec![0x00, 0x06],
-            "State ns 6 per SCHEMA (big-endian header)"
+            vec![0x80, 0x06],
+            "State ns 6, generation 1 (big-endian header)"
         );
         assert!(store.state.primary_key(&mudra_store::StateKey { slot: 1 }).starts_with(&schema::state_prefix()));
     }
