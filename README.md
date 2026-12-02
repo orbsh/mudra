@@ -181,17 +181,28 @@ acceptance criteria: **`docs/SCHEMA.md`** (Chinese twin: `docs/SCHEMA.zh-CN.md`)
 - **The address bar is the command line** (2026-10-22, three rounds). `o` / `O` merely type
   `open ` / `new ` into the same input line. Once a space appears, candidates switch to
   *live pages (console role only) + open history*; Tab moves the selection across
-  candidates, a lone candidate completes into the line, Enter takes the highlighted one
-  (no match = the typed text is used). **There is no second-level picker** — one Enter
-  either way, and no dead keystroke after `:open ` (an empty line + Backspace leaves
-  command mode).
+  candidates, a lone candidate completes into the line. **There is no second-level
+  picker** — one Enter either way, and no dead keystroke after `:open ` (an empty line +
+  Backspace leaves command mode).
+- **What Enter means is Chrome's rule, and it is the first row** (2026-12-02). The bar
+  resets the highlight on every keystroke, so `items[0]` is the decision. It is the text
+  you typed — `open` if it looks like an address (a scheme, or one token naming a host: a
+  dot, `localhost`, an IPv4, an explicit `:port`), `search` otherwise — and a history row
+  only sits above it when that row's URL *starts with* those characters. Before this,
+  whatever you typed, Enter took the top-ranked history hit; the rule now is
+  "the first row is what you typed, unless a row starts with it". The search template is
+  `browser { search "…{q}…" }` in config.kdl (default Google), applied with
+  `encodeURIComponent`; it is the only knob — the address-or-query test is not
+  configurable.
 - **Two verbs**: `open` navigates in place (`location.href`; hint `w` and the picker's
   Enter use it), `new` opens another `--app` page window (hint `W`, i.e. mudrad `/open`).
   The console never navigates in place — always `new`.
-- **URL normalization lives in one place** (`spawn::normalize_url`): a missing scheme
+- **URL normalization still lives in one place** (`spawn::normalize_url`): a missing scheme
   becomes `https://`; a single-label bare word gets `.com` (`bing` → `bing.com`), while
-  `localhost`, hosts with a port, userinfo, or a dot are kept as-is. Both verbs go through
-  it, so a bare word in the address line is never a dead `https://bing`.
+  `localhost`, hosts with a port, userinfo, or a dot are kept as-is. The address line no
+  longer needs that guesswork — it resolves the text itself (address or search, above) and
+  hands the daemon a URL — but every other caller (CLI, hints) still gets it, so a bare
+  word is never a dead `https://bing`.
 - **`:q`** closes the page that spoke it (2026-10-22, no default binding): the service
   worker calls `chrome.tabs.remove(sender.tab.id)` directly and does **not** use mudrad's
   `/close_page`, which matches url/title substrings and can pick the wrong page. The

@@ -22,6 +22,7 @@
 - [x] 代理从 store 搬到文件 — 2026-12-02 — 每窗口一个 `--proxy-server`，但值只在 `config.kdl` 的 `browser { proxy … }`（机器本地层 `~/.config/mudra/local.kdl`，git 忽略），所有上下文共用一个值：选哪条后端是 sing-box 的职责，mudra 再长一套规则既重复又没法从外部约束。Instance 行的 `proxy` 列降级为"这次怎么拉起的"记录，`/conf` 只读、拒绝按上下文写代理。此前的空格来自把设置存在原型期可删的 store 里
 - [x] 键位改名的兼容层 — 2026-12-02 — profile 里 `f→hints`、`w→scrollPageUp` 这类旧命令名在改名后静默失效（`f` 成了死键，这就是"hint 不能用了"）；现在读取时过别名表（hints→hint、scrollPageUp→pageUp…），未知/多字符绑定在状态条报一次并列进 `?` 清单，`keyToCommand` 改成一次建 key→command 索引
 - [x] 补全链路的传输换掉 — 2026-12-02 — Port 与 worker 同生同死，发给刚死掉的 Port 的消息被静默丢弃、页面坐等 2.5s 超时，"地址过滤动不动就没反应"就是这个；改成 `runtime.sendMessage`（浏览器自己会唤醒 worker，无接收方时毫秒级拒），删掉心跳/重连逻辑，列表改成"按键即画本 query 的缓存（重复查询 6ms）→ 空列表 → 答案落地（冷 171–214ms / 温 ~150ms，67k 行）"，且只画属于当前 query 的行，避免 Enter 落到过期的行上
+- [x] 地址行的"回车"按 Chrome 的规则 — 2026-12-02 — 以前命令条每次按键重置高亮到第 0 行，而第 0 行是排名第一的历史命中，所以敲什么都打开它（敲 `foo bar` 还会变成 `https://foo bar.com`）。现在第 0 行是**你敲的文本**：像地址就 open，否则 search（模板 `browser { search }`，默认 Google，`{q}` 过 encodeURIComponent）；只有当某条候选的 URL 以你敲的字符开头时它才被提到上面并被选中。实测四例：`rust async book`→第 0 行 search→落到 google 搜索页；`gith`→github 命中被提上来；`example.org/zz-probe`→第 0 行 open；`news.ycombinator.com`→历史命中 `/newest` 提上来
 - [x] 两条"扩展整条链不通"的根因 — 2026-12-02 — ①`ctx: ""` 被当成上下文名，于是窗口的 `--user-data-dir` 落在 `profiles/`（所有这类窗口共用一个 profile），而冷启动清理清的是 `profiles/<ctx>`：清的地方和用的地方从来不是一个。现在空 ctx 等同于没给。②`Default/Service Worker/Database` 里的旧注册比脚本缓存活得久，留着它每条消息都是 `Could not establish connection. Receiving end does not exist.`，清多少次 `ScriptCache` 都没用（同一 profile 实测：只删这个目录立刻恢复）；清理清单把它并进去了
 
 ## 路线（未做）
