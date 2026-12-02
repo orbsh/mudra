@@ -528,18 +528,60 @@
     return flashBar(`${key} = ${JSON.stringify(val)}`);
   }
 
-  // Keybinding resolution: config JSON keybindings[key]=commandName overrides
-  // defaultKey; `aliases` are the command's extra keys (a second home-row key
-  // for one verb), and an explicit keybinding beats both.
+  // Command names earlier builds shipped. A stored keybinding that still names
+  // one keeps working: a rename is our business, not the user's, and silently
+  // dropping the name turns a bound key into a dead key — that is exactly how
+  // `f` stopped opening hints after `hints` became `hint`, with nothing on
+  // screen to say why.
+  const RENAMED = {
+    hints: "hint",
+    hintnew: "hintNew",
+    hintsnew: "hintNew",
+    scrollPageUp: "pageUp",
+    scrollPageDown: "pageDown",
+    scrollToTop: "scrollTop",
+    scrollToBottom: "scrollBottom",
+    openNew: "new",
+  };
+
+  // key -> command, built from one config read: explicit bindings win over
+  // `defaultKey` and aliases. The old shape scanned COMMANDS for the first key
+  // mapped to each name, so a command bound to two keys only ever answered on
+  // one of them; a map has no such order dependence.
+  function keyMap(cfg) {
+    const out = {};
+    const unknown = [];
+    for (const [k, raw] of Object.entries(cfg.keybindings || {})) {
+      const name = RENAMED[raw] || raw;
+      // keybindings map one key to one command; a multi-character key here was
+      // never dispatched (sequences live in SEQUENCES), so report it instead of
+      // parking it in the map where no keydown can ever match it
+      if (k.length !== 1) { unknown.push(`${k}→${raw}`); continue; }
+      if (!COMMANDS[name]) { unknown.push(`${k}→${raw}`); continue; }
+      out[k] = name;
+    }
+    for (const [name, def] of Object.entries(COMMANDS)) {
+      if (def.defaultKey && !out[def.defaultKey]) out[def.defaultKey] = name;
+    }
+    for (const [name, def] of Object.entries(COMMANDS)) {
+      for (const a of def.aliases || []) if (!out[a]) out[a] = name;
+    }
+    return { keys: out, unknown };
+  }
+
   async function keyToCommand(key) {
     const cfg = await MudraConfig.all();
-    const map = cfg.keybindings || {};
-    for (const [name, def] of Object.entries(COMMANDS)) {
-      const bound = Object.keys(map).find((k) => map[k] === name);
-      if ((bound || def.defaultKey) === key) return name;
-      if (key !== bound && (def.aliases || []).includes(key)) return name;
-    }
-    return null;
+    return keyMap(cfg).keys[key] || null;
+  }
+
+  // Say it once, at boot, when a stored binding names nothing we have: the key
+  // is dead, and a bar that never mentions it reads as "the feature is gone".
+  let warnedBindings = false;
+  async function warnUnknownBindings() {
+    if (warnedBindings) return;
+    warnedBindings = true;
+    const { unknown } = keyMap(await MudraConfig.all());
+    if (unknown.length) await flashBar(`unbound key: ${unknown.join(" ")} (see ? for the map)`);
   }
 
   // ---- scrolling implementation ----
@@ -1023,13 +1065,14 @@
   async function openKeymap() {
     closeOverlay();
     const cfg = await MudraConfig.all();
-    const map = cfg.keybindings || {};
+    const { keys: km, unknown } = keyMap(cfg);
     const rows = [];
     for (const [name, def] of Object.entries(COMMANDS)) {
-      const bound = Object.keys(map).find((k) => map[k] === name);
-      const k = bound || def.defaultKey;
-      // a command with aliases shows both keys: one row, so the list stays a map
-      const keys = [k, ...(def.aliases || [])].filter(Boolean).join(" / ");
+      // every key that resolves here, not just the first one found: the list is
+      // the truth of what is bound, so it has to read from the same map the
+      // dispatcher uses
+      const bound = Object.keys(km).filter((k) => km[k] === name);
+      const keys = bound.length ? bound.join(" / ") : def.defaultKey || "";
       if (keys) rows.push({ key: keys, desc: def.desc });
     }
     for (const [sk, seq] of Object.entries(SEQUENCES))
@@ -1038,6 +1081,9 @@
     rows.push({ key: "?", desc: "this list" });
     rows.push({ key: "Esc", desc: "cancel" });
     rows.push({ key: "0-9", desc: "count prefix (5j, 30g)" });
+    // dead entries stay visible: the user's config still says this key does
+    // something, so hiding it is how the key quietly stops working
+    for (const u of unknown) rows.push({ key: u, desc: "unbound — no such command" });
     rows.sort((a, b) => a.key.localeCompare(b.key));
     menu = await MudraBar.showMenu({ rows });
     keymapOpen = true;
@@ -1080,6 +1126,9 @@
     await refreshBar();
     if (role !== "console") await syncStatus(); // the console page belongs to no ctx; skip the reverse lookup
     addEventListener("scroll", refreshBar, { passive: true });
+    // A stored binding that names nothing we have is a dead key; say so once
+    // instead of leaving the user to guess why `f` does nothing.
+    warnUnknownBindings().catch(() => {});
     // On SPA navigation the URL changes -> refetch status
     let lastUrl = pageUrl();
     setInterval(async () => {
