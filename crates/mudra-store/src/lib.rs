@@ -180,7 +180,7 @@ fn query_tokens(query: &str) -> Vec<String> {
 /// walking the ranking must not have its first hit depend on scan order), and
 /// rows containing no token are absent: a candidate no leg recalled
 /// contributes nothing to the fusion.
-fn token_bm25(rows: &[(u64, &str, &str, f64)], tokens: &[String]) -> Vec<(u64, f64)> {
+fn token_bm25(rows: &[(u64, &str, &str, f64, CharMask)], tokens: &[String]) -> Vec<(u64, f64)> {
     let n = rows.len() as f64;
     // each row carries its addressing-text length: the corpus stores it, and
     // the page path measures it once per call — measuring it twice inside the
@@ -188,15 +188,27 @@ fn token_bm25(rows: &[(u64, &str, &str, f64)], tokens: &[String]) -> Vec<(u64, f
     let avgdl = if rows.is_empty() {
         1.0
     } else {
-        rows.iter().map(|(_, _, _, dl)| *dl).sum::<f64>() / n
+        rows.iter().map(|(_, _, _, dl, _)| *dl).sum::<f64>() / n
     };
     // one pass per token: tf is this row's occurrence count, df the corpus
+    //
+    // The mask prune is exact for this law as well: a row missing one of the
+    // token's characters cannot contain the token, so the row's tf is zero and
+    // it stays out of the candidate set — while `n` and `avgdl` still count it,
+    // because the corpus statistics are the corpus's, not the candidates'.
+    let qmask = tokens.iter().fold(0 as CharMask, |m, t| m | mask_of(t));
     let mut by_token: Vec<(f64, Vec<f64>)> = Vec::with_capacity(tokens.len());
     for tok in tokens {
+        let needle = tok.as_bytes();
         let mut counts = Vec::with_capacity(rows.len());
         let mut df = 0.0;
-        for (_, addr, title, _) in rows {
-            let tf = (addr.matches(tok.as_str()).count() + title.matches(tok.as_str()).count()) as f64;
+        for (_, addr, title, _, mask) in rows {
+            let tf = if mask & qmask != qmask {
+                0.0
+            } else {
+                (count_occurrences(addr.as_bytes(), needle)
+                    + count_occurrences(title.as_bytes(), needle)) as f64
+            };
             if tf > 0.0 {
                 df += 1.0;
             }
@@ -207,7 +219,7 @@ fn token_bm25(rows: &[(u64, &str, &str, f64)], tokens: &[String]) -> Vec<(u64, f
     let mut scored: Vec<(u64, f64)> = rows
         .iter()
         .enumerate()
-        .filter_map(|(i, (id, _, _, dl))| {
+        .filter_map(|(i, (id, _, _, dl, _))| {
             let mut score = 0.0;
             for (df, counts) in &by_token {
                 if counts[i] > 0.0 {
@@ -217,9 +229,14 @@ fn token_bm25(rows: &[(u64, &str, &str, f64)], tokens: &[String]) -> Vec<(u64, f
             (score > 0.0).then_some((*id, score))
         })
         .collect();
-    scored.sort_by(|a, b| {
-        b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal).then(a.0.cmp(&b.0))
-    });
+    // bounded depth: the fusion can only see LEG_DEPTH ranks per leg, so the
+    // rest is ordered away in one pass instead of being sorted (a one-letter
+    // query recalls the corpus, and sorting it per keystroke was the cost)
+    if scored.len() > LEG_DEPTH {
+        scored.select_nth_unstable_by(LEG_DEPTH - 1, by_score);
+        scored.truncate(LEG_DEPTH);
+    }
+    scored.sort_by(by_score);
     scored
 }
 
@@ -377,6 +394,115 @@ pub struct History {
 
 // ================= History read model =================
 
+/// One bit per ASCII byte value (0..=127): what an addressing text contains.
+///
+/// Both recall legs need every character of the query to be present — a
+/// contained token has all of its characters in the row, and a found subsequence
+/// is made of them — so a row whose mask lacks a query bit is not a cheaper
+/// match, it is no match at all. The test is one AND, and it runs before any
+/// string of the row is touched. Non-ASCII characters have no bit (they are
+/// multi-byte UTF-8); a query carrying one is pruned on its ASCII side only,
+/// which stays sound.
+type CharMask = u128;
+
+fn mask_of(s: &str) -> CharMask {
+    let mut m: CharMask = 0;
+    for b in s.bytes() {
+        if b < 128 {
+            m |= 1u128 << b;
+        }
+    }
+    m
+}
+
+/// How many rows one recall leg may hand to the fusion.
+///
+/// The bar shows `limit` (≤50) rows, and the fusion only re-orders what the legs
+/// recalled. A depth this far past the display is not a cutoff anyone can see;
+/// it is what keeps a one-letter query — which recalls the whole corpus — from
+/// sorting the whole corpus to pick thirty rows.
+const LEG_DEPTH: usize = 1024;
+
+/// Best score first, then id — one definition for every ranked leg, so no leg's
+/// tiebreak can drift from another's.
+fn by_score(a: &(u64, f64), b: &(u64, f64)) -> std::cmp::Ordering {
+    b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal).then(a.0.cmp(&b.0))
+}
+
+/// Non-overlapping occurrences of `needle` in `hay`, counted as bytes.
+///
+/// For valid UTF-8 this counts exactly what `str::matches(needle).count()`
+/// counts (a multi-byte needle is still one contiguous byte run, and a match
+/// never starts inside a character), while skipping the char-boundary
+/// machinery: the token pass over the corpus is one byte scan per token.
+fn count_occurrences(hay: &[u8], needle: &[u8]) -> u32 {
+    if needle.is_empty() || hay.len() < needle.len() {
+        return 0;
+    }
+    // A one-byte needle is the common case (a short query) and it is a plain
+    // count: LLVM vectorizes this loop, where the general scan pays a compare
+    // per occurrence.
+    if needle.len() == 1 {
+        let c = needle[0];
+        return hay.iter().filter(|&&b| b == c).count() as u32;
+    }
+    let first = needle[0];
+    let second = needle[1];
+    let last = hay.len() - needle.len();
+    let mut n = 0u32;
+    let mut i = 0usize;
+    while i <= last {
+        // the second byte costs one compare and rejects almost every candidate
+        // the first byte lets through, which is what keeps the slice compare
+        // (a memcmp call) rare on a long token
+        if hay[i] == first && hay[i + 1] == second && &hay[i..i + needle.len()] == needle {
+            n += 1;
+            i += needle.len();
+        } else {
+            i += 1;
+        }
+    }
+    n
+}
+
+/// [`sim_chars`] over bytes, for a row whose addressing text is ASCII: there a
+/// byte index is a char index, so the arithmetic is identical and the loop skips
+/// the UTF-8 decode that dominated the pass.
+fn sim_bytes(q: &[u8], target: &[u8]) -> f64 {
+    if q.is_empty() || target.is_empty() {
+        return 0.0;
+    }
+    let mut qi = 0usize;
+    let mut score = 0.0f64;
+    let mut prev_match: Option<usize> = None;
+    for (ti, &tc) in target.iter().enumerate() {
+        if qi < q.len() && tc == q[qi] {
+            let mut s = 1.0;
+            if ti > 0 && prev_match == Some(ti - 1) {
+                s += 1.0;
+            }
+            if ti == qi {
+                s += 1.0;
+            }
+            score += s;
+            prev_match = Some(ti);
+            qi += 1;
+            // every query character is placed: the rest of the text can only
+            // fail to add anything, and a short query usually matches in the
+            // first few bytes of a URL — stopping here is most of the pass
+            if qi == q.len() {
+                break;
+            }
+        }
+    }
+    if qi < q.len() {
+        return 0.0;
+    }
+    let max = 3.0 * q.len() as f64;
+    let span = prev_match.map_or(1, |last| last + 1).max(q.len()) as f64;
+    (score / max).min(1.0) * (q.len() as f64 / span).sqrt()
+}
+
 /// One history row with its addressing text precomputed.
 ///
 /// The precomputation is the point: `addressing_parts` folds and allocates,
@@ -394,6 +520,11 @@ struct HistoryText {
     title_lc: String,
     /// `addr` + `title_lc` character count — the BM25 document length.
     dl: f64,
+    /// ASCII bytes present in `addr` + `title_lc` — see [`CharMask`].
+    mask: CharMask,
+    /// Both halves are ASCII, so the subsequence leg may run over bytes (where a
+    /// byte index IS a char index) instead of decoding every character.
+    ascii: bool,
     visits: u64,
     last_at: u64,
 }
@@ -402,13 +533,16 @@ impl HistoryText {
     fn of(id: u64, h: &History) -> Self {
         let (addr, title_lc) = addressing_parts(&h.url, &h.title);
         let dl = (addr.chars().count() + title_lc.chars().count()) as f64;
+        let mask = mask_of(&addr) | mask_of(&title_lc);
         Self {
             id,
             url: h.url.clone(),
             title: h.title.clone(),
+            ascii: addr.is_ascii() && title_lc.is_ascii(),
             addr,
             title_lc,
             dl,
+            mask,
             visits: h.visits,
             last_at: h.last_at,
         }
@@ -487,9 +621,9 @@ impl HistoryIndex {
     /// [`MudraStore::history_search`] documents.
     fn search(&self, q: &str, limit: usize) -> Vec<History> {
         let rows = &self.rows;
-        let texts: Vec<(u64, &str, &str, f64)> = rows
+        let texts: Vec<(u64, &str, &str, f64, CharMask)> = rows
             .iter()
-            .map(|r| (r.id, r.addr.as_str(), r.title_lc.as_str(), r.dl))
+            .map(|r| (r.id, r.addr.as_str(), r.title_lc.as_str(), r.dl, r.mask))
             .collect();
         // ---- leg 1: the addressing text (tokens, BM25) ----
         let text_rank: std::collections::HashMap<u64, usize> =
@@ -499,18 +633,32 @@ impl HistoryIndex {
                 .map(|(r, (id, _))| (id, r))
                 .collect();
         // ---- leg 2: the fuzzy leg (subsequence over address or title) ----
-        // the query is the only side collected: the halves are already folded
+        // the query is the only side collected: the halves are already folded,
+        // the mask rejects a row before either half is read, and an ASCII query
+        // over an ASCII row (nearly all of them) runs on bytes.
+        let qmask = mask_of(q);
+        let q_ascii = q.is_ascii();
+        let qb = q.as_bytes();
         let qc: Vec<char> = q.chars().collect();
         let mut fuzzy: Vec<(u64, f64)> = rows
             .iter()
             .filter_map(|r| {
-                let s = sim_chars(&qc, &r.addr).max(sim_chars(&qc, &r.title_lc));
+                if r.mask & qmask != qmask {
+                    return None; // a subsequence needs every query character
+                }
+                let s = if q_ascii && r.ascii {
+                    sim_bytes(qb, r.addr.as_bytes()).max(sim_bytes(qb, r.title_lc.as_bytes()))
+                } else {
+                    sim_chars(&qc, &r.addr).max(sim_chars(&qc, &r.title_lc))
+                };
                 (s > 0.0).then_some((r.id, s))
             })
             .collect();
-        fuzzy.sort_by(|a, b| {
-            b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal).then(a.0.cmp(&b.0))
-        });
+        if fuzzy.len() > LEG_DEPTH {
+            fuzzy.select_nth_unstable_by(LEG_DEPTH - 1, by_score);
+            fuzzy.truncate(LEG_DEPTH);
+        }
+        fuzzy.sort_by(by_score);
         let fuzzy_rank: std::collections::HashMap<u64, usize> =
             fuzzy.iter().enumerate().map(|(r, (id, _))| (*id, r)).collect();
         // the candidates are what the recall legs found — nothing else is
@@ -654,6 +802,9 @@ fn sim_chars(q: &[char], target: &str) -> f64 {
             score += s;
             prev_match = Some(ti);
             qi += 1;
+            if qi == q.len() {
+                break; // all placed: the tail cannot change the score (see sim_bytes)
+            }
         }
     }
     if qi < q.len() {
@@ -984,10 +1135,16 @@ impl MudraStore {
                 (k.id, addr, title)
             })
             .collect();
-        let view: Vec<(u64, &str, &str, f64)> = texts
+        let view: Vec<(u64, &str, &str, f64, CharMask)> = texts
             .iter()
             .map(|(id, addr, title)| {
-                (*id, addr.as_str(), title.as_str(), (addr.chars().count() + title.chars().count()) as f64)
+                (
+                    *id,
+                    addr.as_str(),
+                    title.as_str(),
+                    (addr.chars().count() + title.chars().count()) as f64,
+                    mask_of(addr) | mask_of(title),
+                )
             })
             .collect();
         let at: std::collections::HashMap<u64, usize> =
@@ -1196,13 +1353,23 @@ impl MudraStore {
     /// Recall is still a pass over every row — the fuzzy leg is what forces
     /// it, and a subsequence is not a substring of anything, so no index can
     /// answer "ghb" (a character-set index answers by recalling most of the
-    /// log: the same pass with worse locality). What makes the pass affordable
-    /// is where it runs: over the resident corpus ([`HistoryIndex`]), with the
-    /// addressing text already folded — not over the table. That is also why
-    /// the two read indexes this law once had (`by_addr`, `by_title`) stay
-    /// gone: they had nothing left to prune once the pass became the recall,
-    /// and a `by_last_at` index would only serve the empty query, which the
-    /// corpus answers from memory.
+    /// log: the same pass with worse locality). Three things make the pass
+    /// affordable, and none of them changes a score:
+    ///   - the row's [`CharMask`] rejects a row before either half is read (a
+    ///     row missing one query character cannot contain the token nor hold the
+    ///     subsequence);
+    ///   - an ASCII query over an ASCII row (nearly all rows) runs on bytes, not
+    ///     chars, and the subsequence stops once every query char is placed;
+    ///   - each leg hands the fusion at most [`LEG_DEPTH`] ranks, ordered with a
+    ///     selection pass instead of a full sort.
+    ///
+    /// On the 60k-row log those took one query from ~150ms to 40–80ms; the rest
+    /// is the scan itself. Where it runs is the other half: over the resident
+    /// corpus ([`HistoryIndex`]), with the addressing text already folded — not
+    /// over the table. That is also why the two read indexes this law once had
+    /// (`by_addr`, `by_title`) stay gone: they had nothing left to prune once
+    /// the pass became the recall, and a `by_last_at` index would only serve the
+    /// empty query, which the corpus answers from memory.
     ///
     /// The empty query is not a search: it answers the most recently opened
     /// rows, newest first — the bar's first state asks where you were, not

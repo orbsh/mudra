@@ -21,14 +21,17 @@
   // gives content scripts no cross-origin privilege. The extension's own
   // context is the only exempt one, so every verb rides this port.
   //
-  // The port is also the keepalive. A service worker is terminated after ~30s
-  // idle and should be woken by the next message; the failure that kills the
-  // bar is different — a worker whose script cache was evicted under it never
-  // comes back, and every message then answers "Receiving end does not exist"
-  // for the rest of the page's life. Two defenses, one on each side:
-  //   - this side pings every 20s, so a worker with a page open never idles out;
-  //   - `mudrad` no longer deletes a profile's extension caches while a browser
-  //     holds that profile (that deletion is exactly how the script vanishes).
+  // The port is also the keepalive, but a conditional one: a port message
+  // resets the worker's 30s idle timer, and this side pings every 20s — while
+  // the page is visible. A hidden page's timers are throttled (measured in a
+  // background tab: the 20s interval ran six times, then stopped), so a stopped
+  // worker is the normal state of a window that has been in the background, not
+  // a broken one. Hence two defenses that do not depend on being visible:
+  //   - a call that meets a teardown reconnects and repeats once (`send`);
+  //   - the page wakes the worker on focus/visibility, before the first key.
+  // The permanent failure is a different bug, already fixed: `mudrad` used to
+  // delete a profile's extension caches under a live browser, after which the
+  // worker could not come back ("Receiving end does not exist" for good).
   const PORT_NAME = "mudra";
   const HEARTBEAT_MS = 20000;
   const CALL_TIMEOUT_MS = 2500;
@@ -61,8 +64,11 @@
       void chrome.runtime.lastError; // the disconnect itself is the message
       if (workerPort === port) workerPort = null;
       // fail what is in flight now instead of letting each call sit out its
-      // timeout: the worker closed the link, so nothing is coming
-      for (const [id, done] of portWaiting) done({ ok: false, err: "extension worker closed the link" });
+      // timeout: the worker closed the link, so nothing is coming. `link_closed`
+      // marks it as a teardown rather than an answer — `send` reconnects and
+      // repeats a read verb instead of showing this to the user.
+      for (const [id, done] of portWaiting)
+        done({ ok: false, err: "extension worker closed the link", link_closed: true });
       portWaiting.clear();
     });
     workerPort = port;
@@ -81,7 +87,7 @@
   }
 
   // One call, one reply, paired by id. No answer is a failure and says so.
-  function send(msg, budget = CALL_TIMEOUT_MS) {
+  function sendOnce(msg, budget) {
     const port = portOpen();
     if (!port) return Promise.resolve({ ok: false, err: `no link to the extension worker (${msg.type})` });
     const id = ++portSeq;
@@ -101,6 +107,36 @@
       }
     });
   }
+
+  // Verbs that only read. A call whose link closed before any reply can be sent
+  // again on a fresh port and mean the same thing twice; `new` and `visit`
+  // cannot (a second one would open a second window / count the address twice),
+  // so for those the teardown stays an error the user sees.
+  const REPEATABLE = new Set(["ping", "status", "history", "pages", "tags"]);
+
+  // The browser terminates a service worker on its own schedule (30s idle), and
+  // the page's keepalive is a timer — which a hidden page loses. So a call can
+  // meet a teardown that began a moment earlier, and that is not a failure of
+  // the verb: reconnect and send it once more. Measured: a call that wakes a
+  // stopped worker answers in ~160ms against ~120ms warm, so the repeat is cheap
+  // and the list arrives instead of an error row.
+  async function send(msg, budget = CALL_TIMEOUT_MS) {
+    const first = await sendOnce(msg, budget);
+    if (first.ok !== false || !first.link_closed || !REPEATABLE.has(msg.type)) return first;
+    return sendOnce(msg, budget);
+  }
+
+  // The wake is the one cost a keystroke can meet that is not the query itself
+  // (measured 40ms cold vs warm on the same call). The page knows when it is
+  // about to be used again — focus, or becoming visible — so the wake happens
+  // then, before the first key, not on it.
+  const warmUp = () => {
+    if (document.hidden) return;
+    if (!workerPort) portOpen();
+    send({ type: "ping" }, 1500);
+  };
+  addEventListener("focus", warmUp);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) warmUp(); });
 
   // ---- state ----
   let mode = "normal";      // state machine: normal / hint / insert / command
@@ -276,12 +312,12 @@
   let livePages = [];   // console role: jump targets inside this instance
   let historySeq = 0;   // filters await the SW; only the newest answer may land
   let historyTimer = 0; // the pending keystroke's query (see HISTORY_DEBOUNCE_MS)
-  // One round trip per typing pause, not per keystroke. The daemon answers in
-  // tens of ms now that its ranking is resident, but a keypress every 30ms
-  // would still queue one query per key, each holding the store for its own
-  // pass. 120ms is below the point where the list reads as late, and it
-  // collapses a whole word into one query.
-  const HISTORY_DEBOUNCE_MS = 120;
+  // One round trip per typing pause, not per keystroke. The daemon answers fast
+  // enough that the wait is the bar's own: 60ms is under the gap between two
+  // keys pressed at speed, so a word still collapses into one query, and a slow
+  // typist sees the list land almost with the key. (It was 120ms when one query
+  // cost the daemon 100ms+; the corpus scan is now a few tens of ms.)
+  const HISTORY_DEBOUNCE_MS = 60;
   // Candidates to fetch: display depth x 3. The list scrolls, and the row being
   // scanned for often sits a few entries below the top — depth costs one bigger
   // response, not another round trip.

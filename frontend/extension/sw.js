@@ -9,11 +9,13 @@
 //
 // The link is a Port per page (`content.js`), not one-shot messages: replies
 // pair by `id`, a disconnect fails in-flight calls immediately, and the page
-// pings every 20s so this worker never idles out while a page is open. That
-// matters because a worker whose script cache was evicted under it does not come
-// back — every later message answers "Receiving end does not exist" until the
-// browser exits. mudrad stopped doing that eviction: it no longer clears a
-// profile's extension caches while a browser holds the profile.
+// pings every 20s, which resets this worker's idle timer while the page is
+// visible. A hidden page's timers are throttled, so a stopped worker is normal;
+// the page's call layer repeats a read verb on a fresh port when a call meets a
+// teardown, and wakes this worker on focus. The failure that does not come back
+// — a worker whose script cache was evicted under it — was mudrad's own doing
+// and is fixed: it no longer clears a profile's extension caches while a browser
+// holds that profile.
 
 const MUDRAD = "http://127.0.0.1:8899";
 
@@ -39,7 +41,14 @@ chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== "mudra") return;
   const tabId = tabIdOf(port.sender);
   port.onMessage.addListener(async (msg) => {
-    if (!msg || msg.type === "ping") return; // the traffic is the point, not an answer
+    if (!msg) return;
+    // A ping is the page's keepalive and its wake-up call. Answering it costs
+    // nothing (no mudrad round trip) and lets the page tell "the worker is up"
+    // from "the message went nowhere".
+    if (msg.type === "ping") {
+      try { port.postMessage({ id: msg.id, ok: true }); } catch { /* page gone */ }
+      return;
+    }
     let reply;
     try {
       // inside the try on purpose: a throw up here happens before any answer,
