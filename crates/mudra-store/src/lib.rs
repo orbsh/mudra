@@ -229,9 +229,9 @@ fn token_bm25(rows: &[(u64, &str, &str, f64, CharMask)], tokens: &[String]) -> V
             (score > 0.0).then_some((*id, score))
         })
         .collect();
-    // bounded depth: the fusion can only see LEG_DEPTH ranks per leg, so the
-    // rest is ordered away in one pass instead of being sorted (a one-letter
-    // query recalls the corpus, and sorting it per keystroke was the cost)
+    // bounded depth: the caller only asks whether a row is recalled, and a
+    // one-letter query recalls the corpus — the rest is ordered away in one
+    // pass instead of being sorted (sorting it per keystroke was the cost)
     if scored.len() > LEG_DEPTH {
         scored.select_nth_unstable_by(LEG_DEPTH - 1, by_score);
         scored.truncate(LEG_DEPTH);
@@ -525,8 +525,95 @@ struct HistoryText {
     /// Both halves are ASCII, so the subsequence leg may run over bytes (where a
     /// byte index IS a char index) instead of decoding every character.
     ascii: bool,
+    /// The site this row belongs to — the label left of the TLD
+    /// (`mattermost.xinminghui.com` → `xinminghui`). Site popularity is keyed
+    /// on it.
+    site: String,
+    /// The host's labels without `www.` and without the TLD
+    /// (`mattermost.xinminghui.com` → `mattermost.xinminghui`): what a person
+    /// could have typed to name this host, label by label. Precomputed for the
+    /// same reason as `addr` — the law asks it once per row per keystroke.
+    host: String,
+    /// Host labels with a leading `www.` not counted: the root of a site is
+    /// the shallowest address (`www.x.` and `x.` tie, `m.x.` is deeper).
+    labels: u16,
+    /// Path segments of `addr` — the root of a site has none.
+    segs: u16,
     visits: u64,
     last_at: u64,
+}
+
+/// `(site, host labels, path segments)` from the folded address.
+///
+/// The TLD is what makes "the site" a thing: it is the label in front of it,
+/// so every `*.xinminghui.com` row shares the site `xinminghui` and a bare
+/// host (an IP, `localhost`, a single-label lan name) is its own site. A
+/// one-letter last label counts as a TLD — this machine's services live on
+/// `.d` and `.s`.
+fn site_parts(addr: &str) -> (String, String, u16, u16) {
+    const TLDS: &[&str] = &[
+        "com", "org", "net", "io", "cn", "dev", "sh", "ai", "so", "co", "me", "app", "test",
+        "xyz", "info", "rs", "nu", "hk", "jp", "uk", "de", "tech", "blog", "wiki", "gov", "edu",
+        "cc", "tv", "us", "site", "web", "page", "news", "live", "media", "store", "online",
+        "cloud", "network", "design", "art", "fun", "run", "zone", "space", "one", "plus", "ink",
+        "lat", "email", "world", "today", "video", "photo", "life", "ninja", "codes", "tools",
+    ];
+    let (host, rest) = match addr.find('/') {
+        Some(i) => (&addr[..i], &addr[i..]),
+        None => (addr, ""),
+    };
+    let segs = rest.matches('/').count() as u16;
+    let mut labels: Vec<&str> = host.split('.').filter(|l| !l.is_empty()).collect();
+    if labels.first() == Some(&"www") {
+        labels.remove(0);
+    }
+    let numeric = !host.is_empty() && host.chars().all(|c| c.is_ascii_digit() || c == '.');
+    let has_tld = !numeric && labels.len() >= 2 && {
+        let last = labels[labels.len() - 1];
+        last.len() == 1 || TLDS.contains(&last)
+    };
+    // The site is the registrable label; `named` is what a person could have
+    // typed — every label but the TLD, so `news.ycombinator.com` answers to
+    // "news" as well as to "ycombinator".
+    let site = if has_tld { labels[labels.len() - 2].to_string() } else { host.to_string() };
+    let named = if has_tld { labels[..labels.len() - 1].join(".") } else { host.to_string() };
+    (site, named, labels.len().max(1) as u16, segs)
+}
+
+/// How well a label answers to the typed text: 0 the same word, 1 its prefix,
+/// 2 its letters in order, 3 not at all.
+///
+/// Letters-in-order is an ABBREVIATION model, so it only applies to short
+/// queries: `ghb` → github yes, but `notes` must not become
+/// `nappyonsetstiffness` just because those five letters appear in that order.
+/// Longer inputs get exact and prefix only.
+fn label_match(q: &str, qc: &[char], label: &str, abbrev: bool) -> u8 {
+    if label == q {
+        0
+    } else if label.starts_with(q) {
+        1
+    } else if abbrev && is_subsequence(qc, label) {
+        2
+    } else {
+        3
+    }
+}
+
+/// Every character of `q` appears in `s`, in order. The site label is short,
+/// so this is a per-row pass over a handful of bytes, not a corpus walk.
+fn is_subsequence(q: &[char], s: &str) -> bool {
+    let mut want = q.iter();
+    let mut cur = want.next();
+    for c in s.chars() {
+        if let Some(w) = cur {
+            if *w == c {
+                cur = want.next();
+            }
+        } else {
+            return true;
+        }
+    }
+    cur.is_none()
 }
 
 impl HistoryText {
@@ -534,6 +621,7 @@ impl HistoryText {
         let (addr, title_lc) = addressing_parts(&h.url, &h.title);
         let dl = (addr.chars().count() + title_lc.chars().count()) as f64;
         let mask = mask_of(&addr) | mask_of(&title_lc);
+        let (site, host, labels, segs) = site_parts(&addr);
         Self {
             id,
             url: h.url.clone(),
@@ -543,6 +631,10 @@ impl HistoryText {
             title_lc,
             dl,
             mask,
+            site,
+            host,
+            labels,
+            segs,
             visits: h.visits,
             last_at: h.last_at,
         }
@@ -579,17 +671,27 @@ struct HistoryIndex {
     rows: Vec<HistoryText>,
     /// id -> position in `rows`: the write path's O(1) update.
     at: std::collections::HashMap<u64, usize>,
+    /// site -> its busiest row. The layer law asks "which site do I use", and
+    /// one row's count cannot answer that: `gh` must reach github.com, whose
+    /// own root was opened once, over a site whose one page was opened once.
+    /// The PEAK, not the sum: a sum rewards a site for having been crawled
+    /// into a hundred one-visit rows (`nfnews` beat `news` that way).
+    site_peak: std::collections::HashMap<String, u64>,
 }
 
 impl HistoryIndex {
     fn upsert(&mut self, id: u64, h: &History) {
+        let row = HistoryText::of(id, h);
         match self.at.get(&id).copied() {
-            Some(i) => self.rows[i] = HistoryText::of(id, h),
+            Some(i) => self.rows[i] = row,
             None => {
                 self.at.insert(id, self.rows.len());
-                self.rows.push(HistoryText::of(id, h));
+                self.rows.push(row);
             }
         }
+        let row = &self.rows[self.at[&id]];
+        let peak = self.site_peak.entry(row.site.clone()).or_insert(0);
+        *peak = (*peak).max(row.visits);
     }
 
     /// The empty query's answer: the most recently opened rows, newest first.
@@ -617,90 +719,132 @@ impl HistoryIndex {
             .collect()
     }
 
-    /// The four-leg ranking over the resident corpus — the law
+    /// The layered ranking over the resident corpus — the law
     /// [`MudraStore::history_search`] documents.
+    ///
+    /// Two recall sets (tokens contained, query letters in order) say *which*
+    /// rows are candidates; the layers say in what order. A layer is a claim
+    /// about what the user meant, strongest first:
+    ///
+    ///   0. the query names the row's SITE — a prefix of the registrable label
+    ///      (`xinminghui` → `xinminghui.com`, whatever subdomain) or a
+    ///      subsequence of it (`gh` → `github`). Both spellings are one claim,
+    ///      "the site I mean", and the layer needs two characters: one letter
+    ///      is not a site name;
+    ///   1. the query names another label of the host — `news.ycombinator.com`
+    ///      answers to "news". Weaker than the site itself, which is what keeps
+    ///      `rustpython.github.io` (a page on github) below `rust-lang.org`;
+    ///   2. the query's tokens are contained in the address or the title;
+    ///   3. the query's letters are in one of them, in order.
+    ///
+    /// Inside layer 0 the site whose busiest page you open most comes first
+    /// (which is how `gh` reaches github.com whose own root was opened once),
+    /// then that site's root (fewest host labels, fewest path segments), then
+    /// this row's own opens: a site name means the site, not the deepest page
+    /// of it. Inside 1/2 it is opens, then recency, then the shorter
+    /// address.
     fn search(&self, q: &str, limit: usize) -> Vec<History> {
+        let ql = q.trim().to_lowercase();
+        if ql.is_empty() {
+            return self.recent(limit);
+        }
         let rows = &self.rows;
         let texts: Vec<(u64, &str, &str, f64, CharMask)> = rows
             .iter()
             .map(|r| (r.id, r.addr.as_str(), r.title_lc.as_str(), r.dl, r.mask))
             .collect();
-        // ---- leg 1: the addressing text (tokens, BM25) ----
-        let text_rank: std::collections::HashMap<u64, usize> =
-            token_bm25(&texts, &query_tokens(q))
-                .into_iter()
-                .enumerate()
-                .map(|(r, (id, _))| (id, r))
-                .collect();
-        // ---- leg 2: the fuzzy leg (subsequence over address or title) ----
-        // the query is the only side collected: the halves are already folded,
-        // the mask rejects a row before either half is read, and an ASCII query
-        // over an ASCII row (nearly all of them) runs on bytes.
-        let qmask = mask_of(q);
-        let q_ascii = q.is_ascii();
-        let qb = q.as_bytes();
-        let qc: Vec<char> = q.chars().collect();
-        let mut fuzzy: Vec<(u64, f64)> = rows
+        // ---- recall: which rows are candidates at all ----
+        // Sets, not ranks: nothing is fused any more, so the score only has to
+        // answer "is this row recalled", and `token_bm25` stays the one home of
+        // that law (it is also what the page fragment path uses).
+        let text: std::collections::HashSet<u64> = token_bm25(&texts, &query_tokens(&ql))
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        let qmask = mask_of(&ql);
+        let q_ascii = ql.is_ascii();
+        let qb = ql.as_bytes();
+        let qc: Vec<char> = ql.chars().collect();
+        let fuzzy: std::collections::HashSet<u64> = rows
             .iter()
+            .filter(|r| r.mask & qmask == qmask)
             .filter_map(|r| {
-                if r.mask & qmask != qmask {
-                    return None; // a subsequence needs every query character
-                }
                 let s = if q_ascii && r.ascii {
                     sim_bytes(qb, r.addr.as_bytes()).max(sim_bytes(qb, r.title_lc.as_bytes()))
                 } else {
                     sim_chars(&qc, &r.addr).max(sim_chars(&qc, &r.title_lc))
                 };
-                (s > 0.0).then_some((r.id, s))
+                (s > 0.0).then_some(r.id)
             })
             .collect();
-        if fuzzy.len() > LEG_DEPTH {
-            fuzzy.select_nth_unstable_by(LEG_DEPTH - 1, by_score);
-            fuzzy.truncate(LEG_DEPTH);
+        // ---- the layers ----
+        let qlen = ql.chars().count();
+        let site_query = qlen >= 2;
+        // two or three letters is how people abbreviate a site name
+        let abbrev = qlen <= 3;
+        let mut hits: Vec<(u8, u8, &HistoryText)> = Vec::new();
+        for r in rows {
+            // One site layer, not two: `gh` is a prefix of ghostty and a
+            // subsequence of github, and both are the same claim ("this is a
+            // site I might mean") — splitting them by kind handed the top to
+            // whichever spelling happened to be a prefix.
+            let site_q = if site_query { label_match(&ql, &qc, &r.site, abbrev) } else { 3 };
+            let label_q = if site_query {
+                r.host
+                    .split('.')
+                    .map(|l| label_match(&ql, &qc, l, abbrev))
+                    .min()
+                    .unwrap_or(3)
+            } else {
+                3
+            };
+            let layer = if site_q < 3 {
+                0 // the registrable label itself: "this is the site I mean"
+            } else if label_q < 3 {
+                1 // another label of the host (`news.ycombinator.com` answers to "news")
+            } else if text.contains(&r.id) {
+                2
+            } else if fuzzy.contains(&r.id) {
+                3
+            } else {
+                continue; // no claim on this query at all
+            };
+            hits.push((layer, site_q.min(label_q), r));
         }
-        fuzzy.sort_by(by_score);
-        let fuzzy_rank: std::collections::HashMap<u64, usize> =
-            fuzzy.iter().enumerate().map(|(r, (id, _))| (*id, r)).collect();
-        // the candidates are what the recall legs found — nothing else is
-        // ranked (visits and recency order the recalled set, they do not put
-        // rows into it)
-        let cands: Vec<&HistoryText> = rows
-            .iter()
-            .filter(|r| text_rank.contains_key(&r.id) || fuzzy_rank.contains_key(&r.id))
-            .collect();
-        if cands.is_empty() {
-            return Vec::new();
-        }
-        // ---- per-leg orders (rank 0 = best), stable tiebreaks ----
-        let mut visits_order: Vec<usize> = (0..cands.len()).collect();
-        visits_order.sort_by_cached_key(|&i| {
-            (std::cmp::Reverse(cands[i].visits), std::cmp::Reverse(cands[i].last_at), cands[i].id)
-        });
-        let mut recency_order: Vec<usize> = (0..cands.len()).collect();
-        recency_order.sort_by_cached_key(|&i| {
-            (std::cmp::Reverse(cands[i].last_at), std::cmp::Reverse(cands[i].visits), cands[i].id)
-        });
-        let rank_of = |order: &[usize]| -> std::collections::HashMap<u64, usize> {
-            order.iter().enumerate().map(|(r, &i)| (cands[i].id, r)).collect()
-        };
-        let (visits_rank, recency_rank) = (rank_of(&visits_order), rank_of(&recency_order));
-        let mut scored: Vec<(f64, u64)> = cands
-            .iter()
-            .map(|r| {
-                let legs = [
-                    text_rank.get(&r.id).copied(),
-                    fuzzy_rank.get(&r.id).copied(),
-                    visits_rank.get(&r.id).copied(),
-                    recency_rank.get(&r.id).copied(),
-                ];
-                (rrf_legs(&legs, RRF_K), r.id)
+        hits.sort_by(|a, b| {
+            let (la, qa, ra) = a;
+            let (lb, qb_, rb) = b;
+            la.cmp(lb).then_with(|| match la {
+                // "I typed a site": the site you open most first (its busiest
+                // page, which is how `gh` reaches github.com whose own root was
+                // opened once), then its root (fewest labels, fewest segments),
+                // then this row's own count — a site name means the site, not
+                // the deepest page of it.
+                0 | 1 => self
+                    .site_peak
+                    .get(&rb.site)
+                    .unwrap_or(&0)
+                    .cmp(self.site_peak.get(&ra.site).unwrap_or(&0))
+                    // same popularity: the closer spelling first ("news" is
+                    // news.cn's own name, and only letters-in-order of nfnews)
+                    .then_with(|| qa.cmp(qb_))
+                    .then_with(|| ra.labels.cmp(&rb.labels))
+                    .then_with(|| ra.segs.cmp(&rb.segs))
+                    .then_with(|| rb.visits.cmp(&ra.visits))
+                    .then_with(|| rb.last_at.cmp(&ra.last_at))
+                    .then_with(|| ra.url.len().cmp(&rb.url.len()))
+                    .then_with(|| ra.id.cmp(&rb.id)),
+                // "something that mentions it": what you open most, newest first
+                _ => rb
+                    .visits
+                    .cmp(&ra.visits)
+                    .then_with(|| rb.last_at.cmp(&ra.last_at))
+                    .then_with(|| ra.url.len().cmp(&rb.url.len()))
+                    .then_with(|| ra.id.cmp(&rb.id)),
             })
-            .collect();
-        scored.sort_by(|a, b| {
-            b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1))
         });
-        scored.truncate(limit);
-        scored.iter().map(|(_, id)| self.rows[self.at[id]].history()).collect()
+        hits.truncate(limit);
+        hits.into_iter().map(|(_, _, r)| r.history()).collect()
     }
 }
 
@@ -818,21 +962,18 @@ fn sim_chars(q: &[char], target: &str) -> f64 {
     (score / max).min(1.0) * (q.len() as f64 / span).sqrt()
 }
 
-/// Reciprocal-rank fusion over whichever legs a candidate appears in
-/// (`None` = that leg did not recall it, which contributes nothing — the
-/// standard missing-list treatment). k=60 is the standard smoothing
-/// constant.
-pub fn rrf_legs(ranks: &[Option<usize>], k: f64) -> f64 {
-    ranks.iter().flatten().map(|r| 1.0 / (k + *r as f64 + 1.0)).sum()
-}
-
-/// RRF smoothing constant (standard paper value; also the panel default).
-pub const RRF_K: f64 = 60.0;
-
 // The two ranked laws (the address bar's `history_search`, the page
 // fragment's `pages_by_fragment`) live on the store because they read the
-// corpus. What stays free are the pieces they fuse: the fusion primitive
-// above, the text leg's `token_bm25`, and the fuzzy leg's `sim_score`.
+// corpus. What stays free are the pieces they share: the text leg's
+// `token_bm25` and the fuzzy leg's `sim_score`.
+//
+// Reciprocal-rank fusion used to live here and is gone on purpose. It ranked
+// four legs (text, fuzzy, visits, recency) by position, so a site-name query
+// whose true answer sat at text-rank 132 lost to a page that merely repeated
+// the token in its path — and lowering the popularity weights made it worse:
+// for `gh` the popularity leg was the only one that knew github from ghostty.
+// The layers in `HistoryIndex::search` replace it with a claim about what was
+// typed, and visits/recency became tiebreaks inside a layer instead of legs.
 
 // ================= generated index markers =================
 
@@ -1333,35 +1474,40 @@ impl MudraStore {
         }
     }
 
-    /// The address bar's ranking over the History log. Four legs, fused
-    /// with RRF (equal weight, k=60):
-    ///   1. the addressing text's BM25 — the query's tokens contained in
-    ///      the scheme-stripped address or the title, weighted by how rare
-    ///      each token is in the log (idf is what keeps a URL's noise from
-    ///      scoring: what every address shares weighs nothing);
-    ///   2. subsequence similarity (`sim_score`) over the same two halves
-    ///      — the query whose letters are in an address but not
-    ///      contiguous ("ghb" → github);
-    ///   3. how often the address was opened, and 4. how recently — the
-    ///      two signals every browser's bar has always ranked on.
+    /// The address bar's ranking over the History log: layers, not weights
+    /// (it was four legs fused with RRF until 2026-12-02 — see
+    /// [`HistoryIndex::search`] for why that had to go, and for the order
+    /// inside each layer):
+    ///   0. the query names the row's site — the registrable host label as the
+    ///      same word, its prefix, or (two/three letters) its letters in order:
+    ///      `xinminghui` → `xinminghui.com`, `gh` → `github`;
+    ///   1. the query names another label of the host (`news.ycombinator.com`
+    ///      answers to "news");
+    ///   2. the query's tokens are contained in the scheme-stripped address or
+    ///      the title — BM25 decides membership here, weighted by how rare each
+    ///      token is (idf is what keeps a URL's noise from scoring: what every
+    ///      address shares weighs nothing);
+    ///   3. the query's letters are in order in one of the two halves
+    ///      (`sim_score`: "ghb" → github).
     ///
-    /// A row absent from a leg collects nothing from it: that is what puts
-    /// a row recalled by BOTH recall legs ahead of a row recalled by one,
-    /// and what keeps a heavily visited but unmatched address out of a
-    /// non-empty query's list.
+    /// Visits and recency order the list within a layer; they never put a row
+    /// into it, so a heavily visited but unmatched address stays out of a
+    /// non-empty query's answer.
     ///
-    /// Recall is still a pass over every row — the fuzzy leg is what forces
+    /// Recall is still a pass over every row — the fuzzy half is what forces
     /// it, and a subsequence is not a substring of anything, so no index can
     /// answer "ghb" (a character-set index answers by recalling most of the
     /// log: the same pass with worse locality). Three things make the pass
-    /// affordable, and none of them changes a score:
+    /// affordable, and none of them changes the order:
     ///   - the row's [`CharMask`] rejects a row before either half is read (a
     ///     row missing one query character cannot contain the token nor hold the
     ///     subsequence);
     ///   - an ASCII query over an ASCII row (nearly all rows) runs on bytes, not
     ///     chars, and the subsequence stops once every query char is placed;
-    ///   - each leg hands the fusion at most [`LEG_DEPTH`] ranks, ordered with a
-    ///     selection pass instead of a full sort.
+    ///   - the token half hands back at most [`LEG_DEPTH`] rows (it is only a
+    ///     membership set now), ordered with a selection pass instead of a full
+    ///     sort. The site layer needs no recall at all: it reads the label it
+    ///     already carries.
     ///
     /// On the 60k-row log those took one query from ~150ms to 40–80ms; the rest
     /// is the scan itself. Where it runs is the other half: over the resident

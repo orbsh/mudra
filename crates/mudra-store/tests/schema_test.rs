@@ -364,14 +364,15 @@ fn sim_score_subsequence_and_run_bias() {
 
 #[test]
 fn history_search_ranks_text_fuzzy_visits_and_recency() {
-    // Contract: the address bar's four legs, fused with RRF. Recall is the
-    // addressing text (url + title, scheme stripped): the query's tokens
-    // contained in it, or the query's letters in order — which is how
-    // "ycombinat" reaches the ycombinator address and "ghb" reaches
-    // github. Visits and recency rank whatever recall found; a row
-    // recalled by both recall legs leads; an address matching neither
-    // stays out however often it was opened; and the empty query is not a
-    // search at all — it is recency (the bar's first state).
+    // Contract: the address bar's layers. Recall is the addressing text (url
+    // + title, scheme stripped): the query's tokens contained in it, or the
+    // query's letters in order — which is how "ycombinat" reaches the
+    // ycombinator address and "ghb" reaches github. Layer 0 is "the query is a
+    // prefix of the site" (that is why rust-lang.org and rustup.rs lead for
+    // "rust", and why `example.com` answering with a title match comes last);
+    // an address no layer recalls stays out however often it was opened; and
+    // the empty query is not a search at all — it is recency (the bar's first
+    // state).
     let (_d, mut s) = open_tmp();
     s.history_bump("https://news.ycombinator.com", "Hacker News", 100).unwrap();
     for _ in 0..4 {
@@ -383,11 +384,11 @@ fn history_search_ranks_text_fuzzy_visits_and_recency() {
     s.history_bump("https://rustup.rs", "Home", 120).unwrap(); // address only
 
     let hits = s.history_search("rust", 10).unwrap();
-    assert_eq!(hits[0].url, "https://rust-lang.org", "both recall legs lead");
+    assert_eq!(hits[0].url, "https://rust-lang.org", "the site you open most leads its layer");
     assert_eq!(hits.len(), 3);
     assert!(
         !hits.iter().any(|h| h.url.contains("ycombinator")),
-        "five opens do not recall an address that matches neither leg"
+        "five opens do not recall an address that no layer claims"
     );
 
     // a fragment of the address ANYWHERE in it, the middle of a host
@@ -407,7 +408,7 @@ fn history_search_ranks_text_fuzzy_visits_and_recency() {
     assert_eq!(notes.len(), 1, "only the row whose TITLE matches");
     assert_eq!(notes[0].url, "https://example.com/x");
 
-    // empty query = recency, newest first — no recall legs at all
+    // empty query = recency, newest first — no layer runs at all
     let all = s.history_search("", 10).unwrap();
     assert_eq!(
         all.iter().map(|h| h.url.as_str()).collect::<Vec<_>>(),
@@ -420,6 +421,61 @@ fn history_search_ranks_text_fuzzy_visits_and_recency() {
         ]
     );
     assert_eq!(s.history_search("", 2).unwrap().len(), 2);
+}
+
+#[test]
+fn history_search_layers_a_site_name_above_a_path_match() {
+    // What the layers are for: `xinminghui` used to return the mattermost page
+    // that repeats the token in its path (text rank 0, 145 opens) above the
+    // shop's own root (text rank 132, 26 opens), because the fusion compared
+    // leg positions and threw the relevance score away. A typed site name is a
+    // claim about the site, so the site's root leads it, whatever the counts.
+    let (_d, mut s) = open_tmp();
+    s.history_bump("https://www.xinminghui.com/", "shop", 100).unwrap();
+    for _ in 0..5 {
+        s.history_bump(
+            "https://mattermost.xinminghui.com/xinminghui/channels/ai",
+            "ai - xinminghui",
+            101,
+        )
+        .unwrap();
+    }
+    s.history_bump("https://example.com/xinminghui/notes", "notes", 102).unwrap();
+    s.history_bump("https://sap.xinminghui.com/manage", "login", 103).unwrap();
+    let hits = s.history_search("xinminghui", 10).unwrap();
+    assert_eq!(
+        hits[0].url, "https://www.xinminghui.com/",
+        "the site root leads its own deep pages: {:?}",
+        hits.iter().map(|h| &h.url).collect::<Vec<_>>()
+    );
+    assert_eq!(hits[1].url, "https://sap.xinminghui.com/manage", "then the shallower host");
+    assert_eq!(
+        hits.last().unwrap().url, "https://example.com/xinminghui/notes",
+        "a path match on another site is the last layer"
+    );
+
+    // an abbreviation is a subsequence of the site label, and then opens decide
+    let (_d2, mut s) = open_tmp();
+    s.history_bump("https://github.com/", "GitHub", 100).unwrap();
+    for _ in 0..3 {
+        s.history_bump("https://github.com/orbsh/wiki", "wiki", 101).unwrap();
+    }
+    s.history_bump("https://ghostty.org/", "Ghostty", 102).unwrap();
+    let hits = s.history_search("gh", 10).unwrap();
+    assert_eq!(
+        hits[0].url, "https://github.com/",
+        "an abbreviation of a site you open leads: {:?}",
+        hits.iter().map(|h| &h.url).collect::<Vec<_>>()
+    );
+    assert!(hits.iter().any(|h| h.url.contains("ghostty")), "the other candidate stays in the list");
+
+    // one character is not a site name: the site layer stays out of it, so the
+    // most-opened row leads instead of the site root
+    let hits = s.history_search("g", 10).unwrap();
+    assert_eq!(
+        hits[0].url, "https://github.com/orbsh/wiki",
+        "single letters rank by opens, not by site"
+    );
 }
 
 // ================= Event (ns 8): append-only log & cursor replay =================
