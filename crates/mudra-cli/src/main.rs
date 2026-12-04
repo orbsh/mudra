@@ -740,15 +740,20 @@ fn hook(
             }
             for h in hooks {
                 let name = h["name"].as_str().unwrap_or_default();
-                let scope = h["matches"].as_str().unwrap_or_default();
-                let scope = if scope.is_empty() { "*" } else { scope };
+                let scope = h["scope"].as_str().unwrap_or_default();
+                let scope = if scope.is_empty() {
+                    h["matches"].as_str().unwrap_or_default()
+                } else {
+                    scope
+                };
+                let at = h["run_at"].as_str().unwrap_or("document-start");
                 let flag = if h["enabled"].as_u64().unwrap_or(0) == 1 {
                     "on"
                 } else {
                     "off"
                 };
                 let bytes = h["code"].as_str().unwrap_or_default().len();
-                println!("{} {} {} {} ({}B)", h["id"], name, flag, scope, bytes);
+                println!("{} {} {} {} {} ({}B)", h["id"], name, flag, scope, at, bytes);
             }
             0
         }

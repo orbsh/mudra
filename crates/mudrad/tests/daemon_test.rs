@@ -352,3 +352,37 @@ fn shipped_extensions_is_the_frontend_plus_its_siblings() {
     std::fs::create_dir_all(&solo).unwrap();
     assert_eq!(mudrad::daemon::shipped_extensions(&solo), vec![solo.display().to_string()]);
 }
+
+#[test]
+fn a_hook_listing_shows_what_the_script_actually_listens_to() {
+    // A management surface that prints the `matches` column lies about every
+    // userscript: the metadata block overrides it. `scope` / `run_at` are the
+    // effective values the daemon must serve.
+    use mudra_store::Hook;
+    use mudrad::daemon::ScriptMeta;
+
+    let legacy = Hook {
+        name: "old".into(),
+        matches: "infoq.com, qbit".into(),
+        code: "kill();".into(),
+        enabled: 1,
+        updated_at: 0,
+    };
+    let m = ScriptMeta::parse(&legacy);
+    assert_eq!(m.scope(), "infoq.com, qbit");
+    assert_eq!(m.run_at_name(), "document-start");
+
+    let scripted = Hook {
+        name: "column".into(),
+        matches: "ignored.example".into(),
+        code: "// ==UserScript==\n// @match *://*.example.com/*\n// @run-at document-idle\n// ==/UserScript==\n1;".into(),
+        enabled: 1,
+        updated_at: 0,
+    };
+    let m = ScriptMeta::parse(&scripted);
+    assert_eq!(m.scope(), "*://*.example.com/*", "the block wins over the column");
+    assert_eq!(m.run_at_name(), "document-idle");
+
+    let everywhere = ScriptMeta::parse(&Hook { matches: String::new(), ..legacy.clone() });
+    assert_eq!(everywhere.scope(), "*");
+}

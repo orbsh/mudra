@@ -190,14 +190,14 @@ pub fn HooksView(view: ReadSignal<String>, tick: ReadSignal<u64>) -> impl IntoVi
                             <div class="hk-f">{name_field}</div>
                             <div class="hk-f">
                                 <input class="hk-in" type="text"
-                                    placeholder="matches: comma-separated URL substrings (empty = every page)"
+                                    placeholder="matches: comma-separated URL substrings — the fallback when the script has no @match block"
                                     value=d.matches.clone()
                                     on:input=on_matches
                                 />
                             </div>
                             <div class="hk-f">
                                 <textarea class="hk-code-in" spellcheck="false"
-                                    placeholder="code (guarded by `matches`, wrapped in its own scope)"
+                                    placeholder="code — a Greasemonkey-style script (==UserScript== block wins over `matches`)"
                                     on:input=on_code
                                 >{d.code.clone()}</textarea>
                             </div>
@@ -225,10 +225,12 @@ pub fn HooksView(view: ReadSignal<String>, tick: ReadSignal<u64>) -> impl IntoVi
                             let on = h.enabled == 1;
                             let code = h.code.clone();
                             let preview = code.lines().next().unwrap_or_default().trim().to_string();
-                            let matches = if h.matches.trim().is_empty() {
-                                "*".to_string()
-                            } else {
+                            // effective, not the column: a userscript's
+                            // `@match` block is what it listens to
+                            let matches = if h.scope.trim().is_empty() {
                                 h.matches.clone()
+                            } else {
+                                h.scope.clone()
                             };
                             let at = h.updated_at;
                             let (h1, h2, h3) = (h.clone(), h.clone(), h.clone());

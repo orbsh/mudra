@@ -723,6 +723,26 @@ impl ScriptMeta {
         meta
     }
 
+    /// What this hook actually listens to, for listings. The columns used to be
+    /// printed straight, which made every script with a metadata block read as
+    /// "*" while its `@match` said otherwise — the one lie a management surface
+    /// cannot afford.
+    pub fn scope(&self) -> String {
+        if self.includes.is_empty() {
+            "*".to_string()
+        } else {
+            self.includes.join(", ")
+        }
+    }
+
+    pub fn run_at_name(&self) -> &'static str {
+        match self.run_at {
+            RunAt::Start => "document-start",
+            RunAt::End => "document-end",
+            RunAt::Idle => "document-idle",
+        }
+    }
+
     /// A `@match` pattern (Chrome's spelling) or a bare glob, as a JS regex
     /// source. `None` = not a pattern; the string is then tested as a URL
     /// substring, which is what every existing row means.

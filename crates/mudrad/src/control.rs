@@ -868,10 +868,16 @@ impl<'a, R: Runtime> Controller<'a, R> {
             .map_err(serr)?
             .into_iter()
             .map(|(k, h)| {
+                // `scope` / `run_at` are the EFFECTIVE values — a userscript's
+                // metadata block overrides the `matches` column, so the raw
+                // column is not what the hook listens to any more
+                let meta = crate::daemon::ScriptMeta::parse(&h);
                 json!({
                     "id": k.id,
                     "name": h.name,
                     "matches": h.matches,
+                    "scope": meta.scope(),
+                    "run_at": meta.run_at_name(),
                     "code": h.code,
                     "enabled": h.enabled,
                     "updated_at": h.updated_at,

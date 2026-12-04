@@ -230,6 +230,11 @@ pub struct HookRow {
     pub name: String,
     #[serde(default)]
     pub matches: String,
+    /// effective scope (the script's `@match` list when it has one)
+    #[serde(default)]
+    pub scope: String,
+    #[serde(default)]
+    pub run_at: String,
     #[serde(default)]
     pub code: String,
     #[serde(default)]
