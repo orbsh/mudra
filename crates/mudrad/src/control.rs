@@ -252,6 +252,39 @@ impl<'a, R: Runtime> Controller<'a, R> {
                 },
             }
         };
+        // `reuse`: the caller is the console, which never replaces its own page.
+        // A URL already open in this context becomes a JUMP — spawning a second
+        // window for a page that is already on screen is the one answer a
+        // management surface must never give.
+        if body.get("reuse").and_then(Value::as_bool).unwrap_or(false)
+            && let Some((ik, i)) = inst.as_ref()
+            && i.running == 1
+            && spawn::pid_alive(i.pid)
+        {
+            let hit = self
+                .store
+                .pages_of_instance(ik.id, true)
+                .map_err(serr)?
+                .into_iter()
+                // an OPEN page only: a closed row still remembers its last url,
+                // and jumping to it means activating a target that is gone
+                .filter(|(_, p)| p.closed_at == 0 && same_page(&p.url, &url))
+                .min_by_key(|(pk, _)| pk.id);
+            if let Some((pk, p)) = hit {
+                self.rt.activate_target(i.port as u16, &p.target_id)?;
+                self.rt.focus_window(i.pid, &p.title, &p.url); // best effort
+                self.store
+                    .history_bump(&p.url, &p.title, crate::watch::now_ms())
+                    .map_err(serr)?;
+                return Ok(json!({
+                    "mode": "reused",
+                    "reused": true,
+                    "page_id": pk.id,
+                    "url": p.url,
+                    "ctx": ctx,
+                }));
+            }
+        }
         // alive? join. dead? new instance reusing the old row's config.
         let alive = inst.as_ref().filter(|(_, i)| i.running == 1 && spawn::pid_alive(i.pid));
         if let Some((_, i)) = alive {
@@ -1683,6 +1716,13 @@ pub fn snap_column_width(ratio: f64) -> (f64, &'static str) {
 /// shell answers `Err(String)`, and the engine's own words ARE the message
 /// (ADR-0037 — a refusal names what refused). The error is never folded
 /// into an absence: a failed read is `Err` here, an empty row is `None`.
+/// Same page, ignoring a trailing slash: `/docs` and `/docs/` are one page to a
+/// person, and a console that opened the second one while the first was on
+/// screen would read as a jump that failed.
+fn same_page(a: &str, b: &str) -> bool {
+    a.trim_end_matches('/') == b.trim_end_matches('/')
+}
+
 fn serr(e: mudra_store::StoreError) -> String {
     e.to_string()
 }

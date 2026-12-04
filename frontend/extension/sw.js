@@ -74,6 +74,11 @@ async function handle(msg, tabId) {
       const out = await post("/open", { url: msg.url, tabId, from: msg.from, ctx: msg.ctx });
       return { ok: true, ...out };
     }
+    case "open": {
+      // the console's `:open`: a window, never this page. `reuse` makes mudrad
+      // jump to a page already showing that url instead of spawning a twin.
+      return post("/open", { url: msg.url, from: msg.from, ctx: msg.ctx, reuse: true });
+    }
     case "visit": {
       // the `open` verb: resolve the address and record the visit; the content
       // script navigates itself to the returned url

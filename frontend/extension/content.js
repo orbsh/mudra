@@ -225,10 +225,14 @@
   async function openCurrent(url) {
     const text = (url || "").trim();
     if (!text) return flashBar("usage: :open <url>");
-    // The console page is the UI: it never navigates itself away.
+    // The console page is the UI: it never navigates itself away. `reuse` makes
+    // the daemon answer with the page that is ALREADY showing this url (a jump)
+    // and only spawn a window when there is none — a management surface must
+    // never end up with two copies of one page.
     if (isConsolePage()) {
-      const r = await send({ type: "new", url: text, from: location.href, ctx });
-      return flashBar(r.ok === false ? r.err || "open failed" : "open ok");
+      const r = await send({ type: "open", url: text, from: location.href, ctx });
+      if (r.ok === false) return flashBar(r.err || "open failed");
+      return flashBar(r.mode === "reused" ? "switched" : "opened in a new window");
     }
     // /visit resolves the input and writes the History row — an in-place
     // navigation only refreshes the existing page row, so the watcher never
@@ -254,6 +258,10 @@
   // Target.targetDestroyed and marks the page row closed, so the bookkeeping
   // needs no cooperation from here.
   async function closeSelf() {
+    // The console is a management surface, not a page you browse away from:
+    // closing it (and with it the only view of the other windows) is a window
+    // action — the WM's close button, not a key that a mistyped command can fire.
+    if (isConsolePage()) return flashBar("the console closes with its window");
     const r = await send({ type: "close" });
     if (r.ok === false) return flashBar(r.err || "close failed");
     // Nothing to confirm: the page (and this bar) is on its way out.
@@ -952,9 +960,40 @@
   // tab whose strip the app window does not draw (a page you cannot get to).
   // Both are outside the mode, so they go to the `new` verb instead: same
   // window shape as everything else, and the daemon records the visit.
+  // Console links are decisions about windows, never a request for another one:
+  // every gesture is cancelled, and a middle click is turned into the panel's own
+  // click (which jumps). Nothing here may reach `elsewhere` below.
+  //
+  // The listeners are installed unconditionally and ask `isConsolePage()` per
+  // event: at document_start the role is not known yet (the daemon answers it
+  // later) and `<meta name=mudra-console>` is not parsed yet either, so a guard
+  // that decided at install time never armed on the one page that needs it —
+  // a middle click then opened a tab in the console's own window.
+  for (const type of ["click", "auxclick", "mousedown", "mouseup"]) {
+    document.addEventListener(
+      type,
+      (e) => {
+        if (!isConsolePage()) return;
+        // the mouse events are only here for the middle button: chromium starts
+        // its "open in a new tab" at mousedown, so cancelling `auxclick` alone
+        // still leaves a tab behind (measured)
+        if ((e.type === "mousedown" || e.type === "mouseup") && e.button !== 1) return;
+        const t = e.target instanceof Element ? e.target : e.target?.parentElement;
+        const a = t?.closest?.("a[href]");
+        if (!a) return;
+        e.preventDefault(); // no tab, no window, no navigation — whatever the button
+        if (e.type === "auxclick") {
+          e.stopPropagation();
+          a.click(); // middle click = the same jump a left click makes
+        }
+      },
+      true,
+    );
+  }
   const elsewhere = (e) => {
     // The page's own programmatic clicks (routers dispatch synthetic ones) must
     // keep their default: only a human's gesture is ours to redirect.
+    if (isConsolePage()) return null; // the guard above already cancelled these
     if (!e.isTrusted) return null;
     const t = e.target instanceof Element ? e.target : e.target?.parentElement;
     const a = t?.closest?.("a[href]");

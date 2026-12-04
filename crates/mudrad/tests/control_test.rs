@@ -1427,3 +1427,74 @@ fn adblock_verbs_manage_the_rules_the_extension_pulls() {
         .unwrap();
     assert_eq!(gone["deleted"], json!(false));
 }
+
+#[test]
+fn console_open_jumps_to_a_page_that_already_shows_the_url() {
+    // Contract (`reuse`, the console's `:open`): a page already showing this url
+    // in this context is a JUMP — the daemon activates that target and raises
+    // its window. No second window, no new instance, no `LaunchJoin`.
+    let mut h = Harness::new();
+    let k = seeded(&mut h);
+    h.store.put_state_text(state::CURRENT_CONTEXT, "work").unwrap();
+
+    let r = h
+        .verb("/open", json!({"url": "https://a.test/page/", "reuse": true}))
+        .unwrap();
+    assert_eq!(r["mode"], "reused", "{r}");
+    assert_eq!(r["reused"], json!(true));
+    assert_eq!(r["url"], "https://a.test/page", "the url answers with the page we landed on");
+    let calls = h.calls();
+    assert!(
+        calls.iter().any(|c| matches!(c, Call::Activate { port: 9301, target } if target == "T1")),
+        "the existing target is activated: {calls:?}"
+    );
+    assert!(
+        calls.iter().any(|c| matches!(c, Call::FocusWindow { .. })),
+        "and its window is raised: {calls:?}"
+    );
+    assert!(
+        !calls.iter().any(|c| matches!(c, Call::LaunchNew { .. } | Call::LaunchJoin { .. })),
+        "nothing was spawned: {calls:?}"
+    );
+    assert_eq!(h.store.pages_of_instance(k.id, false).unwrap().len(), 1, "no twin row");
+
+    // a trailing slash is the same page to a person (the row kept one, the
+    // console typed the other)
+    let again = h
+        .verb("/open", json!({"url": "https://a.test/page", "reuse": true}))
+        .unwrap();
+    assert_eq!(again["mode"], "reused", "{again}");
+}
+
+#[test]
+fn console_open_with_reuse_still_spawns_when_the_url_is_new() {
+    let mut h = Harness::new();
+    seeded(&mut h);
+    h.store.put_state_text(state::CURRENT_CONTEXT, "work").unwrap();
+    let r = h
+        .verb("/open", json!({"url": "https://elsewhere.test/x", "reuse": true}))
+        .unwrap();
+    assert_eq!(r["mode"], "joined", "a live instance takes the new page: {r}");
+    assert!(matches!(&h.calls()[0], Call::LaunchJoin { url, .. } if url == "https://elsewhere.test/x"));
+}
+
+#[test]
+fn console_open_reuse_ignores_a_closed_row_with_the_same_url() {
+    // A closed page keeps its url; `/open` must not "reuse" a target that is
+    // gone. Measured live: reuse answered `mode: reused` for a closed row and
+    // nothing was raised.
+    let mut h = Harness::new();
+    let k = seeded(&mut h);
+    h.store.put_state_text(state::CURRENT_CONTEXT, "work").unwrap();
+    h.store.close_target(k.id, "T1", 2000).unwrap();
+
+    let r = h
+        .verb("/open", json!({"url": "https://a.test/page", "reuse": true}))
+        .unwrap();
+    assert_ne!(r["mode"], "reused", "a closed row is not a jump target: {r}");
+    assert!(
+        matches!(&h.calls()[0], Call::LaunchJoin { url, .. } if url == "https://a.test/page"),
+        "{:?}",
+        h.calls()
+    );
+}
