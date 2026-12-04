@@ -44,7 +44,13 @@ const GROUP_TABLES: &[(&str, &[(&str, &str)])] = &[
     ("hint", &[("chars", "hintChars"), ("fontSize", "hintFontSize"), ("opacity", "hintOpacity")]),
     (
         "scroll",
-        &[("stepLines", "scrollStepLines"), ("overlapLines", "pageOverlapLines")],
+        &[
+            ("stepLines", "scrollStepLines"),
+            ("overlapLines", "pageOverlapLines"),
+            // the page-break marker's colour: paper yellow unless the page needs
+            // something else, in which case it is the one line you tune
+            ("markColor", "pageBreakColor"),
+        ],
     ),
     ("command", &[("bg", "cmdBg"), ("fg", "cmdFg"), ("opacity", "cmdOpacity"), ("scrollbar", "cmdScrollbar")]),
     ("progress", &[("height", "progressHeight"), ("colors", "progressColors")]),
@@ -381,6 +387,23 @@ scroll { stepLines 3 }
         assert_eq!(cfg["browserProxy"], json!("127.0.0.1:7890")); // still parsed, stripped later
         assert!(LAUNCH_ONLY_KEYS.contains(&"browserProxy"));
         assert!(!LAUNCH_ONLY_KEYS.contains(&"browserSearch"));
+    }
+
+    #[test]
+    fn the_page_break_colour_reaches_the_extension() {
+        // `scroll markColor` is the one colour a reader tunes per site (a warm
+        // page needs a line that is not): it must survive the group table, or
+        // the knob is a comment.
+        let dir = tempfile::tempdir().unwrap();
+        let default = write(
+            dir.path(),
+            "default.kdl",
+            "scroll {\n    overlapLines 5\n    markColor \"#fbf1c7\"\n}\n",
+        );
+        let user = write(dir.path(), "user.kdl", "scroll { markColor \"#83a598\" }\n");
+        let cfg = load(&default, &user, &no_local()).unwrap();
+        assert_eq!(cfg["pageBreakColor"], json!("#83a598"));
+        assert_eq!(cfg["pageOverlapLines"], json!(5), "the sibling key still parses");
     }
 
     #[test]

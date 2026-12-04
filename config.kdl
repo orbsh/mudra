@@ -59,6 +59,7 @@ sequence {
 scroll {
     stepLines 1                 // lines per scroll key (h/j/k/l)
     overlapLines 5              // lines kept when paging a whole page (SPC/pageUp); 5-8 is the useful range
+    markColor "#fbf1c7"         // the page-break marker's hue (paper yellow); its alpha is fixed
 }
 
 extensions {

@@ -537,17 +537,19 @@
   // `group` is the ? panel's section, and the order inside a group is this
   // definition order — not the alphabet. The panel is a map of the keyboard: an
   // alphabetical list dissolves the one thing that makes a layout learnable,
-  // that a cluster of keys belongs together (the esdf cluster does the moving,
-  // the whole-page form above its half-page form on each axis).
+  // that a cluster of keys belongs together (the esdf cluster does the moving:
+  // on each axis the plain key is the half page and its shift form the whole
+  // one — the small move is the one you repeat, so it gets the cheap key).
   const COMMANDS = {
     // direction
-    pageUp:      { defaultKey: "e", group: "move", desc: "up a whole page", run: (_a, o) => scrollPage(-1, o) },
-    halfPageUp:  { defaultKey: "E", group: "move", desc: "up half a page", run: (_a, o) => scrollHalfPage(-1, o) },
+    halfPageUp:  { defaultKey: "e", group: "move", desc: "up half a page", run: (_a, o) => scrollHalfPage(-1, o) },
+    pageUp:      { defaultKey: "E", group: "move", desc: "up a whole page", run: (_a, o) => scrollPage(-1, o) },
+    halfPageDown:{ defaultKey: "d", group: "move", desc: "down half a page", run: (_a, o) => scrollHalfPage(1, o) },
     // A whole page keeps N lines of the previous one (`scroll overlapLines`), so
     // paging never replaces all the context at once; the count override is the
-    // overlap itself (`7 SPC` keeps seven lines).
-    pageDown:    { defaultKey: " ", aliases: ["d"], group: "move", desc: "down a whole page (keeps the overlap)", run: (_a, o) => scrollPage(1, o) },
-    halfPageDown:{ defaultKey: "D", group: "move", desc: "down half a page", run: (_a, o) => scrollHalfPage(1, o) },
+    // overlap itself (`7 SPC` keeps seven lines). `SPC` stays the whole-page key
+    // it has always been — vimium's, and the one a thumb reaches for.
+    pageDown:    { defaultKey: " ", aliases: ["D"], group: "move", desc: "down a whole page (keeps the overlap)", run: (_a, o) => scrollPage(1, o) },
     back:        { defaultKey: "w", group: "move", desc: "history back", run: () => history.go(-1) },
     forward:     { defaultKey: "r", group: "move", desc: "history forward", run: () => history.go(1) },
     // lines
@@ -678,15 +680,18 @@
   // viewport where the intended step was 1011 (viewport − 5 lines of overlap).
   // Every key with a native default (space, tab, arrows) had the same shadow.
   let keyIndex = null; // e.key -> command name
+  let config = null;   // the last config read; the marker's colour comes from here
   async function rebuildKeyIndex() {
-    const { keys, unknown } = keyMap(await MudraConfig.all());
+    const cfg = await MudraConfig.all();
+    config = cfg;
+    const { keys, unknown } = keyMap(cfg);
     keyIndex = keys;
     return unknown;
   }
   // `:set keybindings.x=y` writes through chrome.storage, which every window of
   // this profile sees — including the ones that did not type it.
   chrome.storage?.onChanged?.addListener((ch, area) => {
-    if (area === "local" && ch.keybindings) rebuildKeyIndex();
+    if (area === "local") rebuildKeyIndex();
   });
 
   // Say it once, at boot, when a stored binding names nothing we have: the key
@@ -719,15 +724,82 @@
   // A count multiplies halves (`3e` = one and a half screens).
   async function scrollHalfPage(dir, o) {
     const t = scrollTarget();
+    const before = t.scrollTop;
     t.scrollTop += dir * (o.count || 1) * ((t.clientHeight || innerHeight) / 2);
+    markBoundary(dir, t, before);
     await refreshBar();
   }
   async function scrollPage(dir, o) {
     const cfg = await MudraConfig.all();
     const t = scrollTarget();
     const overlap = (o.count != null ? o.count : cfg.pageOverlapLines) * lineHeight();
+    const before = t.scrollTop;
     t.scrollTop += dir * ((t.clientHeight || innerHeight) - overlap);
+    markBoundary(dir, t, before);
     await refreshBar();
+  }
+
+  // ---- the page break -------------------------------------------------------
+  // Paging deliberately keeps `overlapLines` of the previous screen, which puts
+  // the old view's edge INSIDE the new one — and nothing on screen says where it
+  // is, so the eye cannot tell "this much is new" from "nothing moved". A band
+  // says it: one hard edge at the old boundary, a gradient falling away on the
+  // old view's side, so the line reads as an edge without covering what it marks.
+  // It fades once the eye has caught up — a marker you have to dismiss becomes
+  // furniture.
+  //
+  // The position is measured, not assumed: `before` and the scroll position after
+  // mean the marker still lands right when the scroll was clamped at an end (and
+  // then it is simply off screen, so we draw nothing).
+  const MARK_HOLD_MS = 700;
+  const MARK_FADE_MS = 420;
+  const MARK_MAX_PX = 160; // a half page keeps half a screen on purpose; mark near the edge, not all of it
+  let markTimer = null;
+  function markBoundary(dir, t, before) {
+    const h = t.clientHeight || innerHeight;
+    const after = t.scrollTop;
+    if (Math.abs(after - before) < 4) return; // nothing moved: no boundary was crossed
+    // the old view's bottom edge when we went down, its top edge when we went up
+    const line = dir > 0 ? before + h - after : before - after;
+    if (line < 4 || line > h - 4) return; // the edge is off screen (clamped at an end)
+    // A document scroller's own rect sits at -scrollY (the root box scrolls with
+    // the content), so the viewport is the box there; an inner scroller is
+    // measured where it actually sits.
+    const doc = t === (document.scrollingElement || document.documentElement);
+    const box = doc
+      ? { left: 0, top: 0, width: innerWidth, height: innerHeight }
+      : t.getBoundingClientRect();
+    const band = Math.min(MARK_MAX_PX, dir > 0 ? line : h - line);
+    const top = dir > 0 ? line - band : line;
+    // The hue is `scroll markColor` (paper yellow by default): a page that is
+    // already warm needs a line that is not, and only the reader knows which.
+    // Alpha stays ours — the two levels are what make the line read as an edge
+    // while the fill stays see-through.
+    const [r, g, b] = MudraConfig.parseColor(config?.pageBreakColor || "#fbf1c7") || [128, 128, 128];
+    const hue = `${r},${g},${b}`;
+    const fade = dir > 0 ? "to top" : "to bottom";
+    const grad = `linear-gradient(${fade}, rgba(${hue},.7) 0 1px, rgba(${hue},.25) 1px, rgba(${hue},0) 100%)`;
+    document.getElementById("mudra-pagebreak")?.remove();
+    clearTimeout(markTimer);
+    const mark = document.createElement("div");
+    mark.id = "mudra-pagebreak";
+    Object.assign(mark.style, {
+      position: "fixed",
+      left: `${box.left}px`,
+      top: `${box.top + top}px`,
+      width: `${box.width}px`,
+      height: `${band}px`,
+      background: grad,
+      opacity: "1",
+      transition: `opacity ${MARK_FADE_MS}ms ease-out`,
+      pointerEvents: "none",
+      zIndex: "2147483000", // above the page, below hints and the bar
+    });
+    document.documentElement.appendChild(mark);
+    markTimer = setTimeout(() => {
+      mark.style.opacity = "0";
+      setTimeout(() => mark.remove(), MARK_FADE_MS + 60);
+    }, MARK_HOLD_MS);
   }
   // Numeric prefix + g: with a prefix jump to a percentage (30g -> 30%), without it back to top
   async function scrollToPctOrTop(o) {
