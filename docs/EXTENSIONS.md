@@ -267,10 +267,11 @@ Ad rules are manageable from mudra's side, in two halves that answer one
 question — *what does this machine block beyond the curated set?*
 
 - **managed** (ns 10): `mudra adblock add "||ads.example^" --note "network"`,
-  `mudra adblock ls`, `mudra adblock rm "||ads.example^"`, or the same three
-  verbs over 8899 (`/adblock_set`, `/adblock_list`, `/adblock_delete`). The
-  filter string is the upsert identity; a bare host is refused with the
-  `||host^` spelling rather than stored as a rule that matches nothing.
+  `mudra adblock ls`, `mudra adblock rm "||ads.example^"`, the same three verbs
+  over 8899 (`/adblock_set`, `/adblock_list`, `/adblock_delete`), or the
+  console's `adblock` view. The filter string is the upsert identity; a bare host
+  is refused with the `||host^` spelling rather than stored as a rule that
+  matches nothing.
 - **hand-written**: `~/.config/mudra/adblock.txt` — one DNR `urlFilter` per
   line, `#` for comments — for the list NixOS or a script owns.
 

@@ -251,3 +251,26 @@ pub struct Hooks {
 pub async fn hook_list() -> Result<Hooks, String> {
     call_json("/hook_list", serde_json::json!({})).await
 }
+
+/// ns 10: the ad filters the extension's worker pulls from `GET /adblock`.
+#[derive(serde::Deserialize, Clone, Debug)]
+pub struct AdRuleRow {
+    pub id: u64,
+    #[serde(default)]
+    pub filter: String,
+    #[serde(default)]
+    pub note: String,
+    #[serde(default)]
+    pub enabled: u8,
+    #[serde(default)]
+    pub updated_at: u64,
+}
+
+#[derive(serde::Deserialize, Clone, Debug)]
+pub struct AdRules {
+    pub rules: Vec<AdRuleRow>,
+}
+
+pub async fn adblock_list() -> Result<AdRules, String> {
+    call_json("/adblock_list", serde_json::json!({})).await
+}

@@ -34,6 +34,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unwrap_in_result, clippy::panic_in_result_fn))]
 pub mod events;
 pub mod hooks;
+pub mod adblock;
 pub mod http;
 pub mod remote;
 pub mod schema;
@@ -529,6 +530,7 @@ pub fn App() -> impl IntoView {
             <ViewTab name="pages" label="pages" view=view set_view=set_view />
             <ViewTab name=events::VIEW label="events" view=view set_view=set_view />
             <ViewTab name=hooks::VIEW label="hooks" view=view set_view=set_view />
+            <ViewTab name=adblock::VIEW label="adblock" view=view set_view=set_view />
         </nav>
     };
 
@@ -652,6 +654,9 @@ pub fn App() -> impl IntoView {
             </Show>
             <Show when=move || view.get() == hooks::VIEW fallback=|| ()>
                 <hooks::HooksView view=view tick=tick />
+            </Show>
+            <Show when=move || view.get() == adblock::VIEW fallback=|| ()>
+                <adblock::AdblockView view=view tick=tick />
             </Show>
         </main>
     };
