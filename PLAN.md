@@ -49,6 +49,10 @@
 
 - [x] 翻页标记改成彗星尾巴：渐变移到新内容那一侧，并落成 ADR — 2026-12-04 — 上一版把渐变放在**旧**侧（当时的理由是别挡住新到的文字），但它因此读起来只是一道阴影，指不出方向。高度降到一行之后，"挡字"不再是理由：现在硬边 1px 在旧边界上，尾巴朝**新内容来的方向**散开（向下翻朝下、向上翻朝上），方向不用字也不用箭头。位置仍是量出来的（`before + clientHeight - after`），clamp 到页尾时落点在屏幕外就不画。颜色默认从纸黄 `#fbf1c7` 改成琥珀 `#d79921`——浅色调在暖色纸上正好看不见，硬边 0.85、渐隐 0.30，高度 `1 × lineHeight()`。实测（1091 视口，cream 底 `#fbf1c7`）：`D` → 带 [80,96]（硬线 80，向下渐隐）、`E` → [995,1011]（硬线 1011，向上渐隐）；截图确认方向可读、正文不受影响。取舍写进 `docs/ADR-page-break-marker.md`（中英）
 
+- [x] 关掉 chromium 自带的翻译提示 — 2026-12-04 — `--disable-features=Translate,TranslateUI` 进 `spawn.rs` 的 `base_args`（新实例与 join 走同一份），每个 `--app` 窗口启动即生效；翻译气泡是浏览器 UI、不进 DOM，所以自动化能验的只有启动参数这一层：`spawn_test` 断言参数在列，重启后在真实例里读 `chrome://version` 的 Command Line 确认 `--disable-features=Translate,TranslateUI` 在进程命令行上（chromium 158.0.8127.88）。"为什么在这里而不是 profile 偏好"：偏好只在有 UI 的地方（设置页）改得动，而 mudra 的窗口没有设置入口；启动参数是这套形态里唯一声明性的地方。语言检测与 `chrome://translate-internals` 仍在（那是服务本身），被关掉的是"检测到就弹"的那一层
+
+- [x] 侧栏/顶栏统一：标签化、四个面共用一条顶栏 — 2026-12-04 — ①侧栏从"一列按钮"改成"标签"：激活格取页面底色 `--bg`，rail 自身不设左右内边距（否则激活格右边漏 2px rail 色，等于一条假分隔线；实测改成 0 后像素在 x=18→19 上同为 `251,241,199`），未激活格 `--chip`(#ebdbb2)、无标签区域 `--bg`。中间试过把空 rail 做成深槽 `--line`(#d5c4a1)：标签确实更突出，但 19px 宽、1091px 高的深色带把视线从列表上拽走，撤回；调色板相邻档只差 ~7，读起来是同一块面，所以选了 16 的差。②顶栏合成一份定义：`.hdr` + `--hdr-h`（31px），`min-height` 而非 `height`——切 tab 时正文起始线不动，adblock 的多行表单自己撑开（91px）。为此清掉 events/hooks 各自的 `.vhdr`、把 adblock 的 `.hk-edit` 从"自带边框的块"降级成顶栏内容、`.tree` 顶部内边距去掉（否则 sticky 栏浮在 6px 处、上面漏出滚动中的行）。顶栏按钮统一 `--cap-h`（hooks 的 "＋ new hook" 曾把栏撑到 37px）。实测四栏：pages 31 / events 31 / hooks 31 / adblock 91，滚动 400px 后 sticky top 恒 0
+
 ## 路线（未做）
 
 - [ ] P7b 剩余：`a` Action 模式、把 lua/config/daemon 正式化进 `Configuration/nixos`、tag 多选 A′
