@@ -219,13 +219,22 @@ fn apply_layer(base: &mut serde_json::Map<String, Value>, parsed: Value) {
     }
 }
 
-/// Load and merge the two layers (Python `load`). The default layer is
-/// required; the user layer is optional. Parse errors propagate with
-/// the file location (callers surface them as a failed /config, not a
-/// dead daemon).
-pub fn load(default_path: &std::path::Path, user_path: &std::path::Path) -> Result<Value, String> {
+/// Load and merge the layers (Python `load`, plus the machine layer). The
+/// default layer is required; the user and machine layers are optional.
+/// Parse errors propagate with the file location (callers surface them as a
+/// failed /config, not a dead daemon).
+///
+/// The machine layer is folded in here rather than only for launch settings:
+/// `local.kdl` is where a keymap for THIS machine belongs (the shipped file may
+/// not carry key overrides — see the repo test), and `/config` is the only way
+/// the extension ever learns it.
+pub fn load(
+    default_path: &std::path::Path,
+    user_path: &std::path::Path,
+    local_path: &std::path::Path,
+) -> Result<Value, String> {
     let mut out = serde_json::Map::new();
-    for (path, required) in [(default_path, true), (user_path, false)] {
+    for (path, required) in [(default_path, true), (user_path, false), (local_path, false)] {
         match std::fs::read_to_string(path) {
             Ok(text) => apply_layer(&mut out, parse(&text)?),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -289,6 +298,23 @@ mod tests {
         p
     }
 
+    /// The machine layer, for tests that do not have one: `load` folds in a
+    /// real `local.kdl` when given one, and a test that reads the machine it
+    /// runs on is not a test.
+    fn no_local() -> std::path::PathBuf {
+        std::path::PathBuf::from("/nonexistent-local.kdl")
+    }
+
+    #[test]
+    fn machine_layer_overrides_the_user_layer() {
+        let dir = tempfile::tempdir().unwrap();
+        let default = write(dir.path(), "default.kdl", "bar {\n    height 16\n}\n");
+        let user = write(dir.path(), "user.kdl", "keys {\n    f \"hint\"\n}\n");
+        let local = write(dir.path(), "local.kdl", "keys {\n    f \"pageDown\"\n}\n");
+        let cfg = load(&default, &user, &local).unwrap();
+        assert_eq!(cfg["keybindings"]["f"], json!("pageDown"));
+    }
+
     #[test]
     fn two_layer_merge_user_overrides_scalars() {
         let dir = tempfile::tempdir().unwrap();
@@ -309,7 +335,7 @@ scroll { stepLines 3 }
             r##"bar { bg "#ff0000" }
 "##,
         );
-        let cfg = load(&default, &user).unwrap();
+        let cfg = load(&default, &user, &no_local()).unwrap();
         assert_eq!(cfg["statusFont"], json!("12px monospace")); // repo layer survives
         assert_eq!(cfg["statusBg"], json!("#ff0000")); // user layer wins
         assert_eq!(cfg["scrollStepLines"], json!(3)); // untouched by the user layer
@@ -331,7 +357,7 @@ scroll { stepLines 3 }
 "#,
         );
         let user = write(dir.path(), "user.kdl", "browser { search \"https://u.test/?q={q}\" }\n");
-        let cfg = load(&default, &user).unwrap();
+        let cfg = load(&default, &user, &no_local()).unwrap();
         assert_eq!(cfg["browserSearch"], json!("https://u.test/?q={q}"));
         assert_eq!(cfg["browserProxy"], json!("127.0.0.1:7890")); // still parsed, stripped later
         assert!(LAUNCH_ONLY_KEYS.contains(&"browserProxy"));
@@ -354,7 +380,7 @@ scroll { stepLines 3 }
 "#,
         );
         let user = write(dir.path(), "user.kdl", "keys { j \"scrollPageDown\" }\n");
-        let cfg = load(&default, &user).unwrap();
+        let cfg = load(&default, &user, &no_local()).unwrap();
         let kb = cfg["keybindings"].as_object().unwrap();
         assert_eq!(kb.len(), 3, "group replaced wholesale — per-key merge broken");
         assert_eq!(kb["j"], json!("scrollPageDown"));
@@ -374,7 +400,7 @@ bar { height 16 not-a-known-child "x" }
 "#,
         );
         let user = write(dir.path(), "user.kdl", "");
-        let cfg = load(&default, &user).unwrap();
+        let cfg = load(&default, &user, &no_local()).unwrap();
         // placeholder group parsed but not consumed
         assert!(cfg.get("port").is_none());
         assert!(cfg.get("whatever").is_none());
@@ -397,7 +423,7 @@ scroll { stepLines 4 }
 "#,
         );
         let user = write(dir.path(), "user.kdl", "");
-        let cfg = load(&default, &user).unwrap();
+        let cfg = load(&default, &user, &no_local()).unwrap();
         for key in ["statusHeight", "hintFontSize", "scrollStepLines"] {
             let v = &cfg[key];
             assert!(v.is_i64(), "{key} must be a JSON integer, got {v}");
@@ -412,7 +438,7 @@ scroll { stepLines 4 }
         let dir = tempfile::tempdir().unwrap();
         let default = write(dir.path(), "default.kdl", "bar { blur 12 }\n");
         let user = write(dir.path(), "user.kdl", "");
-        let cfg = load(&default, &user).unwrap();
+        let cfg = load(&default, &user, &no_local()).unwrap();
         assert_eq!(cfg["statusBlur"], json!(12));
         assert!(cfg["statusBlur"].is_i64(), "a px count reads as an integer");
     }
@@ -424,7 +450,7 @@ scroll { stepLines 4 }
         let dir = tempfile::tempdir().unwrap();
         let default = write(dir.path(), "default.kdl", "bar { opacity 0.15 }\n");
         let user = write(dir.path(), "user.kdl", "");
-        let cfg = load(&default, &user).unwrap();
+        let cfg = load(&default, &user, &no_local()).unwrap();
         assert_eq!(cfg["statusOpacity"], json!(0.15));
         assert!(cfg["statusOpacity"].is_f64(), "an alpha stays a float");
     }
@@ -434,11 +460,11 @@ scroll { stepLines 4 }
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("nope.kdl");
         let user = write(dir.path(), "user.kdl", "");
-        let err = load(&missing, &user).unwrap_err();
+        let err = load(&missing, &user, &no_local()).unwrap_err();
         assert!(err.contains("default config missing"), "{err}");
         // user layer absent -> repo layer alone is fine
         let default = write(dir.path(), "default.kdl", "hint { chars \"asdf\" }\n");
-        let cfg = load(&default, &missing).unwrap();
+        let cfg = load(&default, &missing, &no_local()).unwrap();
         assert_eq!(cfg["hintChars"], json!("asdf"));
     }
 
@@ -449,7 +475,7 @@ scroll { stepLines 4 }
         let dir = tempfile::tempdir().unwrap();
         let default = write(dir.path(), "default.kdl", "keys {\n    gg scrollToTop\n}\n");
         let user = write(dir.path(), "user.kdl", "");
-        let cfg = load(&default, &user).unwrap();
+        let cfg = load(&default, &user, &no_local()).unwrap();
         assert_eq!(cfg["keybindings"]["gg"], json!("scrollToTop"));
     }
 
@@ -463,7 +489,7 @@ scroll { stepLines 4 }
         let dir = tempfile::tempdir().unwrap();
         let default = write(dir.path(), "default.kdl", "ui {\n    thumbnails true\n}\n");
         let user = write(dir.path(), "user.kdl", "");
-        let cfg = load(&default, &user).unwrap();
+        let cfg = load(&default, &user, &no_local()).unwrap();
         assert_eq!(cfg["thumbnails"], json!(true));
     }
 
@@ -473,7 +499,7 @@ scroll { stepLines 4 }
         // through the same code path (CARGO_MANIFEST_DIR/../config.kdl)
         let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../config.kdl");
-        let cfg = load(&repo, std::path::Path::new("/nonexistent-user-config.kdl")).unwrap();
+        let cfg = load(&repo, std::path::Path::new("/nonexistent-user-config.kdl"), std::path::Path::new("/nonexistent-local.kdl")).unwrap();
         assert_eq!(cfg["statusHeight"], json!(16));
         assert_eq!(cfg["hintChars"], json!("asdfghjkl;qwertyuiopzxcv"));
         assert_eq!(cfg["scrollStepLines"], json!(1));

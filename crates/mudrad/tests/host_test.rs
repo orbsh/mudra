@@ -153,7 +153,7 @@ fn extensions_group_parses_and_merges_per_name() {
 "#,
     )
     .unwrap();
-    let cfg = mudrad::config::load(&default, &user).unwrap();
+    let cfg = mudrad::config::load(&default, &user, std::path::Path::new("/nonexistent-local.kdl")).unwrap();
     assert_eq!(cfg["extensions"]["k10r-sync"], "/usr/local/bin/mudra-k10r");
     assert_eq!(cfg["extensions"]["adfree"], "/home/me/adfree"); // user wins
     assert_eq!(cfg["extensions"]["restyler"], "/home/me/restyle"); // user adds
@@ -167,7 +167,7 @@ fn extensions_group_absent_is_just_absent() {
     let dir = tempfile::tempdir().unwrap();
     let default = dir.path().join("default.kdl");
     std::fs::write(&default, "ui {\n    thumbnails false\n}\n").unwrap();
-    let cfg = mudrad::config::load(&default, &dir.path().join("missing.kdl")).unwrap();
+    let cfg = mudrad::config::load(&default, &dir.path().join("missing.kdl"), std::path::Path::new("/nonexistent-local.kdl")).unwrap();
     assert!(cfg.get("extensions").is_none());
 }
 

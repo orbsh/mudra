@@ -94,7 +94,7 @@ fn config_endpoint_returns_loaded_layers_on_200() {
     let default = dir.path().join("default.kdl");
     std::fs::write(&default, "bar {\n    height 16\n}\n").unwrap();
     let user = dir.path().join("user.kdl"); // does not exist: optional layer
-    let (status, body): (u16, String) = mudrad::daemon::config_response(&default, &user);
+    let (status, body): (u16, String) = mudrad::daemon::config_response(&default, &user, std::path::Path::new("/nonexistent-local.kdl"));
     assert_eq!(status, 200);
     let v: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(v["ok"], serde_json::json!(true));
@@ -109,12 +109,34 @@ fn config_endpoint_exposes_grouped_keys_the_extension_reads() {
     // while the file said 0.45 — invisible until someone measured the CSS).
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config.kdl");
     let (status, body): (u16, String) =
-        mudrad::daemon::config_response(&repo, std::path::Path::new("/nonexistent-user.kdl"));
+        mudrad::daemon::config_response(&repo, std::path::Path::new("/nonexistent-user.kdl"), std::path::Path::new("/nonexistent-local.kdl"));
     assert_eq!(status, 200);
     let v: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(v["config"]["hintOpacity"], serde_json::json!(0.45));
     assert_eq!(v["config"]["hintFontSize"], serde_json::json!(14));
     assert_eq!(v["config"]["seqTimeout"], serde_json::json!(1200));
+}
+
+#[test]
+fn config_endpoint_folds_in_the_machine_layer() {
+    // `local.kdl` is where a keymap for THIS box belongs (the shipped file may
+    // not carry key overrides). Serving /config from only two layers is how
+    // every key disappeared at once: syncConfig deletes what the file stops
+    // declaring, so an unread machine layer empties chrome.storage.
+    let dir = tempfile::TempDir::new().unwrap();
+    let default = dir.path().join("default.kdl");
+    std::fs::write(&default, "bar {\n    height 16\n}\n").unwrap();
+    let local = dir.path().join("local.kdl");
+    std::fs::write(&local, "keys {\n    f \"hint\"\n    F \"hintNew\"\n}\n").unwrap();
+    let (status, body) = mudrad::daemon::config_response(
+        &default,
+        &dir.path().join("no-user.kdl"),
+        &local,
+    );
+    assert_eq!(status, 200);
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["config"]["keybindings"]["f"], serde_json::json!("hint"));
+    assert_eq!(v["config"]["keybindings"]["F"], serde_json::json!("hintNew"));
 }
 
 #[test]
@@ -124,7 +146,7 @@ fn config_endpoint_surfaces_broken_file_as_500() {
     let dir = tempfile::TempDir::new().unwrap();
     let default = dir.path().join("default.kdl");
     std::fs::write(&default, "bar { font \"unterminated }\n").unwrap(); // string never closes
-    let (status, body) = mudrad::daemon::config_response(&default, &dir.path().join("no-user.kdl"));
+    let (status, body) = mudrad::daemon::config_response(&default, &dir.path().join("no-user.kdl"), std::path::Path::new("/nonexistent-local.kdl"));
     assert_eq!(status, 500);
     let v: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(v["ok"], serde_json::json!(false));

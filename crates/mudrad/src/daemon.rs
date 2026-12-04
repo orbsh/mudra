@@ -191,7 +191,13 @@ async fn handle_control_conn(mut sock: TcpStream, d: Arc<Daemon>) -> std::io::Re
     if path == "/config" && method == "get" {
         let user = crate::config::user_config_path()
             .unwrap_or_else(|| std::path::PathBuf::from("/nonexistent"));
-        let (status, payload) = config_response(&d.config_default, &user);
+        // the machine layer matters most here: a keymap that belongs to this
+        // box is written in local.kdl, and this response is where the
+        // extension picks it up (a layer left out means the keys vanish, since
+        // syncConfig drops what the file stops declaring).
+        let local = crate::config::local_config_path()
+            .unwrap_or_else(|| std::path::PathBuf::from("/nonexistent"));
+        let (status, payload) = config_response(&d.config_default, &user, &local);
         return http_response(&mut sock, status, payload.as_bytes(), "application/json").await;
     }
     if method == "options" {
@@ -360,8 +366,12 @@ pub fn config_default_path(
 /// 500 with the error surfaced — never a silently empty config
 /// (Python's `config: {e}` shape; the extension's syncConfig keeps its
 /// chrome.storage values on any failure).
-pub fn config_response(default_path: &std::path::Path, user_path: &std::path::Path) -> (u16, String) {
-    match crate::config::load(default_path, user_path) {
+pub fn config_response(
+    default_path: &std::path::Path,
+    user_path: &std::path::Path,
+    local_path: &std::path::Path,
+) -> (u16, String) {
+    match crate::config::load(default_path, user_path, local_path) {
         Ok(mut cfg) => {
             // Launch-only settings are file settings mudrad reads itself; the
             // extension must not store them as bar keys.
