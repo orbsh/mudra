@@ -753,7 +753,11 @@
   // then it is simply off screen, so we draw nothing).
   const MARK_HOLD_MS = 700;
   const MARK_FADE_MS = 420;
-  const MARK_MAX_PX = 160; // a half page keeps half a screen on purpose; mark near the edge, not all of it
+  // One line, no more: the marker answers "where did the old screen end", and a
+  // line of gradient under its hard edge answers it. A taller wash becomes a
+  // tint over the text it is meant to leave alone — a 160px band on a half-page
+  // scroll read as a shadow lying across the middle of the page (measured).
+  const MARK_LINES = 1;
   let markTimer = null;
   function markBoundary(dir, t, before) {
     const h = t.clientHeight || innerHeight;
@@ -769,16 +773,22 @@
     const box = doc
       ? { left: 0, top: 0, width: innerWidth, height: innerHeight }
       : t.getBoundingClientRect();
-    const band = Math.min(MARK_MAX_PX, dir > 0 ? line : h - line);
-    const top = dir > 0 ? line - band : line;
-    // The hue is `scroll markColor` (paper yellow by default): a page that is
-    // already warm needs a line that is not, and only the reader knows which.
+    // The gradient falls on the side the NEW content came from, so the band reads
+    // as a comet tail: the hard edge is where the old screen stopped, the tail
+    // points the way the page moved. It used to sit on the old side to keep new
+    // text uncovered; at one line tall there is nothing left to cover, and the
+    // direction is worth more than the two pixels it borrows.
+    const band = Math.min(lineHeight() * MARK_LINES, dir > 0 ? h - line : line);
+    const top = dir > 0 ? line : line - band;
+    // The hue is `scroll markColor` (amber by default): a pale paper tint is
+    // exactly what disappears on a warm page, so the line starts one step darker
+    // than the paper it sits on and the reader tunes it per site.
     // Alpha stays ours — the two levels are what make the line read as an edge
     // while the fill stays see-through.
-    const [r, g, b] = MudraConfig.parseColor(config?.pageBreakColor || "#fbf1c7") || [128, 128, 128];
+    const [r, g, b] = MudraConfig.parseColor(config?.pageBreakColor || "#d79921") || [128, 128, 128];
     const hue = `${r},${g},${b}`;
-    const fade = dir > 0 ? "to top" : "to bottom";
-    const grad = `linear-gradient(${fade}, rgba(${hue},.7) 0 1px, rgba(${hue},.25) 1px, rgba(${hue},0) 100%)`;
+    const fade = dir > 0 ? "to bottom" : "to top";
+    const grad = `linear-gradient(${fade}, rgba(${hue},.85) 0 1px, rgba(${hue},.3) 1px, rgba(${hue},0) 100%)`;
     document.getElementById("mudra-pagebreak")?.remove();
     clearTimeout(markTimer);
     const mark = document.createElement("div");

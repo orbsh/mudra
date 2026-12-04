@@ -27,7 +27,7 @@ const MudraConfig = {
     seqTimeout: 1200,                // ms a key waits for its sequence partner (y → yy / yt)
     scrollStepLines: 1,              // lines per scroll key (h/j/k/l)
     pageOverlapLines: 5,             // lines kept when paging with pageDown/pageUp (overlap)
-    pageBreakColor: "#fbf1c7",       // the paging marker's hue (gruvbox light yellow, "paper")
+    pageBreakColor: "#d79921",       // the paging marker's hue: gruvbox amber — a pale paper tint vanishes on warm pages
     // What `:open <text>` / `:new <text>` does when the text is not an address.
     // `{q}` is the URL-encoded query; the rule for "is this an address" is not
     // configurable on purpose (it is Chrome's). config.kdl's
