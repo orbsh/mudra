@@ -42,6 +42,7 @@ mudra ui                          # web 控制台
 | `mudra goto <url>` / `back` / `forward` / `reload` `[--ctx LEAF]` | 导航 |
 | `mudra page move-here\|swap\|close <url> [--ctx]` | 对选中页做页级动作 |
 | `mudra move <ctx> <workspace>` | 把该上下文的窗口移到某 workspace（niri） |
+| `mudra vault` / `bw` `[--ctx LEAF]` | 把密码管理器扩展的 action popup 开成窗口——`--app` 窗口没有工具栏，这是唯一入口（目录 `<data>/extensions/<name>`，id 从 profile 里读） |
 | `mudra conf <ctx> [--ext <csv>]` | 按上下文设置扩展清单（下次 open/add 生效）；代理不是按上下文的——它在 config.kdl 的 `browser { proxy … }` |
 | `mudra col [remember\|show] [site]` | 列宽记忆（niri） |
 | `mudra tag init\|add\|remove [tag_id] [page_id]` | tag 森林种子 / 页指派（省略 `page_id` = 聚焦页） |
@@ -114,7 +115,7 @@ mudra ui                          # web 控制台
 - **回车是什么意思，按 Chrome 的规则，而且由第一行决定**（2026-12-02）。命令条每次按键都把高亮重置到第 0 行，所以 `items[0]` 就是判决。这一行是你敲进去的文本——像地址（有 scheme，或单 token 且是主机名：带点、`localhost`、IPv4、显式 `:port`）就 `open`，否则 `search`——只有当某条历史行的 URL **以你敲的字符开头**时，它才排在上面。改之前不管你敲什么，回车都打开排名第一的历史命中；现在的规则是"第一行就是你敲的东西，除非有某行以它开头"。搜索模板是 config.kdl 的 `browser { search "…{q}…" }`（默认 Google），`{q}` 过 `encodeURIComponent`；这是唯一的旋钮——"地址还是查询"的判据不可配。
 - **两个动词**：`open` 就地导航（`location.href`；hint 的 `w` 与 picker 的 Enter 用它），`new` 另开一个 `--app` 页窗口（hint 的 `W`，即 mudrad 的 `/open`）。控制台页永不就地导航——一律 `new`。
 - **地址归一化仍然只有一处**（`spawn::normalize_url`）：缺 scheme 补 `https://`；单标签裸词补 `.com`（`bing` → `bing.com`），而 `localhost`、带端口的 host、带 userinfo 或带点的 host 原样保留。地址行不再需要这层猜——它自己把文本解析成地址或搜索（见上）再交给 daemon；其余调用方（CLI、hint）仍走它，所以裸词不会是死域名 `https://bing`。
-- **`:q`** 关掉"说这句话的那个页"（2026-10-22，无默认键）：service worker 直接 `chrome.tabs.remove(sender.tab.id)`，**不走** mudrad 的 `/close_page`（它按 url/title 子串匹配，会认错页）。控制台也能 `:q`——它只是另一个标签。daemon 侧不需要配合：watcher 收到 `Target.targetDestroyed` 就把该行标 `closed_at`。
+- **`x` / `:q`** 关掉"说这句话的那个页"：service worker 直接 `chrome.tabs.remove(sender.tab.id)`，**不走** mudrad 的 `/close_page`（它按 url/title 子串匹配，会认错页）。控制台也能 `:q`——它只是另一个标签。daemon 侧不需要配合：watcher 收到 `Target.targetDestroyed` 就把该行标 `closed_at`。
 - 命令行那一行、它上方的候选浮层与状态栏共用一套外观（`bg` 色相 + `bar.opacity` + `statusBlur` + `fg`）。键位与配置键见 `docs/KEYS.md`。
 
 ## 历史召回

@@ -64,6 +64,7 @@ process that spawns/kills windows and writes the store.
 | `mudra goto <url>` / `back` / `forward` / `reload` `[--ctx LEAF]` | navigation |
 | `mudra page move-here\|swap\|close <url> [--ctx]` | page-mode actions on the selected page |
 | `mudra move <ctx> <workspace>` | move that context's windows to a workspace (niri) |
+| `mudra vault` / `bw` `[--ctx LEAF]` | the vault extension's action popup as a window — an `--app` window has no toolbar, so this is the only way to reach it (`<data>/extensions/<name>`, id read from the profile) |
 | `mudra conf <ctx> [--ext <csv>]` | per-context extension list (applied on next open/add); the proxy is not per-context — it is `browser { proxy … }` in config.kdl |
 | `mudra col [remember\|show] [site]` | column-width memory (niri) |
 | `mudra tag init\|add\|remove [tag_id] [page_id]` | tag-forest seed / page assignment (`page_id` omitted = focused page) |
@@ -203,7 +204,7 @@ acceptance criteria: **`docs/SCHEMA.md`** (Chinese twin: `docs/SCHEMA.zh-CN.md`)
   longer needs that guesswork — it resolves the text itself (address or search, above) and
   hands the daemon a URL — but every other caller (CLI, hints) still gets it, so a bare
   word is never a dead `https://bing`.
-- **`:q`** closes the page that spoke it (2026-10-22, no default binding): the service
+- **`:q`** (key `x`) closes the page that spoke it: the service
   worker calls `chrome.tabs.remove(sender.tab.id)` directly and does **not** use mudrad's
   `/close_page`, which matches url/title substrings and can pick the wrong page. The
   console can `:q` too — it is just another tab. The daemon needs no cooperation: the
