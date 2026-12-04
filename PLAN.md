@@ -43,6 +43,10 @@
 
 - [x] 整页翻页之所以"中间空出一屏"，是默认动作没被取消 — 2026-12-04 — `keydown` 处理器是 async，命令名靠 `await MudraConfig.all()`（chrome.storage 读）查出来，而浏览器在**事件派发结束**时就定下了默认动作：于是 `SPC` 既跑了 `pageDown`、又保住了 chromium 自己那次翻屏。实测（300 行本地长页，视口 1091，font 16）：按一次 `SPC` 走 1966px，`d` 走 1011（=1091−5×16）——差别就是那一下原生翻屏，看起来像两屏之间空出了 5 行以上，而规格要的是**相交** 5 行。修法不是加 `preventDefault`（位置没变，仍然晚），而是让查表变成同步的：键表在 boot 时解析进内存索引，`chrome.storage.onChanged` 里的 `keybindings` 变了就重建（`:set keybindings.x=y` 在别的窗口写的同样生效），冷启动没读到配置时退回一次异步重建。所有带默认动作的键一起受益（space/tab/方向键）。实测：`SPC` 1011、`d` 1011、`e` −1011、`5 SPC` 1011、`8 SPC` 963、`3 SPC` 1043（均为 1091−N×16）；不绑定的 `ArrowDown` 仍是原生 16px，`?` 面板与 `s` hints（8 个标签）在同一次实例里都正常
 
+- [x] 平键翻半页、shift 翻整页，翻完标出旧边界 — 2026-12-04 — 键位对调：`e`/`d` 半页、`E`/`D` 整页，`SPC` 仍是整页下（vimium 的拇指位，不动）。理由不是"换一下"：半页是读到一半往前推一屏的**重复**动作，整页是"跳过去看"，所以便宜的平键给小动作。配套的是一个转瞬即逝的边界提示——整页保留 `overlapLines` 行，旧的边界就在新视图里面，但屏幕上没有任何东西说明是哪几行：现在翻完亮一条整宽的横栏，一边是 1px 硬线（原来的边界就在那儿），另一边朝**旧视图那一侧**渐隐（向下翻时渐变在上，向上翻时在下），0.7 秒后淡出，最多 160px 高（半页保半屏是有意的，只标边不标整块）。位置是**量出来的**不是算出来的（记录翻之前的 `scrollTop` 与翻之后的值，差值即旧边界的屏幕坐标），所以滚到页尾被 clamp 时那条线自然落在屏幕外、什么都不画。实测（300 行长页，视口 1091）：`d` 546、`D` 1011、`e` −546、`E` −1011、`SPC` 1011；标记盒子 `D` → [0,80]（硬线在 80，正是 5×16 的旧底边）、`E` → [1011,1091]、`e` → [546,706]，1.5 秒后元素已移除。顺带记一笔：`lineHeight()` 取的是 `documentElement` 的 font-size，不是实际行盒——`line-height:1.5` 的页面上"5 行"=80px≈3.3 个渲染行，这个单位早就如此（`8 SPC` 也是这么算的），这次没有动
+
+- [x] 翻页标记的颜色可配，默认纸黄 — 2026-12-04 — 新增 `scroll { markColor "#fbf1c7" }`（扁平键 `pageBreakColor`，`GROUP_TABLES` 里挂在 `scroll` 组下，与 `stepLines`/`overlapLines` 同组），扩展侧走 `MudraConfig.defaults` + `MudraConfig.parseColor()`，`chrome.storage` 一变就重建那份缓存配置，所以 `:set pageBreakColor "#83a598"` 立刻生效、不用刷新页面。透明度不开放：硬线 0.7、渐隐 0.25 是"别挡字"的工程常数，色相才是按站点要调的东西。实测（probe 实例）：默认 → `rgba(251,241,199,.7)`，`:set pageBreakColor "#83a598"` 后同一按键 → `rgba(131,165,152,.7)`，改回默认也立即回来；截图确认是暖色带、1px 硬线、向上渐隐。daemon 侧加了一条 config 测试（`scroll { markColor }` → `pageBreakColor`，同组 key 不受影响），`cargo test -p mudrad --lib` 28 过
+
 ## 路线（未做）
 
 - [ ] P7b 剩余：`a` Action 模式、把 lua/config/daemon 正式化进 `Configuration/nixos`、tag 多选 A′

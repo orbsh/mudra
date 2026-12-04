@@ -257,8 +257,9 @@ caveat that is *not* this seam's problem: branded Chrome dropped
   console can `:q` too — it is just another tab. The daemon needs no cooperation: the
   watcher sees `Target.targetDestroyed` and marks the row `closed_at`.
 - **The default layout is a left-hand layout** (2026-12-04). Everything you do while
-  reading sits under the left hand: moving (`e`/`E` whole and half page up, `SPC`/`d`
-  whole page down, `D` half), history (`w`/`r`), hints (`s`/`S`), reload (`f`), the
+  reading sits under the left hand: moving (`e`/`E` half and whole page up, `d`/`D`
+  half and whole page down, `SPC` whole page down too), history (`w`/`r`), hints
+  (`s`/`S`), reload (`f`), the
   address line (`a`/`A`, aliases `o`/`O`). The right hand can stay on the mouse —
   browsing never needs both hands back on the keys. `h j k l` is the one deliberate
   exception: vim's single-line moves for when both hands are on the keyboard (one-handed,
@@ -266,7 +267,10 @@ caveat that is *not* this seam's problem: branded Chrome dropped
   The arrangement is by finger, not by alphabet: `e`/`d` is the middle-finger column
   (WASD shifted one key right), `w`/`s` the ring finger, `r`/`f` the index, and the whole
   page down sits under the thumb (`SPC`) — page, half page, back, forward, hints and
-  reload are all one small reach apart.
+  reload are all one small reach apart. On each axis the plain key is the half page and
+  its shift form the whole one: the small move is the one you repeat, so it gets the
+  cheap key. A whole page keeps five lines of the previous screen and leaves a band
+  fading away from the old edge for the moment it takes to see where you are.
 - One visual language covers the command line, the candidate popup above it and the status
   bar (`bg` hue + `bar.opacity` + `statusBlur` + `fg`). Keymap and config keys:
   `docs/KEYS.md`.

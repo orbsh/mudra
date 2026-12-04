@@ -72,14 +72,15 @@ Tab 走选中、Enter 取高亮的那条 URL，
 ## 默认键位（均可被 keybindings 覆盖）
 
 键位按"手不离 home row"排：纵向那一对是 WASD 整列**右移一格**后的位置（W→`e`、S→`d`），
-打字的手不用挪就能滚；每个轴只占两个键——**平键翻整页，它的 shift 形式翻半页**（`e`/`E`、`SPC`/`D`，
-`d` 是整页下的别名）。周围的键也都在原位附近：`w`/`r` 历史后退/前进、`s`/`S` 两种 hints、`f` 重载。
+打字的手不用挪就能滚；每个轴只占两个键——**平键翻半页，它的 shift 形式翻整页**（`e`/`E`、`d`/`D`，
+向下整页另有拇指位的 `SPC`）。平键给小动作：半页是重复次数多的那一个（一行行读下去，翻到下一屏），
+整页是"跳过去看"的那一个。周围的键也都在原位附近：`w`/`r` 历史后退/前进、`s`/`S` 两种 hints、`f` 重载。
 单行移动仍用 vim 的 `h` `j` `k` `l`。
 
 | key | command | 行为 |
 |---|---|---|
-| `e` / `E` | pageUp / halfPageUp | 向上翻**整**页 / 半页（`<N>` 前缀乘页数） |
-| `SPC` / `D` | pageDown / halfPageDown | 向下翻**整**页（保留 `scroll overlapLines` 行，默认 5）/ 半页；`d` 是整页下的别名 |
+| `e` / `E` | halfPageUp / pageUp | 向上翻**半**页 / 整页（`<N>` 前缀乘页数） |
+| `d` / `D` | halfPageDown / pageDown | 向下翻**半**页 / 整页（整页保留 `scroll overlapLines` 行，默认 5）；`SPC` 是整页下的第二把键 |
 | `s` / `S` | hint / hintNew | 链接 hints：`s`=open（本页），`S`=new（另开窗口） |
 | `w` / `r` | back / forward | 历史后退 / 前进 |
 | `h` `j` `k` `l` | scrollLeft / scrollDown / scrollUp / scrollRight | **单行**移动：一行 = `scrollStepLines`（默认 1），`<N>` 前缀乘行数 |
@@ -96,10 +97,10 @@ Tab 走选中、Enter 取高亮的那条 URL，
 | `x` | q | 关闭当前页（与 `:q` 同一命令）；**控制台页拒答**——控制台只能由窗口管理器关 |
 | `:` | — | command 模式 |
 
-整页**下**翻是 `SPC`（与 vimium 同键，`d` 同义），**上**翻是 `e`，两者都保留上一页的若干行——纯粹整屏替换会让人丢掉"我读到哪"的锚点，而 5 行足够认出上一屏的末尾。行数在 `scroll { overlapLines N }` 里调（机器层写 `~/.config/mudra/local.kdl` 同样生效，实测 5 → 7 换的是同一个数），临时想换一次就写数字前缀：`8 SPC` 留 8 行。`space` 是配置里写空格的拼法（KDL 的节点名不能是裸空格），面板里显示成 `SPC`——空格本身在键列里是看不见的。别名只影响显示与默认键：`keybindings` 里写一条显式绑定，永远压过默认键和别名。
+整页**上**翻是 `E`、**下**翻是 `SPC`（与 vimium 同键，`D` 同义），平键 `e`/`d` 是半页。整页保留上一页的若干行——纯粹整屏替换会让人丢掉"我读到哪"的锚点，而 5 行足够认出上一屏的末尾。翻页后屏幕上会亮一条横栏，标出旧视图的边界：一边是硬线（原来的边界就在那儿），另一边朝**旧视图那一侧**渐隐，0.7 秒后淡出——重叠的那几行本身不说明是哪几行，这条线负责说"上一次的屏幕到这儿为止"。颜色是 `scroll { markColor "#fbf1c7" }`（默认纸黄；机器层 `local.kdl` 同样生效，`:set pageBreakColor "#83a598"` 当场换、并像其他 `:set` 一样钉在 chrome.storage 里），透明度固定：硬线 0.7、渐隐 0.25——色相是"这个站点的纸是什么颜色"的判断，浓淡是"别挡字"的工程。行数按字号算（`lineHeight()` 取 `documentElement` 的 font-size），所以 16px 字体的 5 行是 80px。行数在 `scroll { overlapLines N }` 里调（机器层写 `~/.config/mudra/local.kdl` 同样生效，实测 5 → 7 换的是同一个数），临时想换一次就写数字前缀：`8 SPC` 留 8 行。`space` 是配置里写空格的拼法（KDL 的节点名不能是裸空格），面板里显示成 `SPC`——空格本身在键列里是看不见的。别名只影响显示与默认键：`keybindings` 里写一条显式绑定，永远压过默认键和别名。
 
 **机器层可以整套搬走，`none` 用来拔键。** 上表就是**内置默认**：这套布局（esdf cluster、
-平键整页/半页、`w`/`r` 历史、`s`/`S` hints、`f` 重载）写在 `content.js` 的 `COMMANDS` 里，
+平键半页、shift 整页、`w`/`r` 历史、`s`/`S` hints、`f` 重载）写在 `content.js` 的 `COMMANDS` 里，
 本机不再需要 `keys` 块——`~/.config/mudra/local.kdl`（git 忽略）只剩 `browser` 那一段。
 机器层只在你要改的时候写。
 `none` 是"这个键什么都不做"：**不写它，空出来的键会掉回内置默认**——`hint` 的 `defaultKey` 就是
