@@ -254,11 +254,25 @@ caveat that is *not* this seam's problem: branded Chrome dropped
   longer needs that guesswork — it resolves the text itself (address or search, above) and
   hands the daemon a URL — but every other caller (CLI, hints) still gets it, so a bare
   word is never a dead `https://bing`.
-- **`:q`** (key `x`) closes the page that spoke it: the service
+- **`:q`** (key `z`) closes the page that spoke it: the service
   worker calls `chrome.tabs.remove(sender.tab.id)` directly and does **not** use mudrad's
   `/close_page`, which matches url/title substrings and can pick the wrong page. The
   console can `:q` too — it is just another tab. The daemon needs no cooperation: the
   watcher sees `Target.targetDestroyed` and marks the row `closed_at`.
+- **`x` / `c` walk the open pages** (`/hop_page`): the ring is the list `P` shows, in that
+  order, wrapping at both ends, and the walk starts from the page that sent the key — mudrad
+  matches the sender's own address against the open rows, because the extension's chrome tab
+  id is not a CDP target id, and it never consults window focus, which lies right after a
+  raise (verified: pressing `c` twice in one page lands on the same neighbour both times, even
+  though the second press happens while that neighbour is in front). One page answers "only one open
+  page" rather than pretending to move. Close moved from `x` to `z`: walking is the repeated
+  action, closing is the irreversible one.
+- **A raise picks the window by domain, not by title.** Two `--app` windows of one browser
+  usually share a title (every Web app titles itself), so title alone cannot say which one a
+  verb means; the URL-derived app id can. The old unconditional "first window of that pid"
+  fallback is gone — with several windows it was list order, i.e. a verb could answer
+  `focused: N` and bring a different window forward. A miss is now no raise at all, except
+  when the browser has exactly one window and it is the page by elimination.
 - **The default layout is a left-hand layout** (2026-12-04). Everything you do while
   reading sits under the left hand: moving (`e`/`E` half and whole page up, `d`/`D`
   half and whole page down, `SPC` whole page down too), history (`w`/`r`), hints
@@ -441,7 +455,7 @@ become a window action by accident:
   `/open {reuse:true}`: a page already showing that url in the context is activated
   and its window raised; only when there is none does a window get spawned. A closed
   page does not count (its target is gone).
-- **`x` / `:q` are refused** — "the console closes with its window". Closing the only
+- **`z` / `:q` are refused** — "the console closes with its window". Closing the only
   view of your windows is a window action, not a keystroke.
 
 ## Build & environment

@@ -129,7 +129,7 @@ mudra ui                          # web 控制台
 - **回车是什么意思，按 Chrome 的规则，而且由第一行决定**（2026-12-02）。命令条每次按键都把高亮重置到第 0 行，所以 `items[0]` 就是判决。这一行是你敲进去的文本——像地址（有 scheme，或单 token 且是主机名：带点、`localhost`、IPv4、显式 `:port`）就 `open`，否则 `search`——只有当某条历史行的 URL **以你敲的字符开头**时，它才排在上面。改之前不管你敲什么，回车都打开排名第一的历史命中；现在的规则是"第一行就是你敲的东西，除非有某行以它开头"。搜索模板是 config.kdl 的 `browser { search "…{q}…" }`（默认 Google），`{q}` 过 `encodeURIComponent`；这是唯一的旋钮——"地址还是查询"的判据不可配。
 - **两个动词**：`open` 就地导航（`location.href`；hint 的 `s` 与 picker 的 Enter 用它），`new` 另开一个 `--app` 页窗口（hint 的 `S`，即 mudrad 的 `/open`）。控制台页永不就地导航——一律 `new`。
 - **地址归一化仍然只有一处**（`spawn::normalize_url`）：缺 scheme 补 `https://`；单标签裸词补 `.com`（`bing` → `bing.com`），而 `localhost`、带端口的 host、带 userinfo 或带点的 host 原样保留。地址行不再需要这层猜——它自己把文本解析成地址或搜索（见上）再交给 daemon；其余调用方（CLI、hint）仍走它，所以裸词不会是死域名 `https://bing`。
-- **`x` / `:q`** 关掉"说这句话的那个页"：service worker 直接 `chrome.tabs.remove(sender.tab.id)`，**不走** mudrad 的 `/close_page`（它按 url/title 子串匹配，会认错页）。控制台也能 `:q`——它只是另一个标签。daemon 侧不需要配合：watcher 收到 `Target.targetDestroyed` 就把该行标 `closed_at`。
+- **`z` / `:q`** 关掉"说这句话的那个页"：service worker 直接 `chrome.tabs.remove(sender.tab.id)`，**不走** mudrad 的 `/close_page`（它按 url/title 子串匹配，会认错页）。控制台也能 `:q`——它只是另一个标签。daemon 侧不需要配合：watcher 收到 `Target.targetDestroyed` 就把该行标 `closed_at`。
 - **默认布局是为左手单手操作排的**（2026-12-04）。阅读时要做的事全落在左手这一小块：移动（`e`/`E` 上半页/整页、`d`/`D` 下半页/整页，整页下另有拇指位的 `SPC`）、历史（`w`/`r`）、hints（`s`/`S`）、重载（`f`）、地址栏（`a`/`A`，别名 `o`/`O`）。右手可以一直留在鼠标上——浏览不需要两只手都回键盘。`h j k l` 是唯一有意留给右手的键：双手都在键盘时用 vim 的单行移动；单手时同一根轴由 `e`/`d` 那一对按"页"覆盖。
   排列按手指而不是按字母：`e`/`d` 是中指那一列（WASD 右移一格），`w`/`s` 是无名指，`r`/`f` 是食指，向下整页则落在拇指（`SPC`）——整页、半页、后退、前进、hints、重载都只隔一次小距离的伸指。每根轴上平键是半页、shift 是整页：小动作是要重复的那个，给它便宜的键。整页会保留上一屏的五行，并留下一行高的"彗星尾巴"：硬边落在旧屏停住的地方，渐变落进新内容那一侧——所以它同时说出了"到哪儿"和"朝哪边走"（`docs/ADR-page-break-marker.md`）。
 - 命令行那一行、它上方的候选浮层与状态栏共用一套外观（`bg` 色相 + `bar.opacity` + `statusBlur` + `fg`）。键位与配置键见 `docs/KEYS.md`。
@@ -173,7 +173,9 @@ mudra ui                          # web 控制台
 
 - **里面的链接什么都不开**。所有点击手势在 document 层就被取消（普通、ctrl/shift、中键——中键还得连 `mousedown` 一起取消，因为 chromium 的"在新标签页打开"是在那儿起头的），中键被转成面板自己的 click（即跳转）。控制台窗口里不会冒出标签页，`target=_blank` 一律不认。
 - **这里的 `open` 先是跳转，才是开窗**。扩展发的是 `/open {reuse:true}`：该 ctx 里已经显示这个 url 的页会被激活并抬起窗口，没有才开新窗口。关掉的页不算（它的 target 已经没了）。
-- **`x` / `:q` 被拒**——"the console closes with its window"。关掉这个唯一的窗口视图是窗口动作，不是按键。
+- **`x` / `c` 在打开的页面之间走**（`/hop_page`）：环就是 `P` 列出来的那张表，按它的顺序、两头环绕；起点是"按下这个键的那个页"——daemon 拿发送者自己的**地址**去活页里认行（先试 tabId，但 chrome 的 tab id 不是 CDP target id，实际由地址命中），不信窗口焦点（窗口刚被抬过时焦点会说谎；实测同一页连按两次 `c` 都落到同一目标，第二次按下时焦点已经变了）。只有一页时答 "only one open page"，不装作走了一步。关页从 `x` 挪到 `z`：走是重复动作，关是不可逆的那次。
+- **抬窗口按域名认，不按标题认**：同一个浏览器的两个 `--app` 窗口常共用标题（每个 Web 应用都拿站点名当标题），标题分不出是哪一个，URL 派生的 app id 分得出。原来那句"没有匹配就用该 pid 的第一个窗口"撤掉了——多窗口时那是列表顺序，于是动词可以答 `focused: N` 却把另一个窗口抬到前面。现在认不出就不抬；只有该浏览器正好一个窗口时，它才按排除法算那个页。
+- **`z` / `:q` 被拒**——"the console closes with its window"。关掉这个唯一的窗口视图是窗口动作，不是按键。
 
 ## 构建与环境
 

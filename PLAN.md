@@ -53,8 +53,7 @@
 
 - [x] 侧栏/顶栏统一：标签化、四个面共用一条顶栏 — 2026-12-04 — ①侧栏从"一列按钮"改成"标签"：激活格取页面底色 `--bg`，rail 自身不设左右内边距（否则激活格右边漏 2px rail 色，等于一条假分隔线；实测改成 0 后像素在 x=18→19 上同为 `251,241,199`），未激活格 `--chip`(#ebdbb2)、无标签区域 `--bg`。中间试过把空 rail 做成深槽 `--line`(#d5c4a1)：标签确实更突出，但 19px 宽、1091px 高的深色带把视线从列表上拽走，撤回；调色板相邻档只差 ~7，读起来是同一块面，所以选了 16 的差。②顶栏合成一份定义：`.hdr` + `--hdr-h`（31px），`min-height` 而非 `height`——切 tab 时正文起始线不动，adblock 的多行表单自己撑开（91px）。为此清掉 events/hooks 各自的 `.vhdr`、把 adblock 的 `.hk-edit` 从"自带边框的块"降级成顶栏内容、`.tree` 顶部内边距去掉（否则 sticky 栏浮在 6px 处、上面漏出滚动中的行）。顶栏按钮统一 `--cap-h`（hooks 的 "＋ new hook" 曾把栏撑到 37px）。实测四栏：pages 31 / events 31 / hooks 31 / adblock 91，滚动 400px 后 sticky top 恒 0
 
-## 路线（未做）
-
+- [x] `x`/`c` 在打开的页之间走（`/hop_page`），关页挪到 `z` — 2026-12-04 — 新动词 `POST /hop_page {step, tabId?, url?, page_id?}`：环 = `/pages` 那张表（`P` 的顺序），两端环绕；起点按 `page_id` → tabId 查 store → **发送者地址**（`page_by_url`：去 fragment、去尾斜杠，双向前缀）三级解析——chrome 的 tabId 不是 CDP target id，前两级实际常常落空，所以地址才是真身份；**不用窗口焦点**定位置（窗口刚被抬过时焦点会说谎）。走一步 = 一次 `focus_page`（CDP activate + 窗口前置）。只有一页时答 `only one open page`。扩展侧：`COMMANDS` 里 `prevPage`=`x`、`nextPage`=`c`、`q` 从 `x` 挪到 `z`；`sw.js` 转发 `hop_page`（带 tabId+url），content.js 加 `hopPage()`（成功不 flash）。**顺带修掉一个抬窗口的旧病**：`WmWindow` 加 `app_id`（niri 侧的 URL 派生 app id），`page_window` 改成域名优先（标题常被多个 `--app` 窗口共用，分不出是哪一个），并撤掉"没匹配就用该 pid 第一个窗口"的兜底——多窗口时那是列表顺序，动词会答 `focused: N` 却把别的窗口抬到前面；现在认不出就不抬，只有单窗口才按排除法算。实测：`cargo test -p mudrad` 28/11/56/17/5/8/5 全过；probe9 三个 example 窗口上真按 `c` → com 到 org、再按 `c` 仍到 org（同一页连按两次落同一目标，证明身份来自页面而非焦点）、`x` → 回绕到 net、`z` → 关掉 com 那页（pages 3→2，窗口 3→2）；`/hop_page` 直接调用：+1 走到 112、-1 从 111 回绕到 113、step 0 与单页报错。
 - [ ] P7b 剩余：`a` Action 模式、把 lua/config/daemon 正式化进 `Configuration/nixos`、tag 多选 A′
 - [ ] P8 转 MD + 全文检索 — 信息流精炼的基础，无 LLM
 - [ ] P9 `parent_id` 分拣：整棵子树搬进另一个 workspace
