@@ -41,6 +41,8 @@
 - [x] 地址行的"回车"按 Chrome 的规则 — 2026-12-02 — 以前命令条每次按键重置高亮到第 0 行，而第 0 行是排名第一的历史命中，所以敲什么都打开它（敲 `foo bar` 还会变成 `https://foo bar.com`）。现在第 0 行是**你敲的文本**：像地址就 open，否则 search（模板 `browser { search }`，默认 Google，`{q}` 过 encodeURIComponent）；只有当某条候选的 URL 以你敲的字符开头时它才被提到上面并被选中。实测四例：`rust async book`→第 0 行 search→落到 google 搜索页；`gith`→github 命中被提上来；`example.org/zz-probe`→第 0 行 open；`news.ycombinator.com`→历史命中 `/newest` 提上来
 - [x] 两条"扩展整条链不通"的根因 — 2026-12-02 — ①`ctx: ""` 被当成上下文名，于是窗口的 `--user-data-dir` 落在 `profiles/`（所有这类窗口共用一个 profile），而冷启动清理清的是 `profiles/<ctx>`：清的地方和用的地方从来不是一个。现在空 ctx 等同于没给。②`Default/Service Worker/Database` 里的旧注册比脚本缓存活得久，留着它每条消息都是 `Could not establish connection. Receiving end does not exist.`，清多少次 `ScriptCache` 都没用（同一 profile 实测：只删这个目录立刻恢复）；清理清单把它并进去了
 
+- [x] 整页翻页之所以"中间空出一屏"，是默认动作没被取消 — 2026-12-04 — `keydown` 处理器是 async，命令名靠 `await MudraConfig.all()`（chrome.storage 读）查出来，而浏览器在**事件派发结束**时就定下了默认动作：于是 `SPC` 既跑了 `pageDown`、又保住了 chromium 自己那次翻屏。实测（300 行本地长页，视口 1091，font 16）：按一次 `SPC` 走 1966px，`d` 走 1011（=1091−5×16）——差别就是那一下原生翻屏，看起来像两屏之间空出了 5 行以上，而规格要的是**相交** 5 行。修法不是加 `preventDefault`（位置没变，仍然晚），而是让查表变成同步的：键表在 boot 时解析进内存索引，`chrome.storage.onChanged` 里的 `keybindings` 变了就重建（`:set keybindings.x=y` 在别的窗口写的同样生效），冷启动没读到配置时退回一次异步重建。所有带默认动作的键一起受益（space/tab/方向键）。实测：`SPC` 1011、`d` 1011、`e` −1011、`5 SPC` 1011、`8 SPC` 963、`3 SPC` 1043（均为 1091−N×16）；不绑定的 `ArrowDown` 仍是原生 16px，`?` 面板与 `s` hints（8 个标签）在同一次实例里都正常
+
 ## 路线（未做）
 
 - [ ] P7b 剩余：`a` Action 模式、把 lua/config/daemon 正式化进 `Configuration/nixos`、tag 多选 A′

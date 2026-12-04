@@ -669,19 +669,34 @@
     return { keys: out, unknown };
   }
 
-  async function keyToCommand(key) {
-    const cfg = await MudraConfig.all();
-    return keyMap(cfg).keys[key] || null;
+  // The map is resolved once and kept in memory, because `keydown` cannot wait:
+  // an `await` inside the handler ends the task, and the browser decides the
+  // event's default action when dispatch does — so a key whose command was
+  // looked up asynchronously BOTH ran the command and kept its native meaning.
+  // That is what made paging skip: `SPC` scrolled the page natively (chromium's
+  // own screenful) and then ran pageDown, landing 1966px away on a 1091px
+  // viewport where the intended step was 1011 (viewport − 5 lines of overlap).
+  // Every key with a native default (space, tab, arrows) had the same shadow.
+  let keyIndex = null; // e.key -> command name
+  async function rebuildKeyIndex() {
+    const { keys, unknown } = keyMap(await MudraConfig.all());
+    keyIndex = keys;
+    return unknown;
   }
+  // `:set keybindings.x=y` writes through chrome.storage, which every window of
+  // this profile sees — including the ones that did not type it.
+  chrome.storage?.onChanged?.addListener((ch, area) => {
+    if (area === "local" && ch.keybindings) rebuildKeyIndex();
+  });
 
   // Say it once, at boot, when a stored binding names nothing we have: the key
   // is dead, and a bar that never mentions it reads as "the feature is gone".
   let warnedBindings = false;
-  async function warnUnknownBindings() {
-    if (warnedBindings) return;
+  async function loadKeyIndex() {
+    const unknown = await rebuildKeyIndex();
+    if (warnedBindings || !unknown.length) return;
     warnedBindings = true;
-    const { unknown } = keyMap(await MudraConfig.all());
-    if (unknown.length) await flashBar(`unbound key: ${unknown.join(" ")} (see ? for the map)`);
+    await flashBar(`unbound key: ${unknown.join(" ")} (see ? for the map)`);
   }
 
   // ---- scrolling implementation ----
@@ -1359,7 +1374,8 @@
     // key -> command (configurable); the numeric prefix is passed as count to commands that support it
     const count = numPrefix ? parseInt(numPrefix, 10) : null;
     numPrefix = "";
-    const name = await keyToCommand(e.key);
+    if (!keyIndex) await rebuildKeyIndex(); // cold: the config read failed at boot
+    const name = keyIndex?.[e.key] || null;
     if (name) {
       e.preventDefault();
       COMMANDS[name].run("", { count });
@@ -1379,7 +1395,7 @@
     addEventListener("scroll", refreshBar, { passive: true });
     // A stored binding that names nothing we have is a dead key; say so once
     // instead of leaving the user to guess why `f` does nothing.
-    warnUnknownBindings().catch(() => {});
+    loadKeyIndex().catch(() => {});
     // On SPA navigation the URL changes -> refetch status
     let lastUrl = pageUrl();
     setInterval(async () => {
