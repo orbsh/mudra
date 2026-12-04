@@ -62,7 +62,7 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 
 /* ---- page nodes: one container per page, kids nested in `.kids` ---- */
 .node { display: flex; flex-direction: column; }
-.ncard { padding: 5px 10px; }
+.ncard { padding: 2px 10px; }
 .ncard:hover { background: var(--panel); }
 .kids { padding-left: var(--indent); }
 .row1 { display: flex; align-items: center; gap: 6px; min-width: 0; }
