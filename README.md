@@ -122,7 +122,10 @@ acceptance criteria: **`docs/SCHEMA.md`** (Chinese twin: `docs/SCHEMA.zh-CN.md`)
   config.kdl declares `browser { proxy … }` (one value for every context —
   routing is sing-box's job, not a second rule system here) and
   `--load-extension=<dir1>,<dir2>` from the instance row. The default extension
-  is the in-repo `frontend/`.
+  is the in-repo `frontend/`. `--disable-features=Translate,TranslateUI` rides
+  along in the same base set: the translate prompt is the browser's own opinion
+  about the page's language, it lands on top of the text at the moment the
+  reader has decided to read, and a page cannot dismiss it.
 
 ## Pages, windows & CDP
 

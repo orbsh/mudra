@@ -82,7 +82,7 @@ mudra ui                          # web 控制台
 - 拉起的实例带 `PDEATHSIG`：daemon 死掉不会留下孤儿浏览器。
 - 控制台的数据来自同一 API 的 shaped reads（`/forest`、`/ctx_pages`、`/events`、`/hook_list`）；WebSocket 只承载 epoch 失效帧，从不承载数据。
 - **epoch 纪律**：写操作报告"是否有实际变化"，只有变了才 bump epoch。控制台从不轮询——听到 epoch 数字后重拉。
-- 拉起参数：`chromium --app=<url> --remote-debugging-port=<动态端口> --user-data-dir=<profile> --no-first-run`，外加 config.kdl 声明 `browser { proxy … }` 时的 `--proxy-server=<url>`（所有上下文共用一个值——选哪条后端是 sing-box 的事，不在这里再长一套规则）与实例行里的 `--load-extension=<dir1>,<dir2>`。默认扩展是仓内 `frontend/`。
+- 拉起参数：`chromium --app=<url> --remote-debugging-port=<动态端口> --user-data-dir=<profile> --no-first-run`，外加 config.kdl 声明 `browser { proxy … }` 时的 `--proxy-server=<url>`（所有上下文共用一个值——选哪条后端是 sing-box 的事，不在这里再长一套规则）与实例行里的 `--load-extension=<dir1>,<dir2>`。默认扩展是仓内 `frontend/`。同一组基础参数里还有 `--disable-features=Translate,TranslateUI`：翻译提示是浏览器对页面语言的自作主张，它正好落在"读者决定要读"的那一刻、压在正文上方，而页面自己没有关掉它的手段。
 
 ## 页面、窗口与 CDP
 

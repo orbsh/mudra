@@ -186,6 +186,13 @@ fn base_args(app_url: &str, profile_dir: &Path) -> Vec<String> {
         // (crbug 40205764, 41109334) — the keyboard mode needs the power, the
         // warning is noise the user cannot dismiss for the session.
         "--test-type".into(),
+        // The translate prompt is the browser's own judgement about the page's
+        // language, delivered as a bubble on top of the text: it interrupts
+        // reading exactly at the moment the reader has decided to read, and the
+        // page has no way to dismiss it. A reader who wants a translation asks
+        // for one; offering it unprompted is a second opinion nobody requested.
+        // Translate is the service, TranslateUI the bubble — both off.
+        "--disable-features=Translate,TranslateUI".into(),
     ]
 }
 

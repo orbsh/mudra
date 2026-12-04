@@ -322,6 +322,12 @@ fn new_instance_command_carries_debug_port_and_extension_defaults() {
     // switch is honoured either way, but without this every window carries a
     // permanent "Stability and security will suffer" bar over the page.
     assert!(args.iter().any(|a| a == "--test-type"));
+    // The translate bubble is browser UI, not page content: it can only be kept
+    // out at launch. Asserting the flag here is the only automated check there
+    // is — the bubble itself never touches the DOM.
+    assert!(args
+        .iter()
+        .any(|a| a == "--disable-features=Translate,TranslateUI"));
     // (stderr policy is fixed inside build_command — std exposes no Stdio
     // query. It is inherited, so a chromium FATAL reaches the daemon's journal
     // instead of dying in a pipe with no reader.)
