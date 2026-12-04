@@ -371,19 +371,32 @@ hand-rolled JSON with id-routed waiters and self-removing timeouts (no JSON-RPC 
   own `host:invoke` must not be blocked by the verdict it is executing). Every failure
   face (no declared session, budget expiry, broken channel, full queue, unparsable reply)
   allows the navigation.
-- **Hooks (the no-process half, ns 9)**: page-side JS as data — `name` / `matches` /
-  `code` / `enabled` / `updated_at`, idempotent upsert by name, no epoch bump. Governance:
-  `/hook_set` `/hook_list` `/hook_delete`, `mudra hook`, and the console's `hooks` view.
-  Execution lands on the existing `INJECT_JS` bridge: **one guarded source per hook** with
-  a literal substring guard (a syntax error kills only that hook), `code` inlined verbatim
-  (no `eval`, strict site CSPs). Writing a hook triggers a best-effort re-inject into live
-  pages of running instances; disable/delete only affect future documents — injected code
-  cannot be recalled, a reload re-arms.
+- **Hooks (the no-process half, ns 9) are user scripts**: page-side JS as data —
+  `name` / `matches` / `code` / `enabled` / `updated_at`, idempotent upsert by name, no
+  epoch bump. Governance: `/hook_set` `/hook_list` `/hook_delete`, `mudra hook`, and the
+  console's `hooks` view. The body is a **Greasemonkey-style script**: the metadata block
+  is parsed at injection time, so `@match` / `@include` patterns, `@exclude`, `@run-at`
+  and the `GM_*` names (`setValue` / `getValue` / `addStyle` / `log` / `info`) work as
+  written, while a bare string in `matches` keeps its old meaning (URL substring) and
+  `@require` is fetched and inlined by the CLI when the hook is stored. Execution is one
+  guarded `addScriptToEvaluateOnNewDocument` source per hook (document-start, main world)
+  plus an evaluate into pages already loaded, so a write lands on live pages; a syntax
+  error takes that hook down alone (no `eval` — strict site CSPs). Disable/delete only
+  affect future documents: injected code cannot be recalled, a reload re-arms.
+- **Browser-side extensions** are the other expansion point: every window loads
+  `frontend/` (mudra-keys, not optional) plus every sibling `extensions/<name>/` with a
+  `manifest.json` — `extensions/adblock/` is the MV3 `declarativeNetRequest` blocker
+  (network-level; a hook can only hide what has already loaded). Rules beyond the static
+  set come from `GET /adblock`, which serves `~/.config/mudra/adblock.txt` to the
+  extension's worker. The Bitwarden extension installs under `<data>/extensions/`.
 - **Not implemented**: the `store` arm (extension state belongs to the extension; the
-  host-owned event log is delivery infrastructure, not storage) and the `iterate` arms
-  (empty; touching one returns an explicit error value until a consumer signs up).
-- Design: `docs/ADR-extension-protocol.md` (bilingual). Superseded draft:
-  `docs/ADR-aura-probe-federation.md`.
+  host-owned event log is delivery infrastructure, not storage), the `iterate` arms (empty;
+  touching one returns an explicit error value until a consumer signs up), `GM_xmlhttpRequest`
+  (a privileged cross-origin request needs a daemon-side proxy) and CSS-only hooks
+  (`GM_addStyle()` in a body does the same in one line).
+- Authoring guide: `docs/EXTENSIONS.md` (declaring a guest, the three call shapes, the
+  userscript dialect, the browser-side extensions). Design: `docs/ADR-extension-protocol.md`
+  (bilingual). Superseded draft: `docs/ADR-aura-probe-federation.md`.
 
 ## Web console
 

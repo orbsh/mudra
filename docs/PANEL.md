@@ -175,4 +175,4 @@ configure({
 - 通用 tag-forest 模型：`https://github.com/orbsh/wiki/blob/main/tag-forest.md`（含五条递归 CTE 查询、rank 树
   设计、isolated 隔离、信息流）。
 - 浏览器使用模式：`https://github.com/orbsh/wiki/blob/main/keyboard-wm-browser-mode.md`。
-- 扩展集成（WmExt 可插拔先例）：本仓 `docs/EXTENSIONS.md`。
+- 扩展面（子进程 guest、Hook 用户脚本、浏览器扩展）：`docs/EXTENSIONS.md`；WM 集成在 `wm.rs`，见 README「The window-manager seam」。

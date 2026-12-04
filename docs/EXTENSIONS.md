@@ -1,152 +1,271 @@
-# mudra extensions — WM & launcher integration
+# mudra extensions — hosting guests over a pipe
 
-> **Scope**: this document covers *integration modules* — the WM seam behind `WmExt`
-> (P7). It is **not** the extension plane: subprocess extensions hosted over stdio
-> are specified in `docs/ADR-extension-protocol.md`. The launcher half was dropped
-> in 2026-09 (the console is the whole management surface), so the walker / elephant
-> sections below are history kept for reference, and the Python paths they mention
-> (`mudralib/wm.py`, `scripts/mudra_menus.py`, `mudra.sqlite`) belong to the deleted tree.
+An extension is a **subprocess on a pipe**, declared in `config.kdl`, started on
+demand, and never a network service. It sees what mudra chooses to tell it (page
+lifecycle events, navigation verdicts) and answers in the same frames.
 
-`mudra` core is **WM/launcher-agnostic**: it manages sessions, instances, pages and CDP.
-Environment-specific integrations are **pluggable extension modules** loaded behind a
-small interface, so the same core works on any WM / launcher that can satisfy it
-(hard constraint in the wiki: WM must offer interface/CLI fine-grained control —
-niri & hyprland qualify; cosmic-de does not yet).
+> **Scope.** This document is the extension plane and its authoring guide.
+> Window-manager integration — which this file used to cover as `WmExt` — is now
+> the `wm` seam (`crates/mudrad/src/wm.rs`); the current picture is README's "The
+> window-manager seam". The launcher half of that old text went with the launcher
+> (dropped 2026-09). The design record is
+> [`ADR-extension-protocol.md`](ADR-extension-protocol.md); the collection layout
+> is `SCHEMA.md` (ns 8 events, ns 9 hooks).
 
-This document specifies the *integration approach* (P7). **P7a is live**: the `WmExt` interface
-+ `NiriExt` backend (the niri seams in `crates/mudrad/src/runtime.rs`; originally
-`mudralib/wm.py` in the Python tree, deleted 2026-09-29) are implemented and `mudra move` /
-`add` run on it. **P7b (launcher menus) is dropped** — see the scope note; the console
-(`mudra ui`) carries the tag interactions the launcher was going to. P0–P6 implement core +
-the niri bits; the interface below is the target shape.
+## 1. Declaring
 
-## Interface: WM extension (`WmExt`)
+```kdl
+extensions {
+    bwfill "scripts/guests/bw_fill.py"        // short spelling
+    k10r {
+        cmd "~/world/k10r/ext/k10r-guest"     // absolute, ~/…, or relative
+        idle_ttl 300                          // seconds; 0 = never reap
+        resident true                         // start at boot, never reap
+    }
+}
+```
 
-Core calls these operations on an enabled WM module (it never touches `niri` directly):
+The declaration says only **which process to run**. What it listens to is the
+script's own business (§3) — re-editing a deployment config to change a
+subscription is friction config should not carry.
 
-| op | purpose |
+`cmd` may be absolute, `~/…` (against `HOME`), or relative, in which case it
+resolves against the directory of the config file that declares it. The repo's
+own `config.kdl` names `scripts/guests/bw_fill.py` and works wherever the tree is
+checked out.
+
+## 2. Residency is a budget, not a setting
+
+- **Nothing starts at boot** unless the declaration says `resident true`.
+- **A delivery starts the guest**: an event row, a verdict call, an ask. The
+  caller spawns, handshakes, registers — and only then writes the row it wants
+  answered, because a session snapshots its cursor at the handshake.
+- **`idle_ttl`** (default 60 s, `0` = never) reaps a session that has been quiet;
+  the next delivery cold-starts it again.
+- **A guest that declares a Hot event is never reaped**, whatever it says. A
+  200 ms verdict cannot pay for spawn + handshake; a reaped Hot guest would leave
+  the gate failing open forever, silently.
+
+The cold start this buys back: `python3` interpreter startup measured 16 ms
+(median of 20) against one `rbw list` at 138 ms — the spawn is noise next to the
+work.
+
+## 3. The wire
+
+Frames are `induction-protocol`'s (`call` / `result` / `host` / `host_reply`,
+plus the `iterate` arms), JSON lines, one object per line, stdin/stdout. The
+library is the vocabulary's home; a hand-written guest only needs the four
+shapes this document shows.
+
+Handshake:
+
+```
+mudra → {"type": "initialize", "protocol": 1, …}
+guest → {"type": "hello", "name": "bwfill", "schema": {"on": ["mudra:fill_password"]}}
+```
+
+Subscriptions are declared in the script's **interface_schema**, not in config.
+The host fans out **only declared kinds** — no broadcast, no hidden dispatch.
+Names are free literal strings; this is a static declaration, not a capability
+negotiation (there is one host implementation and one wire version per install;
+a decode failure *is* the mismatch signal).
+
+## 4. Three ways to be called
+
+### Cold — observe
+
+Events land in an append-only log (ns 8, `SCHEMA.md`) and are pushed to every
+session that declared the kind. Dispatch returns Pending; the handler may answer
+later with `host` frames or not at all.
+
+| kind | when | payload |
+|---|---|---|
+| `mudra:page_open` | a page appears: new window, revived page, or in-window navigation | instance, page id, url, title, at |
+| `mudra:page_close` | the watcher saw it destroyed, `/close`, or the corpse sweep | page id, url, title, at |
+| `mudra:tag_set` | a tag assignment changed | the FULL post-change id set, never a delta |
+
+A crashed or restarted extension replays from **its own cursor**:
+`POST /events {cursor, limit}` (or `{tail: N}` to anchor at the newest N rows).
+The consumer owns the checkpoint; the daemon never advances it. Delivery is
+at-least-once — a consumer that dies simply re-reads.
+
+### Hot — intercept
+
+`mudra:before_navigate` is a pre-navigation **verdict**, answered before the page
+loads:
+
+```
+mudra → {"id": 7, "kind": "call", "event": "mudra:before_navigate",
+         "args": {"url": "https://…", "ctx": "inbox"}}
+guest → {"id": 7, "result": {"verdict": "allow" | "deny" | "redirect", "url": "…"}}
+```
+
+- Host-side budget: **200 ms** (`HOT_DEADLINE`). Expiry is a failure value, not
+  a hang.
+- **Every** failure mode fails open — no declaring session, expired budget,
+  dropped channel, stalled queue, unparsable answer. Blocking a page because a
+  verdict was late is a worse default than letting it through.
+- The first non-`allow` verdict in **name order** wins. `deny` answers the caller
+  `{"blocked":true,"by":"<extension>","url":…}` and the verb does not execute;
+  `redirect` rewrites the url.
+- The gate sits on the two navigation entries of 8899 — `/open` and `/nav` with
+  `cmd: goto` — and deliberately **not** on `run_verb`: a guest's own
+  `host:invoke` must not be gated by the verdict it is carrying out.
+
+### Ask — an event that answers
+
+`POST /fill_password {url, ctx?, user_hint?}` → cold-start the candidates, write
+a `mudra:fill_password` row, wait `ASK_BUDGET` (15 s), return
+`{ok, event_id, answer}`. **The row id is the call id**, so the guest answers with
+`{"id": <row id>, "result": …}` and no new frame kind is needed.
+
+Failure is **fail-closed**: no declaring guest, no answer within budget, or an
+ambiguous answer is an error string. A late password is worth nothing and a wrong
+one is worth less.
+
+## 5. Returning effects
+
+An extension is the decision plane; effects execute in mudra. The only way back
+is a `host` frame:
+
+```
+guest → {"type": "host", "arm": "invoke", "args": {"verb": "/open", "body": {"url": "…"}}}
+```
+
+`invoke` maps onto the existing 8899 verb directory. A guest never speaks CDP,
+never opens a second browser, never binds a port.
+
+The arm vocabulary is the library's eleven: `invoke | iterate.start | iterate.next
+| iterate.dispose | store | emit | timer.register | timer.cancel | queue.depth |
+queue.skip_to_head | schema`. **mudra implements `invoke` only.** `iterate` is
+declined with an explicit error value (no streaming verb to dispatch today);
+`store` does not exist here (extension state lives with the extension — every
+datum has exactly one home); `emit` has no reply by contract. When this surface
+grows, adopt the library's names verbatim rather than minting synonyms.
+
+## 6. Worked example: `scripts/guests/bw_fill.py`
+
+A hand-written guest (no client library, ~200 lines) that answers
+`mudra:fill_password` from a Bitwarden vault through `rbw`. Worth reading for the
+shape of a complete guest:
+
+- handshake, then one `call` per request, answer by row id;
+- matching by **URI host**, never by entry name — `rbw get github` answers
+  "multiple entries found" for this vault (five of them), and a wrong password
+  pasted into a login form is worse than an error;
+- ambiguity narrowed by the username the page already carries, and refused when
+  it survives;
+- a locked vault is reported (`rbw` has nobody to prompt: stdin is the wire).
+
+It is **the example**, not the recommended path: for daily use the Bitwarden
+browser extension fills forms better than any guest can (it sees the page), and
+the address bar's `b` key has little to add there. Keep the guest as the
+reference implementation of an Ask guest.
+
+## 7. What is implemented
+
+| piece | state |
 |---|---|
-| `windows_for_instance(pid) -> [window]` | which niri windows belong to an instance |
-| `focus_window(id)` | focus a window by id |
-| `move_to_workspace(ref)` | move focused (or given) window to a workspace |
-| `focus_workspace(ref)` | switch to / create a workspace |
-| `set_column_width(ratio)` | set the focused column to a fraction |
-| `current_col_width() -> ratio` | read back the column width (Win+R memory) |
+| spawn / handshake / fan-out / cursor replay | implemented (2026-10-10), re-based on `induction-*` (2026-10-13) |
+| cold start + `idle_ttl` + `resident` + Hot-never-reaped | implemented (2026-10-30) |
+| `mudra:before_navigate` verdict gate | implemented (2026-10-13) |
+| `mudra:fill_password` ask face | implemented (2026-10-13) |
+| `host:invoke` | implemented; the other ten arms are refused |
+| `Tier` / per-handler deadline in the hello schema | reserved slot, carried by nobody (the budget is a host constant) |
+| `iterate` arms | declined with an error value |
+| `store` / `timer` / `queue` arms | not here (aura's booth state is where `store` belongs) |
+| extension-to-extension channel | deliberately absent: extensions share the event log, nothing else |
 
-### niri implementation
+Trust model: the local machine is the boundary. The extension plane has no
+admission control, the same ruling as 8899. Cross-node identity, if it is ever
+wanted, belongs to a federation layer.
 
-- **Transport**: `niri msg` IPC. Socket auto-discovered: `NIRI_SOCKET` env, else
-  `/run/user/<uid>/niri.wayland-*.sock`.
-- **Window JSON** (`niri msg -j windows`) exposes `id`, `pid`, `title`, `app_id`,
-  `workspace_id`, `is_floating`, `is_focused` — this drives `windows_for_instance`
-  (match `pid == instance.pid`, verified).
-- **Focus** requires the flag form: `niri msg action focus-window --id <ID>`.
-- **Move**: `niri msg action move-window-to-workspace <ref>` where `<ref>` is a
-  workspace **index or name** (numeric args are indexes, not ids — verified).
-- **Column width**: `set-column-width <N%>` (percent; the `1/2` fraction grammar **errors**).
-  Read back = focused window `layout.tile_size[0]` ÷ focused-output `logical.width`, snapped to a
-  band {1/3, 1/2, 2/3, 1} (both verified). See PLAN §5.
-- **Per-session named workspaces** (`web:<name>`) need niri to declare named
-  workspaces (config change, deferred); until then `move` takes an index/name ref.
+Portability: one guest runs unchanged under `mudrad` and under an aura effector —
+the contract is the dependency, not the host.
 
-### hyprland (future)
-Same `WmExt` interface, implemented over hyprctl IPC. Include once core consumers
-(`mudra move`, focus, column-width) have fully migrated onto the interface.
+---
 
-## Interface: Launcher extension (`LauncherExt`) — dropped 2026-09
+## Appendix A — Hooks (ns 9) are the user-script mechanism
 
-> Historical: the launcher layer was abandoned (PLAN §7 P7b, README "Window management"), and
-> the `sessions()` view below predates the tag-forest model (PLAN §9). Kept as the record of
-> the abandoned direction.
+The lightweight rule path: JavaScript with **no process**, stored in ns 9,
+injected by mudrad into every page it watches. For anything that needs state,
+compute or the network, write a guest instead; for shaping pages, this is the
+tool.
 
-Core exposes clean data; the launcher module renders it and dispatches selections back
-to core actions:
-
-- `sessions() -> [{name, workspace, n_pages, running}]`
-- `pages(session) -> [{title, url, closed}]`
-- actions: `open_session(name)`, `focus_page(query)`, `open_url(url)`,
-  `move_session(name, ws)`, `new_session(name, url)`
-
-### walker implementation (elephant menus) — historical
-
-walker 的 provider 是 **编译进二进制的**（apps/files/windows…），不能从外部加插件。mudra 的动态
-菜单走 **elephant `menus` provider**（本机 cwdhist/windowsmru 已验证的模式）：
-
-```
-用户输入 → 前缀路由(或 `;` providerlist / `-m` 直达) → `menus:<x>` provider
-         → Lua `GetEntries(query)` → `io.popen("python3 scripts/mudra_menus.py list <x> <query>")`
-         → TAB 三列 `text<TAB>subtext<TAB>value`
-         → 选中 → Lua `Action` / walker `[providers.actions."menus:<x>"]` → 回调 `mudra` CLI
+```sh
+mudra hook set mine --file ~/scripts/hide-feed.user.js
+mudra hook ls
+mudra hook rm mine
 ```
 
-- **数据层**（历史）：`scripts/mudra_menus.py` 读 `mudra.sqlite`（`sessions`/`pages`/`state`），零第三方依赖。
-  两者都随 Python 树一起删除（2026-09-29）；现在没有 launcher 数据层。
-- **动作层**：优先复用现有 `mudra` CLI（`focus`/`close`/`open`/`move`/`use`）；action 命令名与
-  Lua entry 的 `Actions` map 键一致。
-- **多字符前缀已核实**（`walker src/data.rs` `text.starts_with(&prefix.prefix)`，任意长 String）：
-  前缀不限于单字符。`argument_delimiter`（全局 + per-provider `HashMap<String,String>`，
-  `config.rs`）支持「前缀+分隔符+参数」如 `t foo`。
-  - 坑①：前缀按 config 声明顺序 `find` 第一个匹配 → 配多长度前缀时**长前缀排在短前缀前**。
-  - 坑②：前缀触发是**持续模式**（输入持续过滤该 provider）；「选中即返回」用 Action `after="Close"`。
+A hook body is a **Greasemonkey-style user script**. The metadata block is
+parsed at injection time, so what is stored is exactly what a Tampermonkey user
+already has on disk:
 
-#### 交互模型（p/t/a/s，键位定稿）
-**关键交互演进（2026-08 定稿）**：面板取代了 launcher 的 tag/sort/action 模式。tag
-多选批量、评分轴、排序这些**富操作**交给 solidjs 面板（`mudra ui`）；launcher 只保留
-**Page 热路径单动作**。前缀收敛为单字符 `p`（不再需要 `t`/`a`/`s`——它们被面板吸收）：
+```js
+// ==UserScript==
+// @name        hide the feed
+// @match       *://news.example.com/*
+// @exclude     *://news.example.com/admin*
+// @run-at      document-start
+// @grant       GM_addStyle
+// ==/UserScript==
+GM_addStyle("#feed{display:none}");
+```
 
-| 前缀 | 模式 | menus provider | 动作 |
-|---|---|---|---|
-| `p` | Page（默认唤起 Mod+Spc） | `menus:mudrapages` | 页面列表 → focus / close / 移动本窗口 / 交换 |
+| key | meaning here |
+|---|---|
+| `@name` | the name in log lines and errors (falls back to the stored name) |
+| `@match` / `@include` | Chrome match patterns (`*://*.host/path*`) or bare globs; `/regex/` is taken as written |
+| `@exclude` | same grammar, OR-ed, subtracted from the match |
+| `@run-at` | `document-start` (default), `document-end`, `document-idle` |
+| `@require` | fetched **by the CLI when the hook is stored** and inlined ahead of the script |
+| `@grant` | `GM_setValue` / `GM_getValue` / `GM_deleteValue` / `GM_addStyle` / `GM_log` / `GM_info` exist regardless; the line is advisory |
 
-> 早期草案的 `t`（tag）/`a`（action）/`s`（sort）三模式已**移交面板**：面板提供评分
-> 轴 + 胶囊 tag + 批量指派（见 `docs/PANEL.md`）。launcher 不再承担富交互。
+Matching: a pattern with a scheme or a `*` is compiled to an anchored regex; a
+plain string stays a URL **substring** (that is what hooks stored before the
+dialect mean). An empty match list means every page.
 
-**tag 多选（面板内实现）**：面板的批量指派是**提交层动作**——勾选多个 page → 选 tag
-→ 整组替换。这绕开了 walker 单选无多选的限制（面板是独立界面，非 walker provider）。
-launcher 侧如需 tag 过滤，用 `p` 模式的过滤参数即可，无需多选。
+Injection: each hook is its own `Page.addScriptToEvaluateOnNewDocument` source
+(document-start, main world) plus a `Runtime.evaluate` into pages that are
+already loaded, so a write takes effect on live pages. Each source is wrapped in
+`try/catch` and logged as `[mudra:hook] <name>` — a syntax error takes that hook
+down alone. Code runs inside a function of its own with the page's `window`, so
+hooks cannot leak variables into each other or into the page's globals.
 
-需 mudra 侧补的数据能力（草案依赖）：
-- **星级 / 收藏**：**不新建**。收藏夹是评分轴（importance ★ / quality ♥ /
-  urgency 🔥）的一位粗粒度投影，见 `docs/ADR-no-favorites.md`（2026-10-21）。
-- **排序偏好**：存 `state` 表（`mudra use`/`mudra mode` 已有写入机制），tabs/sessions 脚本按它排序。
-- **当前聚焦 tab 识别**：`pid→instance→title 匹配 target`（同 `mudra col remember`，机制已通）。
+Deliberate differences from Greasemonkey:
 
-#### Alt+Tab 与统一切换（2026-09 转向）
-page 窗口直接出现在 Alt+Tab（`recent-windows`）与 `menus:windowsmru` 中——**统一切换，
-不做排除**。早期"title 前缀 + 专用 mudra 窗口菜单/排除"方案已废弃：单独 page 窗口可在
-launcher 中过滤，本来就是统一切换的优势，无需在浏览器内再养一套双层切换。mudra 专属
-视图交给 **web 控制台**（`mudra ui`，只显示 mudra page）；窗口识别靠 spawn 时记录的
-地址/pid/窗口 id，不再依赖 title。
+- **Main world, no `unsafeWindow`.** `window` *is* the page. Isolation is a
+  function scope, not a sandbox — simpler, and enough for shaping pages.
+- **No `GM_xmlhttpRequest`.** The page's `fetch` is subject to the page's CORS;
+  a privileged request would need a daemon-side proxy, and nothing has needed one
+  yet.
+- **`@require` is resolved at store time**, so re-run `mudra hook set` to pick up
+  a new library version.
+- **`@noframes` is moot**: injection happens per page target, main frame only.
 
-#### launcher 全废弃（2026-09 收敛）
-**无需任何 launcher 改造**：搜索过滤、页面操作（focus/close/move…）、tag 森林树形展示
-（tag 多选批量、评分轴、排序）全部收敛进 web 控制台（见 `docs/PANEL.md`）。早期的
-`p` 热路径模式与 `p/t/a/s` 前缀交互整体废弃——launcher 侧唯一的改动是 Mod+Space 绑定
-`mudra ui`。elephant menus / walker provider 相关基建保留为历史参考。
+Not implemented, and not pretended: CSS-only hooks (use `GM_addStyle()` in a hook
+body — same effect, one line), and a per-hook ordering knob.
 
-## NixOS / config coupling
+## Appendix B — Browser-side extensions
 
-- Optional: niri config declares `web:*` named workspaces + a `mudra open`/`mudra move` binding
-  (NixOS-managed, not inside the mudra repo).
-- **Mod+Space（Win+Space）→ `mudra ui`**（打开 web 控制台；替代原 cwdhist 直达）。
+The other expansion point is Chrome's: unpacked directories loaded with
+`--load-extension`. Two ship with mudra, plus whatever is installed under
+`<data>/extensions/`:
 
-## Verification status
+| extension | what it is |
+|---|---|
+| `frontend/` | **mudra-keys** — the keyboard mode itself (hints, status bar, `:` line). Not optional. |
+| `extensions/adblock/` | MV3 `declarativeNetRequest` blocker: a curated static ruleset plus the rules mudra hands out. Network-level — a hook cannot do this (it can only hide what has already loaded). |
+| `<data>/extensions/bitwarden/` | the real Bitwarden extension, installed outside the repo; `mudra vault` opens its popup. |
 
-**Done**: PID window↔instance mapping; `move` via `focus-window --id` + `move-window-to-workspace`;
-**P7a**: `WmExt` interface + `NiriExt` backend live (originally `mudralib/wm.py`, now the
-`Runtime` seams in `crates/mudrad/src/runtime.rs`), move/add migrated to it;
-column-width read (`layout.tile_size[0]`/`logical.width`) + set (`<N>%`) verified; `mudra col
-remember/show` + `open`/`add` auto-apply (P5).
-**Pending**: hyprland backend (same `WmExt`, over hyprctl IPC); named `web:*` workspace
-declaration in the niri config (until then `move` takes an index/name ref). The launcher
-items that used to head this list (elephant menus, the `p` hot path, star/bookmark data)
-are void: the launcher layer was dropped 2026-09, the rating axes are tag-forest trees
-(`importance` / `urgency` / `quality` seeded in the store), and sort preference is a
-`state` slot. A favorites list is **decided against** — `docs/ADR-no-favorites.md`
-(2026-10-21): the membership bit is a coarse projection of those axes.
+Every window loads `frontend/` plus every sibling `extensions/<name>/` that has a
+`manifest.json`; the list is computed per launch, so adding a directory needs no
+restart.
 
-### 重构影响（tag 森林 → PLAN §9 / wiki `tag-forest.md`）
-LauncherExt 从 session/page 视角向 **tag 森林** 演进：`p` 模式按 tag 维度过滤
-（situation 默认 inbox；importance/urgency 为两级树 + rank 排星序）。`current_session` →
-situation。**富交互（tag 多选批量、评分轴、排序）已移交面板**（`mudra ui`，见
-`docs/PANEL.md`），launcher 只保留 `p` 热路径；tag 过滤走 `p` 模式过滤参数。
+Ad rules are also manageable from mudra's side: `GET /adblock` (a plain read, no
+store lock) returns the filters in `~/.config/mudra/adblock.txt` — one DNR
+`urlFilter` per line, `#` for comments — and the extension's worker replaces its
+dynamic ruleset with that list every five minutes. The static ruleset inside the
+package keeps working when mudrad is down; the file is for additions that should
+not need a repack.
