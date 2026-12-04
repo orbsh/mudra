@@ -305,13 +305,8 @@ impl Runtime for Real {
         // Best effort, and backend-agnostic: no backend, no window, or a WM
         // that refuses all read the same from here — the CDP activate has
         // already happened, this is only the raise.
-        let domain = url
-            .split("//")
-            .nth(1)
-            .map(|r| r.split('/').next().unwrap_or("").to_string())
-            .unwrap_or_default();
         let Ok(snap) = self.wm.snapshot() else { return };
-        if let Some(win) = snap.page_window(pid, title, &domain).map(|w| w.id) {
+        if let Some(win) = snap.page_window(pid, title, url).map(|w| w.id) {
             let _ = self.wm.focus(win);
         }
     }

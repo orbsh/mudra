@@ -81,31 +81,48 @@ impl WmSnapshot {
     pub fn active_workspace(&self) -> Option<&WmWorkspace> {
         self.workspaces.iter().find(|w| w.focused)
     }
-    /// Which window of `pid` is the page: title first, then the site's domain in
-    /// the title or in the app id, then — only when that browser has exactly one
-    /// window — that window.
+    /// Which window of `pid` is the page.
     ///
-    /// The one-window rule replaced an unconditional "first window" fallback,
-    /// which is where a raise went silently wrong: with several `--app` windows
-    /// on one pid, "first" is list order, so a verb could answer `focused: N`
-    /// and bring a different window forward. A miss is now visible as no raise
-    /// instead of as the wrong window.
-    pub fn page_window(&self, pid: u32, title: &str, domain: &str) -> Option<&WmWindow> {
+    /// Order matters, and each step exists because the one before it fails in a
+    /// real shape:
+    ///
+    /// 1. **The url slug.** Chromium derives a `--app` window's app id from the
+    ///    URL it was launched with (`chrome-mp.weixin.qq.com__s_3NsTMH…-Default`),
+    ///    so normalising both sides to letters and digits makes the URL a
+    ///    substring of the app id. This is the only field that separates windows
+    ///    of one browser on one site — ten articles from one domain share host,
+    ///    and Web apps title every window with the site name.
+    /// 2. **The title.** Catches pages the reader navigated inside a window
+    ///    (the app id still names where it was launched) and single-page sites
+    ///    whose app id carries no path.
+    /// 3. **The only window.** With one window there is nothing to confuse.
+    ///
+    /// There is no "first window of that pid" fallback: with several windows it
+    /// is list order, so a verb could answer `focused: N` and raise a different
+    /// window. A miss is now no raise, which reads as a failure the reader can
+    /// see instead of a success in the wrong place.
+    pub fn page_window(&self, pid: u32, title: &str, url: &str) -> Option<&WmWindow> {
+        /// letters and digits, lowercased: `https://mp.weixin.qq.com/s/Ab-c` and
+        /// `chrome-mp.weixin.qq.com__s_Ab-c-Default` both keep `mpweixinqqcomsabc`.
+        fn slug(s: &str) -> String {
+            s.chars()
+                .filter(char::is_ascii_alphanumeric)
+                .map(|c| c.to_ascii_lowercase())
+                .collect()
+        }
         let mine: Vec<&WmWindow> = self.windows_of(pid).collect();
-        // Domain first: two windows of one browser commonly share a title, so a
-        // title match alone does not say which window. The domain (in the title
-        // or in the URL-derived app id) does.
-        let by_domain = (!domain.is_empty())
+        let want = slug(url.split("://").nth(1).unwrap_or(url));
+        let by_url = (!want.is_empty())
             .then(|| {
                 mine.iter()
                     .copied()
-                    .find(|w| w.title.contains(domain) || w.app_id.contains(domain))
+                    .find(|w| slug(&w.app_id).contains(&want))
             })
             .flatten();
         let by_title = (!title.is_empty())
             .then(|| mine.iter().copied().find(|w| w.title == title))
             .flatten();
-        by_domain
+        by_url
             .or(by_title)
             .or_else(|| (mine.len() == 1).then(|| mine[0]))
     }
@@ -403,18 +420,51 @@ mod tests {
         assert_eq!(snap.active_workspace().unwrap().id, 11);
         assert_eq!(snap.windows_of(4242).count(), 2);
         // both windows are titled the same (the shape every Web app produces):
-        // the app id is what tells them apart, and it is what a raise must use
-        assert_eq!(snap.page_window(4242, "Example Domain", "example.net").unwrap().id, 8);
-        assert_eq!(snap.page_window(4242, "Example Domain", "example.com").unwrap().id, 7);
-        // a title that matched one window still wins on its own
+        // the url, normalised into the app id, is what tells them apart
+        assert_eq!(snap.page_window(4242, "Example Domain", "https://example.net/").unwrap().id, 8);
+        assert_eq!(snap.page_window(4242, "Example Domain", "https://example.com/").unwrap().id, 7);
+        // no url match, one title on both: the first is the answer (the caller
+        // had nothing more specific to say)
         assert_eq!(snap.page_window(4242, "Example Domain", "").unwrap().id, 7);
         // nothing matched and the browser has two windows: no raise, rather than
         // the wrong one (this used to answer `first` and move another window)
-        assert!(snap.page_window(4242, "Nope", "other.test").is_none());
+        assert!(snap.page_window(4242, "Nope", "https://other.test/x").is_none());
         // one window: it is the page by elimination
         assert_eq!(snap.page_window(99, "Nope", "").unwrap().id, 9);
         // a window without tile_size has no width rather than width 0
         assert_eq!(snap.window(9).unwrap().width, None);
+    }
+
+    #[test]
+    fn windows_of_one_site_are_told_apart_by_the_path() {
+        // The inbox shape: a dozen articles from one domain in one browser. The
+        // title is the page's own and the host is shared, so only the path in
+        // the app id separates them. Measured live: matching on the domain alone
+        // raised the first weixin window no matter which page was asked for.
+        let snap = WmSnapshot {
+            windows: vec![
+                WmWindow {
+                    id: 1, pid: 7, title: "Article A".into(),
+                    app_id: "chrome-mp.weixin.qq.com__s_AAAAAAAA-Default".into(),
+                    workspace: None, focused: false, width: None,
+                },
+                WmWindow {
+                    id: 2, pid: 7, title: "Article B".into(),
+                    app_id: "chrome-mp.weixin.qq.com__s_BBBBBBBB-Default".into(),
+                    workspace: None, focused: true, width: None,
+                },
+            ],
+            workspaces: Vec::new(),
+            output_width: 1000.0,
+        };
+        let b = snap.page_window(7, "Article B", "https://mp.weixin.qq.com/s/BBBBBBBB").unwrap();
+        assert_eq!(b.id, 2);
+        let a = snap.page_window(7, "Article A", "https://mp.weixin.qq.com/s/AAAAAAAA").unwrap();
+        assert_eq!(a.id, 1);
+        // a page the reader navigated away from: the app id still names where it
+        // was launched, so the title is what is left
+        let moved = snap.page_window(7, "Article B", "https://mp.weixin.qq.com/s/ZZZZZZZZ").unwrap();
+        assert_eq!(moved.id, 2, "title picks the window the url no longer names");
     }
 
     #[test]
