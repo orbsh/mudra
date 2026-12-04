@@ -267,12 +267,16 @@ caveat that is *not* this seam's problem: branded Chrome dropped
   though the second press happens while that neighbour is in front). One page answers "only one open
   page" rather than pretending to move. Close moved from `x` to `z`: walking is the repeated
   action, closing is the irreversible one.
-- **A raise picks the window by domain, not by title.** Two `--app` windows of one browser
-  usually share a title (every Web app titles itself), so title alone cannot say which one a
-  verb means; the URL-derived app id can. The old unconditional "first window of that pid"
-  fallback is gone — with several windows it was list order, i.e. a verb could answer
-  `focused: N` and bring a different window forward. A miss is now no raise at all, except
-  when the browser has exactly one window and it is the page by elimination.
+- **A raise follows the whole URL, not the title and not just the domain.** Chromium derives
+  a `--app` window's app id from the URL it was launched with, so normalising both sides to
+  letters and digits makes the page's URL a substring of its window's app id. Title alone
+  fails because every Web app titles its windows after the site; the host alone fails because
+  ten articles from one domain share it (measured: hopping among ten `mp.weixin.qq.com`
+  windows raised the first one every time). Title is the second step, for pages the reader
+  navigated inside a window. The old unconditional "first window of that pid" fallback is
+  gone — with several windows it was list order, i.e. a verb could answer `focused: N` and
+  bring a different window forward. A miss is now no raise at all, except when the browser
+  has exactly one window and it is the page by elimination.
 - **The default layout is a left-hand layout** (2026-12-04). Everything you do while
   reading sits under the left hand: moving (`e`/`E` half and whole page up, `d`/`D`
   half and whole page down, `SPC` whole page down too), history (`w`/`r`), hints
