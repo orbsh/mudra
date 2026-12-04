@@ -113,9 +113,11 @@ mudra ui                          # web 控制台
 
 - **地址栏就是命令行**（2026-10-22，三轮裁决）。`o` / `O` 只是把 `open ` / `new ` 打进同一行。出现空格后候选换成*活页（仅 console 角色）+ 打开历史*；Tab 在多候选间移选中，唯一候选补全到行里。**没有第二层 picker**——两种情形都只有一次回车，`:open ` 之后也没有死键（空行 Backspace 退出命令模式）。
 - **回车是什么意思，按 Chrome 的规则，而且由第一行决定**（2026-12-02）。命令条每次按键都把高亮重置到第 0 行，所以 `items[0]` 就是判决。这一行是你敲进去的文本——像地址（有 scheme，或单 token 且是主机名：带点、`localhost`、IPv4、显式 `:port`）就 `open`，否则 `search`——只有当某条历史行的 URL **以你敲的字符开头**时，它才排在上面。改之前不管你敲什么，回车都打开排名第一的历史命中；现在的规则是"第一行就是你敲的东西，除非有某行以它开头"。搜索模板是 config.kdl 的 `browser { search "…{q}…" }`（默认 Google），`{q}` 过 `encodeURIComponent`；这是唯一的旋钮——"地址还是查询"的判据不可配。
-- **两个动词**：`open` 就地导航（`location.href`；hint 的 `w` 与 picker 的 Enter 用它），`new` 另开一个 `--app` 页窗口（hint 的 `W`，即 mudrad 的 `/open`）。控制台页永不就地导航——一律 `new`。
+- **两个动词**：`open` 就地导航（`location.href`；hint 的 `s` 与 picker 的 Enter 用它），`new` 另开一个 `--app` 页窗口（hint 的 `S`，即 mudrad 的 `/open`）。控制台页永不就地导航——一律 `new`。
 - **地址归一化仍然只有一处**（`spawn::normalize_url`）：缺 scheme 补 `https://`；单标签裸词补 `.com`（`bing` → `bing.com`），而 `localhost`、带端口的 host、带 userinfo 或带点的 host 原样保留。地址行不再需要这层猜——它自己把文本解析成地址或搜索（见上）再交给 daemon；其余调用方（CLI、hint）仍走它，所以裸词不会是死域名 `https://bing`。
 - **`x` / `:q`** 关掉"说这句话的那个页"：service worker 直接 `chrome.tabs.remove(sender.tab.id)`，**不走** mudrad 的 `/close_page`（它按 url/title 子串匹配，会认错页）。控制台也能 `:q`——它只是另一个标签。daemon 侧不需要配合：watcher 收到 `Target.targetDestroyed` 就把该行标 `closed_at`。
+- **默认布局是为左手单手操作排的**（2026-12-04）。阅读时要做的事全落在左手这一小块：移动（`e`/`E` 上整页/半页、`SPC`/`d` 下整页、`D` 下半页）、历史（`w`/`r`）、hints（`s`/`S`）、重载（`f`）、地址栏（`a`/`A`，别名 `o`/`O`）。右手可以一直留在鼠标上——浏览不需要两只手都回键盘。`h j k l` 是唯一有意留给右手的键：双手都在键盘时用 vim 的单行移动；单手时同一根轴由 `e`/`d` 那一对按"页"覆盖。
+  排列按手指而不是按字母：`e`/`d` 是中指那一列（WASD 右移一格），`w`/`s` 是无名指，`r`/`f` 是食指，向下整页则落在拇指（`SPC`）——整页、半页、后退、前进、hints、重载都只隔一次小距离的伸指。
 - 命令行那一行、它上方的候选浮层与状态栏共用一套外观（`bg` 色相 + `bar.opacity` + `statusBlur` + `fg`）。键位与配置键见 `docs/KEYS.md`。
 
 ## 历史召回

@@ -9,8 +9,8 @@
 
 - **normal** — 全部键位生效；数字前缀累积（如 `30g`）。前缀与模式名都不再画在条上（见
   「状态栏外观」），累积过程只能从命令效果看出来。
-- **hint** — `w` 标记可见链接与可点元素，输入 hint 前缀，**唯一候选即激活**（无需敲全），选中
-  走 `open` 动词（本页就地导航）；`W` 同 hint，选中走 `new` 动词（另开一个 page 窗口）。
+- **hint** — `s` 标记可见链接与可点元素，输入 hint 前缀，**唯一候选即激活**（无需敲全），选中
+  走 `open` 动词（本页就地导航）；`S` 同 hint，选中走 `new` 动词（另开一个 page 窗口）。
   这两个键底色相同，条上不再写 `hintnew`——按下之后的区别只剩你选中元素时发生的事。
   `?` 面板显示的永远是 `keybindings` 覆盖之后的实际键，不是这里的默认值。
 
@@ -41,7 +41,7 @@
 是标签页，而这个窗口根本不画标签栏，等于开了一个没法切过去的页面。
 
 所以扩展在捕获阶段接住它们：链接是 `http(s)` 就 `preventDefault`，改走 `new` 动词——和
-hints 的"新开"变体（`W`）结果一样，一个 `--app` 窗口，且这次访问会被记下。同一类里还有
+hints 的"新开"变体（`S`）结果一样，一个 `--app` 窗口，且这次访问会被记下。同一类里还有
 **`target=_blank` 的普通点击**：页面自己要求"另开一个标签页"，而这个窗口没有标签栏可放，
 浏览器给出的仍是一个带标签栏的普通窗口（阿里云控制台的每个磁贴都是这种链接）——所以它们也
 走 `new`。`download` 属性的链接不接（那是下载，不是开页）。
@@ -55,8 +55,8 @@ hints 的"新开"变体（`W`）结果一样，一个 `--app` 窗口，且这次
 
 | 动词 | 语义 | 触发 |
 |---|---|---|
-| `open` | 在**本页**就地导航（`location.href`），并记一次历史 | hints 的"本页"变体（`w`）、`a`（≡ `:open `，别名 `o`）、`:open <url>` 回车 |
-| `new` | 另开一个 `--app` page 窗口（mudrad `/open`，归当前 ctx） | hints 的"新开"变体（`W`）、`A`（≡ `:new `，别名 `O`）、`:new <url>` 回车 |
+| `open` | 在**本页**就地导航（`location.href`），并记一次历史 | hints 的"本页"变体（`s`）、`a`（≡ `:open `，别名 `o`）、`:open <url>` 回车 |
+| `new` | 另开一个 `--app` page 窗口（mudrad `/open`，归当前 ctx） | hints 的"新开"变体（`S`）、`A`（≡ `:new `，别名 `O`）、`:new <url>` 回车 |
 
 `a` / `A` 与 `:open` / `:new` 是同一件事：按 `a` 就是把 `open ` 打进命令行（`A` 打
 `new `；`o` / `O` 是同两个动词的别名，作用完全一样），候选（活页 + 打开历史）列在同一行上方；
@@ -72,38 +72,39 @@ Tab 走选中、Enter 取高亮的那条 URL，
 ## 默认键位（均可被 keybindings 覆盖）
 
 键位按"手不离 home row"排：纵向那一对是 WASD 整列**右移一格**后的位置（W→`e`、S→`d`），
-打字的手不用挪就能滚；让出来的 `s` / `f` 正好落在浏览器的左右——历史后退 / 前进。
+打字的手不用挪就能滚；每个轴只占两个键——**平键翻整页，它的 shift 形式翻半页**（`e`/`E`、`SPC`/`D`，
+`d` 是整页下的别名）。周围的键也都在原位附近：`w`/`r` 历史后退/前进、`s`/`S` 两种 hints、`f` 重载。
 单行移动仍用 vim 的 `h` `j` `k` `l`。
 
 | key | command | 行为 |
 |---|---|---|
-| `w` / `W` | hint / hintNew | 链接 hints：`w`=open（本页），`W`=new（另开窗口） |
-| `e` / `d` | halfPageUp / halfPageDown | 上 / 下半屏（`<N>e` 即 N 个半屏，`2e` = 一屏） |
-| `s` / `f` | back / forward | 历史后退 / 前进 |
+| `e` / `E` | pageUp / halfPageUp | 向上翻**整**页 / 半页（`<N>` 前缀乘页数） |
+| `SPC` / `D` | pageDown / halfPageDown | 向下翻**整**页（保留 `scroll overlapLines` 行，默认 5）/ 半页；`d` 是整页下的别名 |
+| `s` / `S` | hint / hintNew | 链接 hints：`s`=open（本页），`S`=new（另开窗口） |
+| `w` / `r` | back / forward | 历史后退 / 前进 |
 | `h` `j` `k` `l` | scrollLeft / scrollDown / scrollUp / scrollRight | **单行**移动：一行 = `scrollStepLines`（默认 1），`<N>` 前缀乘行数 |
 | `a` / `A` | open / new | 地址栏候选（活页 + 历史）：`a` 本页打开、`A` 另开窗口 |
 | `o` / `O` | open / new（别名） | 同上两个动词的助记别名，行为完全一致 |
 | `g` / `G` | scrollTop / scrollBottom | 顶部 / 底部；`<N>g` 跳页面前 N% |
-| `r` | refresh | 重载 |
+| `f` | refresh | 重载 |
 | `t` | tag | 打 tag（弹 tag 输入） |
 | `P` | pages | 切页（mudrad） |
 | `b` | fillPassword | 从 Bitwarden 填密码（见下） |
 | `y` `y` | — | 复制当前页地址到剪贴板 |
 | `y` `t` | — | 复制当前页标题到剪贴板 |
 | `?` | — | 键位表（在状态条上方弹出，超出高度可滚动） |
-| `SPC` | pageDown | 向下翻**整**页，并保留上一页的 `scroll overlapLines` 行（默认 5）；`<N> SPC` 用 N 行重叠（`8 SPC` 留 8 行） |
-| — | pageUp | 向上翻整页（同一重叠）；无默认键，需要时 `:set keybindings.<键>=pageUp` 自己绑 |
 | `x` | q | 关闭当前页（与 `:q` 同一命令） |
 | `:` | — | command 模式 |
 
-整页**下**翻是 `SPC`（与 vimium 同键），**上**翻是 `pageUp`，没有默认键：内置布局把那对位置让给了半屏，需要时自己绑。翻一整页时保留上一页的若干行——纯粹整屏替换会让人丢掉"我读到哪"的锚点，而 5 行足够认出上一屏的末尾。行数在 `scroll { overlapLines N }` 里调（机器层写 `~/.config/mudra/local.kdl` 同样生效，实测 5 → 7 换的是同一个数），临时想换一次就写数字前缀：`8 SPC` 留 8 行。`space` 是配置里写空格的拼法（KDL 的节点名不能是裸空格），面板里显示成 `SPC`——空格本身在键列里是看不见的。别名只影响显示与默认键：`keybindings` 里写一条显式绑定，永远压过默认键和别名。
+整页**下**翻是 `SPC`（与 vimium 同键，`d` 同义），**上**翻是 `e`，两者都保留上一页的若干行——纯粹整屏替换会让人丢掉"我读到哪"的锚点，而 5 行足够认出上一屏的末尾。行数在 `scroll { overlapLines N }` 里调（机器层写 `~/.config/mudra/local.kdl` 同样生效，实测 5 → 7 换的是同一个数），临时想换一次就写数字前缀：`8 SPC` 留 8 行。`space` 是配置里写空格的拼法（KDL 的节点名不能是裸空格），面板里显示成 `SPC`——空格本身在键列里是看不见的。别名只影响显示与默认键：`keybindings` 里写一条显式绑定，永远压过默认键和别名。
 
-**机器层可以整套搬走，`none` 用来拔键。** 本机跑的是 esdf 布局（`~/.config/mudra/local.kdl`，
-git 忽略）：`e`/`E` = 整页/半页上、`d`/`D` = 整页/半页下、`s`/`f` = 历史后退/前进，
-其余（hints、地址栏、单行移动、`x`）都还是内置键。
+**机器层可以整套搬走，`none` 用来拔键。** 上表就是**内置默认**：这套布局（esdf cluster、
+平键整页/半页、`w`/`r` 历史、`s`/`S` hints、`f` 重载）写在 `content.js` 的 `COMMANDS` 里，
+本机不再需要 `keys` 块——`~/.config/mudra/local.kdl`（git 忽略）只剩 `browser` 那一段。
+机器层只在你要改的时候写。
 `none` 是"这个键什么都不做"：**不写它，空出来的键会掉回内置默认**——`hint` 的 `defaultKey` 就是
-`w`，所以一个把 hints 挪到 `a` 的映射如果不把 `w` 绑成 `none`，hints 会同时挂在两个簇上
-（实测：只绑 `a` 时按 `w` 仍出 44 个标签）。搬动一组键时，记得把旧位置逐个绑成 `none`。
+`w`，所以一个把 hints 挪到别处的映射如果不把 `w` 绑成 `none`，hints 会同时挂在两个簇上
+（实测：hints 只在 `a` 上时，按 `w` 仍出 44 个标签）。搬动一组键时，记得把旧位置逐个绑成 `none`。
 
 `:q` 关的是**说这句话的那个 tab**：service worker 直接 `chrome.tabs.remove(sender.tab.id)`，
 不做 URL 匹配（mudrad 的 `/close_page` 收的是子串，会认错页），所以控制台也能 `:q`（它只是
@@ -183,7 +184,7 @@ alpha 由 `opacity` 单独接管（默认 0.62），`fg` 默认深灰 `#3c3836`�
 chip 隐去（`visibility:hidden`），免得两处读数。`insertBg`/`insertFg` 只影响 insert 模式下的 chip。
 文字色默认深灰 `#666666`；写 `"auto"` 则按背景色算 WCAG 相对亮度、取黑/白里对比度高的
 那个（alpha 不参与判色——半透明下真实底色是网页内容，静态算不出来，所以按配置的色相判）；
-写死别的颜色即锁死。**hint 标签（`w` 的小方块）也是毛玻璃**：底色 `hintBg`（默认 gruvbox
+写死别的颜色即锁死。**hint 标签（`s` 的小方块）也是毛玻璃**：底色 `hintBg`（默认 gruvbox
 淡黄 `#fbf1c7`，同样是色相）、alpha 走 `hint.opacity`（默认 0.65，高于 `bar.opacity` 但
 远低于 1——要能看见桌面上透过来的模糊，同时压得住底下的页面文字），模糊半径同 `statusBlur`；
 文字色按 `hintFg`（`"auto"` 时由 `hintBg` 亮度取黑/白）。insert 模式的多输入框 picker 用同一套。
@@ -197,7 +198,7 @@ chip 隐去（`visibility:hidden`），免得两处读数。`insertBg`/`insertFg
 
 **命令行不是 `<input>`**：`#mudra-cmdinput` 是 `contenteditable="plaintext-only"` 的 div。原因不是审美——Chrome 会在任何它认得出名字的文本控件上方弹自带的补全下拉（autofill / 输入历史），那个菜单正好盖在候选列表上，而没有任何属性组合能长期压住它；contenteditable 根本没有原生 autofill，所以第二个菜单不可能出现。代价是 caret、取值、粘贴都要自己实现（`MudraLine`：`value()` 取 `textContent`、粘贴/拖放只收纯文本、Enter 归宿主用来选候选）。
 
-**元素查询和滚动目标都穿透 shadow root**：`chrome://settings`、`history`、`downloads`、`flags` 这些 WebUI 页把内容放进层层 shadow root（`flags` 实测 655 个），网站也越来越多这么干；`document.querySelectorAll` 只看 light DOM，会报"页面上没有链接"。所以 `w` 的候选集、`i` 的输入框集都走 `deepQueryAll`（递归进 `shadowRoot`）。滚动同理：`window.scrollBy` 在 WebUI 上滚不动任何东西，滚动目标由 `scrollTarget()` 解析——文档自己能滚就用它（绝大多数网站，零成本），否则在视口中心做命中测试、沿 flat tree（`parentElement`，再退到 shadow host）找到第一个真正在滚的容器；结果缓存 500ms，因为状态条每次滚动事件都会重算百分比。状态条的滚动百分比跟的就是同一个目标。
+**元素查询和滚动目标都穿透 shadow root**：`chrome://settings`、`history`、`downloads`、`flags` 这些 WebUI 页把内容放进层层 shadow root（`flags` 实测 655 个），网站也越来越多这么干；`document.querySelectorAll` 只看 light DOM，会报"页面上没有链接"。所以 `s` 的候选集、`i` 的输入框集都走 `deepQueryAll`（递归进 `shadowRoot`）。滚动同理：`window.scrollBy` 在 WebUI 上滚不动任何东西，滚动目标由 `scrollTarget()` 解析——文档自己能滚就用它（绝大多数网站，零成本），否则在视口中心做命中测试、沿 flat tree（`parentElement`，再退到 shadow host）找到第一个真正在滚的容器；结果缓存 500ms，因为状态条每次滚动事件都会重算百分比。状态条的滚动百分比跟的就是同一个目标。
 
 **`chrome://` 页面上的脚本由 SW 注入，不写进 manifest 的 matches**：`content_scripts.matches` 里出现 `"chrome://*/*"` 会让 Chrome 在**没带** `--extensions-on-chrome-urls` 的启动方式下直接拒载整个扩展（`Invalid value for 'content_scripts[0].matches[1]': Invalid scheme.`）——结果是浏览器里没有扩展 + 启动报错气泡。同一个 pattern 写在 `host_permissions` 里是合法的，所以改成：manifest 只声明 `<all_urls>`，SW 监听 `webNavigation.onCommitted`，对 `chrome://` 的主框架用 `chrome.scripting.executeScript` 注入 `shared/lib.js` + `extension/content.js`（顺序不能反，content.js 用 lib.js 定义的全局）。缺开关时只有这一个调用失败并被 catch 成一条日志，扩展照常加载——正常页面不受影响，`chrome://` 页面只是没有键位。
 

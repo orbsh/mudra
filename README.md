@@ -195,8 +195,8 @@ acceptance criteria: **`docs/SCHEMA.md`** (Chinese twin: `docs/SCHEMA.zh-CN.md`)
   `browser { search "…{q}…" }` in config.kdl (default Google), applied with
   `encodeURIComponent`; it is the only knob — the address-or-query test is not
   configurable.
-- **Two verbs**: `open` navigates in place (`location.href`; hint `w` and the picker's
-  Enter use it), `new` opens another `--app` page window (hint `W`, i.e. mudrad `/open`).
+- **Two verbs**: `open` navigates in place (`location.href`; hint `s` and the picker's
+  Enter use it), `new` opens another `--app` page window (hint `S`, i.e. mudrad `/open`).
   The console never navigates in place — always `new`.
 - **URL normalization still lives in one place** (`spawn::normalize_url`): a missing scheme
   becomes `https://`; a single-label bare word gets `.com` (`bing` → `bing.com`), while
@@ -209,6 +209,17 @@ acceptance criteria: **`docs/SCHEMA.md`** (Chinese twin: `docs/SCHEMA.zh-CN.md`)
   `/close_page`, which matches url/title substrings and can pick the wrong page. The
   console can `:q` too — it is just another tab. The daemon needs no cooperation: the
   watcher sees `Target.targetDestroyed` and marks the row `closed_at`.
+- **The default layout is a left-hand layout** (2026-12-04). Everything you do while
+  reading sits under the left hand: moving (`e`/`E` whole and half page up, `SPC`/`d`
+  whole page down, `D` half), history (`w`/`r`), hints (`s`/`S`), reload (`f`), the
+  address line (`a`/`A`, aliases `o`/`O`). The right hand can stay on the mouse —
+  browsing never needs both hands back on the keys. `h j k l` is the one deliberate
+  exception: vim's single-line moves for when both hands are on the keyboard (one-handed,
+  the `e`/`d` pair already covers the same axis in pages).
+  The arrangement is by finger, not by alphabet: `e`/`d` is the middle-finger column
+  (WASD shifted one key right), `w`/`s` the ring finger, `r`/`f` the index, and the whole
+  page down sits under the thumb (`SPC`) — page, half page, back, forward, hints and
+  reload are all one small reach apart.
 - One visual language covers the command line, the candidate popup above it and the status
   bar (`bg` hue + `bar.opacity` + `statusBlur` + `fg`). Keymap and config keys:
   `docs/KEYS.md`.

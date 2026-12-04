@@ -518,10 +518,13 @@
   // run(arg, opts): opts = {count} (numeric prefix), {newTab} (F variant)
   //
   // The layout keeps the hands on the home row: the vertical pair sits one key
-  // right of WASD (w→e, s→d), so the fingers that type also scroll, and the
-  // freed `s`/`f` take the browser's left/right — history back and forward.
+  // right of WASD (w→e, s→d), and each axis is two keys rather than four — the
+  // plain one moves a whole page, its shift form half a page. Around that:
+  // `w`/`r` are the browser's back/forward, `s`/`S` the hints (the hand is
+  // already there), `f` reload, `h j k l` vim's single-line moves.
   // `aliases` are a second key for the same verb (o/O are the mnemonic twins of
-  // a/A); an explicit `keybindings` entry always beats both.
+  // a/A, `d` the second key for a whole page); an explicit `keybindings` entry
+  // always beats both.
   //
   // `group` is the ? panel's section, and the order inside a group is this
   // definition order — not the alphabet. The panel is a map of the keyboard: an
@@ -530,15 +533,15 @@
   // the whole-page form above its half-page form on each axis).
   const COMMANDS = {
     // direction
-    pageUp:      { defaultKey: null, group: "move", desc: "up a whole page", run: (_a, o) => scrollPage(-1, o) },
-    halfPageUp:  { defaultKey: "e", group: "move", desc: "up half a page", run: (_a, o) => scrollHalfPage(-1, o) },
+    pageUp:      { defaultKey: "e", group: "move", desc: "up a whole page", run: (_a, o) => scrollPage(-1, o) },
+    halfPageUp:  { defaultKey: "E", group: "move", desc: "up half a page", run: (_a, o) => scrollHalfPage(-1, o) },
     // A whole page keeps N lines of the previous one (`scroll overlapLines`), so
     // paging never replaces all the context at once; the count override is the
     // overlap itself (`7 SPC` keeps seven lines).
-    pageDown:    { defaultKey: " ", group: "move", desc: "down a whole page (keeps the overlap)", run: (_a, o) => scrollPage(1, o) },
-    halfPageDown:{ defaultKey: "d", group: "move", desc: "down half a page", run: (_a, o) => scrollHalfPage(1, o) },
-    back:        { defaultKey: "s", group: "move", desc: "history back", run: () => history.go(-1) },
-    forward:     { defaultKey: "f", group: "move", desc: "history forward", run: () => history.go(1) },
+    pageDown:    { defaultKey: " ", aliases: ["d"], group: "move", desc: "down a whole page (keeps the overlap)", run: (_a, o) => scrollPage(1, o) },
+    halfPageDown:{ defaultKey: "D", group: "move", desc: "down half a page", run: (_a, o) => scrollHalfPage(1, o) },
+    back:        { defaultKey: "w", group: "move", desc: "history back", run: () => history.go(-1) },
+    forward:     { defaultKey: "r", group: "move", desc: "history forward", run: () => history.go(1) },
     // lines
     scrollUp:    { defaultKey: "k", group: "lines", desc: "up one line", run: (_a, o) => scrollLines(-1, o) },
     scrollDown:  { defaultKey: "j", group: "lines", desc: "down one line", run: (_a, o) => scrollLines(1, o) },
@@ -547,12 +550,12 @@
     scrollTop:   { defaultKey: "g", group: "lines", desc: "to the top (or <N>% of the page)", run: (_a, o) => scrollToPctOrTop(o) },
     scrollBottom:{ defaultKey: "G", group: "lines", desc: "to the bottom", run: () => scrollToBottom() },
     // links
-    hint:    { defaultKey: "w", group: "links", desc: "link hints — open here", run: (_a, o) => startHints(false, o) },
-    hintNew: { defaultKey: "W", group: "links", desc: "link hints — open as another page", run: (_a, o) => startHints(true, o) },
+    hint:    { defaultKey: "s", group: "links", desc: "link hints — open here", run: (_a, o) => startHints(false, o) },
+    hintNew: { defaultKey: "S", group: "links", desc: "link hints — open as another page", run: (_a, o) => startHints(true, o) },
     // modes
     insert:  { defaultKey: "i", group: "mode", desc: "insert mode (focus input)", run: () => startInsert() },
     // page
-    refresh: { defaultKey: "r", group: "page", desc: "reload the page", run: () => location.reload() },
+    refresh: { defaultKey: "f", group: "page", desc: "reload the page", run: () => location.reload() },
     tag:     { defaultKey: "t", group: "page", desc: "tag this page", run: () => showTagPrompt() },
     pages:   { defaultKey: "P", group: "page", desc: "switch page (mudrad)", run: () => showPages() },
     fillPassword: { defaultKey: "b", group: "page", desc: "fill a password (bitwarden guest)", run: () => fillPassword() },
@@ -569,7 +572,7 @@
     // "the key does nothing" has to be expressible: a machine that moves the
     // whole cluster off the built-in keys leaves holes, and an unmentioned hole
     // refills with the built-in default the next time the map is built (that is
-    // how `w` would keep hinting after hints moved to `a`).
+    // how `w` would keep hinting after hints moved to `s`).
     none:    { defaultKey: null, group: "other", desc: "nothing — this key is out of the map", run: () => {} },
   };
 
