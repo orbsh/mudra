@@ -47,6 +47,8 @@
 
 - [x] 翻页标记的颜色可配，默认纸黄 — 2026-12-04 — 新增 `scroll { markColor "#fbf1c7" }`（扁平键 `pageBreakColor`，`GROUP_TABLES` 里挂在 `scroll` 组下，与 `stepLines`/`overlapLines` 同组），扩展侧走 `MudraConfig.defaults` + `MudraConfig.parseColor()`，`chrome.storage` 一变就重建那份缓存配置，所以 `:set pageBreakColor "#83a598"` 立刻生效、不用刷新页面。透明度不开放：硬线 0.7、渐隐 0.25 是"别挡字"的工程常数，色相才是按站点要调的东西。实测（probe 实例）：默认 → `rgba(251,241,199,.7)`，`:set pageBreakColor "#83a598"` 后同一按键 → `rgba(131,165,152,.7)`，改回默认也立即回来；截图确认是暖色带、1px 硬线、向上渐隐。daemon 侧加了一条 config 测试（`scroll { markColor }` → `pageBreakColor`，同组 key 不受影响），`cargo test -p mudrad --lib` 28 过
 
+- [x] 翻页标记改成彗星尾巴：渐变移到新内容那一侧，并落成 ADR — 2026-12-04 — 上一版把渐变放在**旧**侧（当时的理由是别挡住新到的文字），但它因此读起来只是一道阴影，指不出方向。高度降到一行之后，"挡字"不再是理由：现在硬边 1px 在旧边界上，尾巴朝**新内容来的方向**散开（向下翻朝下、向上翻朝上），方向不用字也不用箭头。位置仍是量出来的（`before + clientHeight - after`），clamp 到页尾时落点在屏幕外就不画。颜色默认从纸黄 `#fbf1c7` 改成琥珀 `#d79921`——浅色调在暖色纸上正好看不见，硬边 0.85、渐隐 0.30，高度 `1 × lineHeight()`。实测（1091 视口，cream 底 `#fbf1c7`）：`D` → 带 [80,96]（硬线 80，向下渐隐）、`E` → [995,1011]（硬线 1011，向上渐隐）；截图确认方向可读、正文不受影响。取舍写进 `docs/ADR-page-break-marker.md`（中英）
+
 ## 路线（未做）
 
 - [ ] P7b 剩余：`a` Action 模式、把 lua/config/daemon 正式化进 `Configuration/nixos`、tag 多选 A′

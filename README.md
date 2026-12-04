@@ -269,8 +269,10 @@ caveat that is *not* this seam's problem: branded Chrome dropped
   page down sits under the thumb (`SPC`) — page, half page, back, forward, hints and
   reload are all one small reach apart. On each axis the plain key is the half page and
   its shift form the whole one: the small move is the one you repeat, so it gets the
-  cheap key. A whole page keeps five lines of the previous screen and leaves a band
-  fading away from the old edge for the moment it takes to see where you are.
+  cheap key. A whole page keeps five lines of the previous screen and leaves a
+  one-line comet tail: a hard edge where the old screen stopped, the fade falling
+  into the new content, so the direction of the move is part of what it says
+  (`docs/ADR-page-break-marker.md`).
 - One visual language covers the command line, the candidate popup above it and the status
   bar (`bg` hue + `bar.opacity` + `statusBlur` + `fg`). Keymap and config keys:
   `docs/KEYS.md`.
@@ -505,5 +507,5 @@ refinement phases (P8–P12).
 | `docs/HISTORY-INTERCHANGE.md` | the history exchange format (`:export` / `:import`) — the contract exporters conform to |
 | `docs/PANEL.md` | console architecture and the tag-forest abstraction roadmap |
 | `docs/EXTENSIONS.md` | extension authoring |
-| `docs/ADR-*.md` | decision records — `rust-fullstack`, `self-maintained-extension`, `no-favorites` (bilingual), `extension-protocol` (bilingual), `aura-probe-federation` (superseded, bilingual) |
+| `docs/ADR-*.md` | decision records — `rust-fullstack`, `self-maintained-extension`, `no-favorites` (bilingual), `page-break-marker` (bilingual), `extension-protocol` (bilingual), `aura-probe-federation` (superseded, bilingual) |
 | `docs/WS-SYNC.md`, `docs/BASELINE.md` | sync design and baseline notes |
