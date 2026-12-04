@@ -58,13 +58,27 @@ sequence {
 
 keys {
     // value = command name (content.js COMMANDS); kdl-py 1.2.0 requires quoted string values.
-    // ONLY what differs from the built-in layout belongs here. That layout keeps the
-    // hands on the home row: e/d half page (WASD column shifted one key right), s/f
-    // history back/forward, h/j/k/l one line, w/W hints, a/A the address picker
-    // (o/O aliases), g/G top/bottom, r reload, t tag, P pages. A whole page and
-    // "close" have no default key — bind them here when you want them:
-    // u "pageUp"
-    // o "pageDown"     (o is a free alias slot only if you do not want the address picker on it)
+    // The built-in layout keeps the hands on the home row: e/d half page (WASD column
+    // shifted one key right), s/f history back/forward, h/j/k/l one line, w/W hints,
+    // a/A the address picker (o/O aliases), g/G top/bottom, r reload, t tag, P pages.
+    // ONLY what differs from it belongs here — but once a key is listed, the whole
+    // entry is this map plus whatever the built-in adds for keys it does not name.
+    //
+    // This is the vim-ish layout this machine actually runs on. It had been living
+    // only in chrome.storage (a sync that never re-applied the file left it there),
+    // so the file claimed the built-in layout while the screen answered to these —
+    // `f` hinted, `w`/`s` paged whole screens, `a`/`d` went back and forward.
+    a "back"
+    d "forward"
+    f "hint"
+    F "hintNew"        // same hints, opens the target as another page (the `new` verb)
+    G "scrollBottom"
+    h "scrollLeft"
+    j "scrollDown"
+    k "scrollUp"
+    l "scrollRight"
+    s "pageDown"
+    w "pageUp"
 }
 
 scroll {
