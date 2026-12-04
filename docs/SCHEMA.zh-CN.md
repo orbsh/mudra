@@ -216,10 +216,10 @@ Rust 重写的 mudrad 用单一 fjall store 取代 sqlite 文件，经 okm 静�
 ### Hook（ns 9）——按 schema 定稿纪律在实现启动时登记
 
 - key：`id: u64`（自增，走 `hook_id` 计数器）。
-- payload：`name`（自由字面字符串——人的手柄，也是 upsert 身份）、`match`
-  （逗号分隔的 URL 子串；空=所有页面）、`code`（JS 源码，逐字注入）、
-  `enabled`（u8 0/1——okm derive 无 bool）、`updated_at`（u64 墙钟毫秒，
-  调用方供给）。
+- payload：`name`（自由字面字符串——人的手柄，也是 upsert 身份）、`matches`
+  （逗号分隔的 URL 子串；空=所有页面；`code` 里的 `@match`/`@include` 块优先）、
+  `code`（JS 源码，逐字注入）、`enabled`（u8 0/1——okm derive 无 bool）、
+  `updated_at`（u64 墙钟毫秒，调用方供给）。
 - 访问方法：`name` 上的 `by_name` func 索引——`hook_set` 以它为键做 upsert
   （`create_tag` 的 (parent,name) 幂等规则）；读取走全扫（钩子就一小把，
   没有别的二级需求）。`hook_set` 里**缺省字段保留原值**（只改 code 的一次

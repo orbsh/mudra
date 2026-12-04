@@ -229,15 +229,97 @@ fn hook_sources_guard_composes_without_dynamic_code() {
         !src.contains("eval(") && !src.contains("new Function"),
         "no dynamic code: {src}"
     );
+    // the Greasemonkey names are parameters of the code's own function: a hook
+    // can call GM_addStyle without the page seeing those names on window
+    assert!(
+        src.contains("function(GM_setValue,GM_getValue,GM_deleteValue,GM_addStyle,GM_log,GM_info)"),
+        "the GM surface is scoped, not global: {src}"
+    );
 
     // empty / separator-only match lists mean every page
     let all = hook_source(&Hook { matches: " , ".into(), ..h.clone() });
-    assert!(all.contains("if(true)"), "{all}");
+    assert!(all.contains("if((true)&&"), "{all}");
     let none = hook_source(&Hook { matches: String::new(), ..h.clone() });
-    assert!(none.contains("if(true)"), "{none}");
+    assert!(none.contains("if((true)&&"), "{none}");
 
     // a quote in a match cannot break out of the guard (JSON string literal
     // is the escaper)
     let q = hook_source(&Hook { matches: r#"a"b"#.into(), ..h.clone() });
     assert!(q.contains(r#"u.indexOf("a\"b")>=0"#), "{q}");
+}
+
+#[test]
+fn a_userscript_metadata_block_overrides_the_columns() {
+    // The dialect: Greasemonkey's header inside the code wins where it speaks,
+    // the ns 9 columns are the fallback. `@match` is a pattern (host wildcards,
+    // path wildcard), not a substring — that is the whole reason a script
+    // written for Tampermonkey can be pasted in here.
+    use mudra_store::Hook;
+    use mudrad::daemon::{hook_source, ScriptMeta, RunAt};
+
+    let code = r#"// ==UserScript==
+// @name  middle click to close
+// @match *://*.example.com/*
+// @exclude *://admin.example.com/*
+// @run-at document-end
+// ==/UserScript==
+document.body.dataset.mudra = "on";"#;
+    let h = Hook {
+        name: "column-name-loses".into(),
+        matches: String::new(),
+        code: code.into(),
+        enabled: 1,
+        updated_at: 0,
+    };
+    let meta = ScriptMeta::parse(&h);
+    assert_eq!(meta.name, "middle click to close");
+    assert_eq!(meta.run_at, RunAt::End);
+    assert_eq!(meta.includes, vec!["*://*.example.com/*"]);
+    assert_eq!(meta.excludes, vec!["*://admin.example.com/*"]);
+
+    let src = hook_source(&h);
+    assert!(
+        src.contains(r#"new RegExp("^https?://(?:[^/]+\\.)?example\\.com/.*$").test(u)"#),
+        "the @match pattern becomes an anchored regex, escaped once: {src}"
+    );
+    assert!(src.contains(r#""[mudra:hook] "+"middle click to close""#), "{src}");
+    assert!(
+        src.contains("DOMContentLoaded"),
+        "@run-at document-end defers past the parser: {src}"
+    );
+    // the script body still rides verbatim, header included (harmless: it is
+    // comment text in the page too)
+    assert!(src.contains("document.body.dataset.mudra"), "{src}");
+}
+
+#[test]
+fn a_glob_include_becomes_an_anchored_regex() {
+    use mudra_store::Hook;
+    use mudrad::daemon::{hook_source, ScriptMeta};
+
+    assert_eq!(
+        ScriptMeta::pattern_regex("*/news/*"),
+        Some("^.*/news/.*$".to_string()),
+        "a bare glob is anchored over the whole URL"
+    );
+    assert_eq!(
+        ScriptMeta::pattern_regex(r"/https:\/\/x\.dev/"),
+        Some(r"https:\/\/x\.dev".to_string()),
+        "a slash-wrapped pattern is a regex as written"
+    );
+    assert_eq!(
+        ScriptMeta::pattern_regex("example.com"),
+        None,
+        "no wildcard and no scheme = the legacy substring meaning"
+    );
+
+    let h = Hook {
+        name: "g".into(),
+        matches: "example.com".into(),
+        code: "/* @include */".into(),
+        enabled: 1,
+        updated_at: 0,
+    };
+    let src = hook_source(&h);
+    assert!(src.contains(r#"u.indexOf("example.com")>=0"#), "{src}");
 }

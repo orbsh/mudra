@@ -614,31 +614,233 @@ async fn teardown(d: &Daemon, instance_id: u32) {
     d.watched.lock().await.remove(&instance_id);
 }
 
-/// One hook as an injectable source: its code wrapped in a URL guard,
-/// composed by literal substitution — no `eval` / `new Function` (strict-
-/// site CSP forbids dynamic code; the injected source itself is not subject
-/// to it). Each hook ships as its OWN `addScriptToEvaluateOnNewDocument`
-/// source, so a parse error takes that hook down alone instead of the
-/// page's whole injection. The code runs inside `(function(){…}).call(
-/// window)`: its own scope (hooks cannot leak vars into one another) with
-/// `this` still the window. An empty `matches` list guards on `true` —
-/// every page.
-pub fn hook_source(h: &mudra_store::Hook) -> String {
-    let mut parts: Vec<String> = Vec::new();
-    for s in h.matches.split(',') {
-        let s = s.trim();
-        if !s.is_empty() {
-            // a JSON string literal IS a JS string literal: quoting and
-            // escaping come from one encoder, not a hand-rolled escaper
-            parts.push(format!("u.indexOf({})>=0", Value::String(s.to_string())));
+/// Where a hook's code runs, in Greasemonkey's spelling.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunAt {
+    /// immediately — the document may not have a body yet (the default)
+    Start,
+    /// after the DOM exists (`@run-at document-end`)
+    End,
+    /// after everything loaded (`@run-at document-idle`)
+    Idle,
+}
+
+/// What a hook says about itself. Two sources, one shape: the Greasemonkey
+/// metadata block inside `code` wins where it speaks, and the ns 9 columns
+/// (`matches`, `name`) are what is left when the script carries no block — the
+/// pre-userscript rows keep working unchanged.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScriptMeta {
+    pub name: String,
+    /// `@match` / `@include` patterns, as written
+    pub includes: Vec<String>,
+    /// `@exclude` patterns, as written
+    pub excludes: Vec<String>,
+    pub run_at: RunAt,
+}
+
+impl ScriptMeta {
+    /// Read `// ==UserScript== … // ==/UserScript==`. Unknown keys are ignored
+    /// (a script written for Tampermonkey carries plenty), malformed lines are
+    /// skipped: a metadata block is a header, not a program, and refusing the
+    /// whole hook over one odd line would be the wrong trade.
+    pub fn parse(h: &mudra_store::Hook) -> Self {
+        let mut meta = ScriptMeta {
+            name: h.name.clone(),
+            includes: Vec::new(),
+            excludes: Vec::new(),
+            run_at: RunAt::Start,
+        };
+        let text = h.code.as_str();
+        let Some(body) = text.split_once("==UserScript==").map(|(_, rest)| rest) else {
+            // no block: the column is the list, comma-separated (empty = all)
+            meta.includes = h
+                .matches
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .filter(|s| *s != "@all")
+                .map(str::to_string)
+                .collect();
+            return meta;
+        };
+        let body = body.split("==/UserScript==").next().unwrap_or(body);
+        for line in body.lines() {
+            let line = line.trim();
+            let Some(rest) = line.strip_prefix("//") else { continue };
+            let rest = rest.trim();
+            let Some(rest) = rest.strip_prefix('@') else { continue };
+            let (key, value) = rest
+                .split_once(char::is_whitespace)
+                .map(|(k, v)| (k, v.trim()))
+                .unwrap_or((rest, ""));
+            match key {
+                "name" => meta.name = value.to_string(),
+                "match" | "include" => meta.includes.push(value.to_string()),
+                "exclude" => meta.excludes.push(value.to_string()),
+                "run-at" => {
+                    meta.run_at = match value {
+                        "document-end" => RunAt::End,
+                        "document-idle" => RunAt::Idle,
+                        _ => RunAt::Start,
+                    }
+                }
+                _ => {}
+            }
+        }
+        meta
+    }
+
+    /// A `@match` pattern (Chrome's spelling) or a bare glob, as a JS regex
+    /// source. `None` = not a pattern; the string is then tested as a URL
+    /// substring, which is what every existing row means.
+    pub fn pattern_regex(pattern: &str) -> Option<String> {
+        if let Some((scheme, rest)) = pattern.split_once("://") {
+            let scheme = match scheme {
+                "*" => "https?",
+                "http" => "http",
+                "https" => "https",
+                _ => return None,
+            };
+            let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+            let host = if host == "*" {
+                "[^/]+".to_string()
+            } else if let Some(suffix) = host.strip_prefix("*.") {
+                format!("(?:[^/]+\\.)?{}", regex_escape(suffix))
+            } else {
+                regex_escape(host)
+            };
+            let path = glob_to_regex(&format!("/{path}"));
+            return Some(format!("^{scheme}://{host}{path}$"));
+        }
+        // Tampermonkey's other spelling: /regex/
+        if pattern.len() > 2 && pattern.starts_with('/') && pattern.ends_with('/') {
+            return Some(pattern[1..pattern.len() - 1].to_string());
+        }
+        if pattern.contains('*') {
+            return Some(format!("^{}$", glob_to_regex(pattern)));
+        }
+        None
+    }
+}
+
+fn regex_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if "\\^$.|?*+()[]{}".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Glob → regex source. `*` is the only metacharacter; everything else is
+/// quoted, so a URL path never becomes an accidental character class.
+fn glob_to_regex(glob: &str) -> String {
+    let mut out = String::with_capacity(glob.len() + 8);
+    for c in glob.chars() {
+        match c {
+            '*' => out.push_str(".*"),
+            _ => {
+                if "\\^$.|?+()[]{}".contains(c) {
+                    out.push('\\');
+                }
+                out.push(c);
+            }
         }
     }
-    let guard = if parts.is_empty() { "true".to_string() } else { parts.join("||") };
-    let name = Value::String(h.name.clone()).to_string();
+    out
+}
+
+/// The Greasemonkey surface a hook may use. Definitions live in the script's
+/// own scope (passed in as arguments), so two hooks never see each other's
+/// values, and `GM_setValue` is localStorage under a per-hook key — the page
+/// cannot read what it is not told about, and the value survives reloads.
+const GM_SHIM: &str = r#"(function(){var p="mudra.gm."+NAME+".";
+return {set:function(k,v){try{localStorage.setItem(p+k,JSON.stringify(v))}catch(e){}},
+get:function(k,d){try{var s=localStorage.getItem(p+k);return s===null?d:JSON.parse(s)}catch(e){return d}},
+del:function(k){try{localStorage.removeItem(p+k)}catch(e){}},
+css:function(c){var st=document.createElement("style");st.textContent=c;
+(document.head||document.documentElement).appendChild(st);return st},
+log:function(){try{console.log.apply(console,["[mudra:"+NAME+"]"].concat([].slice.call(arguments)))}catch(e){}}}})()"#;
+
+/// One hook as an injectable source: its code wrapped in a URL guard, composed
+/// by literal substitution — no `eval` / `new Function` (strict-site CSP
+/// forbids dynamic code; the injected source itself is not subject to it). Each
+/// hook ships as its OWN `addScriptToEvaluateOnNewDocument` source, so a parse
+/// error takes that hook down alone instead of the page's whole injection.
+///
+/// The dialect is Greasemonkey's where it matters — `@match` / `@include` /
+/// `@exclude` patterns, `@run-at`, and the `GM_*` names — because the scripts
+/// people already have are written that way. Two deliberate differences:
+/// `@require` is resolved by the CLI when the hook is stored (no synchronous
+/// fetch in the page), and there is no `unsafeWindow`: the code runs in the
+/// page's own world, so `window` IS the page.
+pub fn hook_source(h: &mudra_store::Hook) -> String {
+    let meta = ScriptMeta::parse(h);
+    let name = Value::String(meta.name.clone()).to_string();
+
+    // substring legs (a bare string, no wildcard) and regex legs (patterns)
+    let mut subs: Vec<String> = Vec::new();
+    let mut regexes: Vec<String> = Vec::new();
+    for pat in &meta.includes {
+        match ScriptMeta::pattern_regex(pat) {
+            // `.test(u)`, not the object: a bare RegExp is truthy and would
+            // match every page (found the same way — by executing it)
+            Some(src) => regexes.push(format!("new RegExp({}).test(u)", Value::String(src))),
+            None => subs.push(format!("u.indexOf({})>=0", Value::String(pat.clone()))),
+        }
+    }
+    let mut ex_res: Vec<String> = Vec::new();
+    let mut ex_subs: Vec<String> = Vec::new();
+    for pat in &meta.excludes {
+        match ScriptMeta::pattern_regex(pat) {
+            Some(src) => ex_res.push(format!("new RegExp({}).test(u)", Value::String(src))),
+            None => ex_subs.push(format!("u.indexOf({})>=0", Value::String(pat.clone()))),
+        }
+    }
+
+    // Both lists are ORs. An empty side is the identity of "no opinion": for
+    // includes that is `true` (every page), for excludes `false` (nothing
+    // excluded). Writing the exclude side as an AND was the first cut and it
+    // silently disabled every @exclude — `false && x` is false whatever x is,
+    // so `!(…)` was always true. Caught by running the generated script, not by
+    // reading it.
+    let or_join = |v: Vec<String>, identity: &str| -> String {
+        if v.is_empty() {
+            identity.to_string()
+        } else {
+            v.join("||")
+        }
+    };
+    let inc = if subs.is_empty() && regexes.is_empty() {
+        "true".to_string()
+    } else {
+        format!("({}||{})", or_join(subs, "false"), or_join(regexes, "false"))
+    };
+    let exc = format!("({}||{})", or_join(ex_subs, "false"), or_join(ex_res, "false"));
+
+    let run = match meta.run_at {
+        RunAt::Start => "go()",
+        RunAt::End => {
+            "if(document.readyState===\"loading\"){document.addEventListener(\"DOMContentLoaded\",go)}else{go()}"
+        }
+        RunAt::Idle => {
+            "if(document.readyState===\"complete\"){go()}else{window.addEventListener(\"load\",go)}"
+        }
+    };
+
+    let shim = GM_SHIM;
+    let code = h.code.as_str();
     format!(
-        "(function(){{var u=location.href;if({guard}){{try{{(function(){{{code}}}).call(window)}}\
-catch(e){{console.warn(\"[mudra:hook] \"+{name},e)}}}}}})();",
-        code = h.code
+        "(function(){{var u=location.href;\
+         if(({inc})&&!({exc})){{\
+         var __gm=(function(NAME){{return {shim}}})({name});\
+         var go=function(){{try{{(function(GM_setValue,GM_getValue,GM_deleteValue,GM_addStyle,GM_log,GM_info){{{code}}}\
+         ).call(window,__gm.set,__gm.get,__gm.del,__gm.css,__gm.log,{{script:{{name:{name}}}}});}}\
+         catch(e){{console.warn(\"[mudra:hook] \"+{name},e)}}}};\
+         {run}}}}})();"
     )
 }
 

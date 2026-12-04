@@ -273,9 +273,10 @@ index bodies and no 12-byte ones. The reverse read above is a lead face
 
 - key: `id: u64` (auto-increment via the `hook_id` counter).
 - payload: `name` (free literal string — the human handle AND the upsert
-  identity), `match` (comma-separated URL substrings; empty = every page),
-  `code` (the JS source, injected verbatim), `enabled` (u8 0/1 — okm's
-  derive has no bool), `updated_at` (u64 wall-clock millis, caller-supplied).
+  identity), `matches` (comma-separated URL substrings; empty = every page;
+  a `@match`/`@include` block inside `code` overrides it), `code` (the JS
+  source, injected verbatim), `enabled` (u8 0/1 — okm's derive has no bool),
+  `updated_at` (u64 wall-clock millis, caller-supplied).
 - access method: `by_name` func index on `name` — `hook_set` is an upsert
   keyed on it (the `create_tag` (parent,name) idempotency rule); reads are
   full scans (hooks are a handful, no other secondary need). ABSENT fields
@@ -287,8 +288,12 @@ index bodies and no 12-byte ones. The reverse read above is a lead face
   surface (`/hook_set`, `/hook_list`, `/hook_delete`); execution is the
   existing CDP injection bridge (the `INJECT_JS` pipe): the daemon injects one
   `Page.addScriptToEvaluateOnNewDocument` source per enabled hook, guarded by
-  a literal substring test, and runs that same source once in already-loaded
-  pages (`Runtime.evaluate`). One source per hook on purpose: a syntax error
+  the compiled `@match`/`@include`/`@exclude` patterns (a bare string is still
+  a URL-substring test), and runs that same source once in already-loaded
+  pages (`Runtime.evaluate`). A hook body is a Greasemonkey-style user script:
+  `@run-at` is honoured, `@require` is resolved by the CLI at store time, and
+  `GM_setValue`/`GM_getValue`/`GM_addStyle`/`GM_log` exist in the script's own
+  scope — see `EXTENSIONS.md` Appendix A. One source per hook on purpose: a syntax error
   kills that hook alone instead of the page's whole injection. The code is
   embedded literally — no `eval` / `new Function`, which strict-site CSP
   forbids (the injected source itself is not subject to it). Writing a hook

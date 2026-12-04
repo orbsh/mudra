@@ -688,6 +688,35 @@ fn ui() -> i32 {
     0
 }
 
+/// `@require <url>` — fetch and place the library ahead of the script, the way
+/// Tampermonkey does at install time. Done in the CLI because it is a plain
+/// blocking process: the daemon would have to do it inside an async verb holding
+/// the store lock, and the page cannot do it synchronously at all.
+fn inline_requires(code: &str) -> Result<String, String> {
+    let mut libs = String::new();
+    for line in code.lines() {
+        let t = line.trim().trim_start_matches("//").trim();
+        let Some(rest) = t.strip_prefix("@require") else {
+            continue;
+        };
+        let url = rest.trim();
+        if !url.starts_with("http") {
+            continue;
+        }
+        let text = reqwest::blocking::get(url)
+            .and_then(reqwest::blocking::Response::error_for_status)
+            .map_err(|e| format!("@require {url}: {e}"))?
+            .text()
+            .map_err(|e| format!("@require {url}: {e}"))?;
+        libs.push_str(&format!("// ---- @require {url} (inlined when stored) ----\n{text}\n"));
+    }
+    if libs.is_empty() {
+        Ok(code.to_string())
+    } else {
+        Ok(format!("{libs}\n{code}"))
+    }
+}
+
 /// ns 9: the hook surface. `set` takes the code inline (`--code`) or from a
 /// file (`--file`, the ergonomic form for real hooks); an absent field keeps
 /// its stored value server-side, so `--matches`/`--enable`/`--disable` are
@@ -751,6 +780,21 @@ fn hook(
                     }
                 },
                 None => code.unwrap_or_default(),
+            };
+            // Greasemonkey's @require, resolved here and not in the page: the
+            // host has the network, the page has a synchronous-fetch problem
+            // (and CSP). Inlined once at store time, so what the daemon holds
+            // is exactly what runs.
+            let src = if src.trim().is_empty() {
+                src
+            } else {
+                match inline_requires(&src) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        eprintln!("hook set: {e}");
+                        return 1;
+                    }
+                }
             };
             let mut body = json!({ "name": name });
             if !src.trim().is_empty() {
