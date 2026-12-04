@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "mudra-adblock",
+  "version": "0.1.0",
+  "description": "Ad and tracker blocking by host, plus the rules mudra hands out at /adblock.",
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "base",
+        "enabled": true,
+        "path": "rules.json"
+      }
+    ]
+  },
+  "permissions": ["declarativeNetRequest", "alarms"],
+  "host_permissions": ["http://127.0.0.1:8899/*"],
+  "background": {
+    "service_worker": "sw.js"
+  }
+}

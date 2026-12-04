@@ -185,6 +185,13 @@ async fn handle_control_conn(mut sock: TcpStream, d: Arc<Daemon>) -> std::io::Re
         let (status, payload) = config_response(&d.config_default, &user, &local);
         return http_response(&mut sock, status, payload.as_bytes(), "application/json").await;
     }
+    if method == "get" && path == "/adblock" {
+        // Read-only, and no store lock: the list is a file. A browser-fetchable
+        // read (the adblock extension's worker), so it sits beside /config and
+        // not behind the POST-only verb surface.
+        let payload = json!({ "ok": true, "rules": crate::config::adblock_filters() });
+        return http_response(&mut sock, 200, payload.to_string().as_bytes(), "application/json").await;
+    }
     if method == "options" {
         // CORS preflight for the wasm panel: :9299 pages POST JSON to
         // :8899, and `Content-Type: application/json` is not a simple
@@ -283,6 +290,31 @@ pub(crate) async fn run_verb(d: &Arc<Daemon>, path: &str, req: Value) -> Result<
         // epoch is an error, not a stale number
         d.publish_epoch(store.epoch().map_err(|e| e.to_string())?);
     }
+    out
+}
+
+/// The extension roots every window loads: `frontend/` (the keyboard extension)
+/// and then any sibling `extensions/<name>/` that carries a manifest.json —
+/// adblock, and whatever is added next. Siblings are resolved through the
+/// canonical path so a symlinked deploy (`~/.config/mudra` → the repo) still
+/// finds them. Sorted, because `--load-extension` order decides extension ids.
+pub fn shipped_extensions(frontend: &std::path::Path) -> Vec<String> {
+    let mut out = vec![frontend.display().to_string()];
+    let root = frontend
+        .canonicalize()
+        .ok()
+        .and_then(|p| p.parent().map(std::path::Path::to_path_buf));
+    let Some(root) = root else { return out };
+    let mut extra: Vec<std::path::PathBuf> = std::fs::read_dir(root.join("extensions"))
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir() && p.join("manifest.json").is_file())
+                .collect()
+        })
+        .unwrap_or_default();
+    extra.sort();
+    out.extend(extra.iter().map(|p| p.display().to_string()));
     out
 }
 
@@ -972,7 +1004,7 @@ pub async fn run() -> Result<(), String> {
     let config_default = config_default_path(&frontend, &home);
     let real = crate::runtime::Real {
         profiles_dir: home.join("profiles"),
-        default_extensions: vec![frontend.display().to_string()],
+        default_extensions: shipped_extensions(&frontend),
         wm: crate::wm::detect(),
         // projection of the State DEV_MODE slot; the /dev verb keeps it
         // in sync after every switch (the store stays the fact source)

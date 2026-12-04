@@ -323,3 +323,32 @@ fn a_glob_include_becomes_an_anchored_regex() {
     let src = hook_source(&h);
     assert!(src.contains(r#"u.indexOf("example.com")>=0"#), "{src}");
 }
+
+#[test]
+fn shipped_extensions_is_the_frontend_plus_its_siblings() {
+    // Every window loads `frontend/` and then any `extensions/<name>/` beside
+    // it that carries a manifest.json — adblock today, whatever is next later.
+    // A directory without a manifest is not an extension and must not reach
+    // --load-extension (chromium refuses the whole list over one bad path).
+    let dir = tempfile::TempDir::new().unwrap();
+    let root = dir.path();
+    let frontend = root.join("frontend");
+    std::fs::create_dir_all(&frontend).unwrap();
+    std::fs::write(frontend.join("manifest.json"), "{}").unwrap();
+
+    let with_manifest = root.join("extensions/adblock");
+    std::fs::create_dir_all(&with_manifest).unwrap();
+    std::fs::write(with_manifest.join("manifest.json"), "{}").unwrap();
+    let without = root.join("extensions/notes");
+    std::fs::create_dir_all(&without).unwrap();
+
+    let got = mudrad::daemon::shipped_extensions(&frontend);
+    assert_eq!(got.len(), 2, "frontend + adblock only: {got:?}");
+    assert!(got[0].ends_with("frontend"));
+    assert!(got[1].ends_with("extensions/adblock"));
+
+    // no sibling tree at all: just the frontend, and no panic
+    let solo = dir.path().join("alone/frontend");
+    std::fs::create_dir_all(&solo).unwrap();
+    assert_eq!(mudrad::daemon::shipped_extensions(&solo), vec![solo.display().to_string()]);
+}

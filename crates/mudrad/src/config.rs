@@ -254,6 +254,27 @@ pub fn user_config_path() -> Option<std::path::PathBuf> {
     crate::os::platform().config_dir().map(|d| d.join("config.kdl"))
 }
 
+/// The ad-filter list the adblock extension pulls: `<config dir>/adblock.txt`,
+/// one DNR `urlFilter` per line, `#` starts a comment. A text file and not a
+/// config.kdl group on purpose — the parser folds repeated node names into one
+/// key, and this list is nothing but repeated entries.
+///
+/// Absent file = no user rules; the extension's own static ruleset still works,
+/// so a machine that never edits this file is not a broken machine.
+pub fn adblock_filters() -> Vec<String> {
+    let Some(dir) = crate::os::platform().config_dir() else {
+        return Vec::new();
+    };
+    let Ok(text) = std::fs::read_to_string(dir.join("adblock.txt")) else {
+        return Vec::new();
+    };
+    text.lines()
+        .map(|l| l.split('#').next().unwrap_or("").trim())
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 /// The machine layer, `~/.config/mudra/local.kdl`, folded in after the user
 /// layer. It exists for settings that belong to THIS machine and must not be
 /// committed: the deployed tree is a git worktree, so anything written into

@@ -23,3 +23,6 @@ node_modules/
 local.kdl
 # rust
 /target
+
+# chromium writes this beside a loaded unpacked extension
+**/_metadata/generated_indexed_rulesets/
