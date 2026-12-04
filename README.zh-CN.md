@@ -167,7 +167,13 @@ mudra ui                          # web 控制台
 
 ## Web 控制台
 
-`mudra ui`——leptos wasm（trunk 构建）在一个 `chromium --app` 窗口里。头部按钮切换三个面：**pages**（tag 森林树、ctx 选择器、过滤 chips）、**events**（只读，倒序，kind chips，按 `/events {tail}` 重拉）、**hooks**（与 CLI 同一组动词的 CRUD：开关 / 带二次确认的删除 / 新建 / 编辑，写完自持重拉——钩子写不 bump epoch）。不开第二通道。架构见 `docs/PANEL.md`。
+`mudra ui`——leptos wasm（trunk 构建）在一个 `chromium --app` 窗口里。头部按钮切换四个面：**pages**（tag 森林树、ctx 选择器、过滤 chips）、**events**（只读，倒序，kind chips，按 `/events {tail}` 重拉）、**hooks**（与 CLI 同一组动词的 CRUD：开关 / 带二次确认的删除 / 新建 / 编辑，写完自持重拉——钩子写不 bump epoch）、**adblock**（ns 10 的规则）。不开第二通道。架构见 `docs/PANEL.md`。
+
+控制台是用来管窗口的，所以它是唯一一个不允许不小心变成窗口动作的页面：
+
+- **里面的链接什么都不开**。所有点击手势在 document 层就被取消（普通、ctrl/shift、中键——中键还得连 `mousedown` 一起取消，因为 chromium 的"在新标签页打开"是在那儿起头的），中键被转成面板自己的 click（即跳转）。控制台窗口里不会冒出标签页，`target=_blank` 一律不认。
+- **这里的 `open` 先是跳转，才是开窗**。扩展发的是 `/open {reuse:true}`：该 ctx 里已经显示这个 url 的页会被激活并抬起窗口，没有才开新窗口。关掉的页不算（它的 target 已经没了）。
+- **`x` / `:q` 被拒**——"the console closes with its window"。关掉这个唯一的窗口视图是窗口动作，不是按键。
 
 ## 构建与环境
 

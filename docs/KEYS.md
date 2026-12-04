@@ -93,7 +93,7 @@ Tab 走选中、Enter 取高亮的那条 URL，
 | `y` `y` | — | 复制当前页地址到剪贴板 |
 | `y` `t` | — | 复制当前页标题到剪贴板 |
 | `?` | — | 键位表（在状态条上方弹出，超出高度可滚动） |
-| `x` | q | 关闭当前页（与 `:q` 同一命令） |
+| `x` | q | 关闭当前页（与 `:q` 同一命令）；**控制台页拒答**——控制台只能由窗口管理器关 |
 | `:` | — | command 模式 |
 
 整页**下**翻是 `SPC`（与 vimium 同键，`d` 同义），**上**翻是 `e`，两者都保留上一页的若干行——纯粹整屏替换会让人丢掉"我读到哪"的锚点，而 5 行足够认出上一屏的末尾。行数在 `scroll { overlapLines N }` 里调（机器层写 `~/.config/mudra/local.kdl` 同样生效，实测 5 → 7 换的是同一个数），临时想换一次就写数字前缀：`8 SPC` 留 8 行。`space` 是配置里写空格的拼法（KDL 的节点名不能是裸空格），面板里显示成 `SPC`——空格本身在键列里是看不见的。别名只影响显示与默认键：`keybindings` 里写一条显式绑定，永远压过默认键和别名。
@@ -107,9 +107,12 @@ Tab 走选中、Enter 取高亮的那条 URL，
 （实测：hints 只在 `a` 上时，按 `w` 仍出 44 个标签）。搬动一组键时，记得把旧位置逐个绑成 `none`。
 
 `:q` 关的是**说这句话的那个 tab**：service worker 直接 `chrome.tabs.remove(sender.tab.id)`，
-不做 URL 匹配（mudrad 的 `/close_page` 收的是子串，会认错页），所以控制台也能 `:q`（它只是
-另一个 tab）。mudrad 的 watcher 收到 `Target.targetDestroyed` 自己把 page 行标 closed，
-不需要扩展回报。
+不做 URL 匹配（mudrad 的 `/close_page` 收的是子串，会认错页）。mudrad 的 watcher 收到
+`Target.targetDestroyed` 自己把 page 行标 closed，不需要扩展回报。
+
+**控制台页（`mudra ui` 那个窗口）不接 `:q` / `x`**：它答「the console closes with its window」。
+控制台是唯一的窗口视图，误按一个键就把它关掉，等于把手里的地图扔了——关它属于窗口动作，
+交给窗口管理器。
 
 ## 填密码（`b` / `:fill-password`）
 

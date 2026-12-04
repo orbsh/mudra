@@ -413,12 +413,27 @@ hand-rolled JSON with id-routed waiters and self-removing timeouts (no JSON-RPC 
 
 ## Web console
 
-`mudra ui` — leptos wasm (trunk-built) in a `chromium --app` window. Three surfaces
+`mudra ui` — leptos wasm (trunk-built) in a `chromium --app` window. Four surfaces
 switched by header buttons: **pages** (tag-forest tree, ctx selector, filter chips),
 **events** (read-only, newest first, kind chips, re-pulled by `/events {tail}`),
 **hooks** (CRUD over the same verbs: toggle / delete with confirmation / create / edit,
-self re-pulled — hook writes do not bump epoch). No second channel is opened.
-Architecture: `docs/PANEL.md`.
+self re-pulled — hook writes do not bump epoch) and **adblock** (ns 10's filters).
+No second channel is opened. Architecture: `docs/PANEL.md`.
+
+The console is a place you manage windows from, so it is the one page that cannot
+become a window action by accident:
+
+- **A link in it never opens anything.** Every click gesture is cancelled at the
+  document (plain, ctrl/shift-modified, and middle — mid-click needs `mousedown`
+  cancelled too, because chromium starts its "open in a new tab" there), and a middle
+  click is turned into the panel's own click, which jumps. No tab appears in the
+  console's window, and `target=_blank` is never honoured.
+- **`open` here is a jump before it is a spawn.** The extension asks for
+  `/open {reuse:true}`: a page already showing that url in the context is activated
+  and its window raised; only when there is none does a window get spawned. A closed
+  page does not count (its target is gone).
+- **`x` / `:q` are refused** — "the console closes with its window". Closing the only
+  view of your windows is a window action, not a keystroke.
 
 ## Build & environment
 
