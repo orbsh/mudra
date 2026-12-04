@@ -94,6 +94,12 @@ mudra ui                          # web 控制台
 - **关闭语义**：mudra 主动关 → 从归档删除（不留痕）；WM 关窗或崩溃 → 保留该行、只标 `closed_at`。三个关闭出口（`close_target` / `close_page` / `mark_down`）都发 `page_close`——实例尸体不会产生 `targetDestroyed`，teardown 必须补发。
 - **事件日志规则**：daemon 启动时的 baseline 重放不算页面事件（重启不是打开）；Refresh 分支只在 url 实际变化时发 `page_open`——只有 title 变化是元数据，不是事件。
 
+## 窗口管理接缝
+
+窗口管理（抬升、移到 workspace、记住宽度）走 `wm.rs`，用中性词汇：一个窗口就是 id + pid + 标题 + 所在 workspace + 宽度，不关心合成器怎么叫它们。**目前只有 niri 一个后端**，启动时探测（`NIRI_SOCKET`，否则扫 `/run/user/*/niri*.sock`）；探测不到时每个窗口动词都用人话回答，daemon 其余部分不受影响——spawn、CDP、扩展面、store 从不问 WM 任何事，所以 Hyprland 上今天就能浏览，只是没有那几个窗口动词。
+
+做不到的事是**能力**，不是错误：没有列就没有宽度可记，`/col remember` 会直接这么说，而不是在一个根本不存在的 CLI 里失败。Hyprland（它的卷轴模式才能让一页一窗这个形态站得住）与 Windows（另一层平台工作：PDEATHSIG、`/proc`、`flock`、路径）都刻意没接；接缝就是它们插进来的地方。
+
 ## 实例、隔离与 workspace
 
 - 每个 isolated tag 维度一个实例（独立 profile / cookie / cache / 进程）。默认不跑；`mudra open` 才拉起。可并发多个。

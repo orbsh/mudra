@@ -30,7 +30,8 @@ async fn test_daemon(home: &std::path::Path) -> Arc<mudrad::daemon::Daemon> {
     let real = mudrad::runtime::Real {
         profiles_dir: home.join("profiles"),
         default_extensions: Vec::new(),
-        niri_socket: None,
+        // no compositor in a test process: the none-backend answers in words
+        wm: Box::new(mudrad::wm::NoWm),
         dev_mode: false,
     };
     // bare receiver, same shape as daemon::main (the nest plane is not

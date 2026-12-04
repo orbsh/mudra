@@ -786,7 +786,7 @@ pub async fn run() -> Result<(), String> {
     let real = crate::runtime::Real {
         profiles_dir: home.join("profiles"),
         default_extensions: vec![frontend.display().to_string()],
-        niri_socket: niri_socket(),
+        wm: crate::wm::detect(),
         // projection of the State DEV_MODE slot; the /dev verb keeps it
         // in sync after every switch (the store stays the fact source)
         dev_mode: store
@@ -849,20 +849,3 @@ pub async fn run() -> Result<(), String> {
     Ok(())
 }
 
-/// NIRI_SOCKET discovery: env wins, else scan /run/user/<uid>/niri*.sock
-/// (the agent-shell lesson: niri CLI needs the socket, real sessions
-/// export it but shells started outside the session do not).
-/// `#[allow(unsafe_code)]`: one read-only getuid(2); std exposes no uid getter.
-#[allow(unsafe_code)]
-fn niri_socket() -> Option<std::path::PathBuf> {
-    if let Some(s) = std::env::var_os("NIRI_SOCKET") {
-        return Some(std::path::PathBuf::from(s));
-    }
-    let uid = unsafe { libc::getuid() };
-    let dir = std::path::Path::new("/run/user").join(uid.to_string());
-    std::fs::read_dir(dir).ok()?
-        .flatten()
-        .map(|e| e.file_name().to_string_lossy().to_string())
-        .find(|n| n.starts_with("niri") && n.ends_with(".sock"))
-        .map(|n| std::path::Path::new("/run/user").join(uid.to_string()).join(n))
-}

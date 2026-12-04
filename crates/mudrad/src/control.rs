@@ -542,8 +542,8 @@ impl<'a, R: Runtime> Controller<'a, R> {
         Ok(json!({"pages": out}))
     }
 
-    /// POST /focus_page {page_id} — CDP activate + niri bring-forward.
-    /// A switch counts only when both happen (Python contract: niri
+    /// POST /focus_page {page_id} — CDP activate + WM bring-forward.
+    /// A switch counts only when both happen (Python contract: the WM
     /// failure must not block the CDP activate).
     pub fn focus_page(&mut self, body: &Value) -> Result<Value, String> {
         let page_id = body.get("page_id").and_then(Value::as_u64).unwrap_or(0);
@@ -1096,7 +1096,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
     /// port): ranked recall over the addressing text (url + title, one law
     /// in the store), then the first hit that is open in this ctx AND
     /// still live in CDP, then the exact same path as /focus_page (CDP
-    /// activate + niri bring-forward).
+    /// activate + WM bring-forward).
     pub fn focus(&mut self, body: &Value) -> Result<Value, String> {
         let query = body.get("query").and_then(Value::as_str).unwrap_or_default();
         if query.is_empty() {
@@ -1209,7 +1209,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
     /// existing /close_page path; move-here: focus the page window then
     /// move it to the ACTIVE workspace; swap: move the page window to the
     /// focused window's workspace and the focused window onto the page's.
-    /// niri's move-window-to-workspace acts on the focused window, so
+    /// Some WMs move the focused window rather than a named one, so
     /// every step focuses first (Python sequence, window resolution from
     /// one snapshot).
     pub fn page_action(&mut self, body: &Value) -> Result<Value, String> {
@@ -1231,39 +1231,39 @@ impl<'a, R: Runtime> Controller<'a, R> {
             .find(|(_, p)| p.closed_at == 0 && p.url == url)
             .map(|(_, p)| p)
             .ok_or(format!("no open page matching {url:?} in {ctx:?}"))?;
-        let snap = self.rt.niri_snapshot()?;
+        let snap = self.rt.wm().snapshot()?;
         let domain = mudra_store::url_site(&page.url);
+        // No first-window fallback here: moving the wrong window is worse than
+        // refusing, so this one wants a real title or domain match.
         let wid = snap
-            .windows
-            .iter()
-            .filter(|w| w["pid"].as_u64() == Some(inst.pid as u64))
+            .windows_of(inst.pid)
             .find(|w| {
-                let t = w["title"].as_str().unwrap_or_default();
-                (!page.title.is_empty() && t == page.title) || (!domain.is_empty() && t.contains(&domain))
+                (!page.title.is_empty() && w.title == page.title)
+                    || (!domain.is_empty() && w.title.contains(&domain))
             })
-            .and_then(|w| w["id"].as_u64())
-            .ok_or("no niri window matches that page (page not focused into its own window?)")?;
+            .map(|w| w.id)
+            .ok_or("no window matches that page (page not focused into its own window?)")?;
         match op {
             "move-here" => {
-                let target = snap.active_workspace_idx().ok_or("no focused workspace")?.to_string();
-                self.rt.niri_action(&["focus-window", "--id", &wid.to_string()])?;
-                self.rt.niri_action(&["move-window-to-workspace", &target])?;
+                let target = snap
+                    .active_workspace()
+                    .map(|w| w.reference.clone())
+                    .ok_or("no focused workspace")?;
+                self.rt.wm().move_to_workspace(wid, &target)?;
                 Ok(json!({"moved": url, "workspace": target}))
             }
             "swap" => {
-                let fwin = snap.focused_window().and_then(|w| w["id"].as_u64());
+                let fwin = snap.focused_window().map(|w| w.id);
                 let src = fwin
-                    .and_then(|f| snap.workspace_idx_of_window(f))
-                    .or_else(|| snap.active_workspace_idx())
-                    .ok_or("no focused workspace")?
-                    .to_string();
-                let psrc = snap.workspace_idx_of_window(wid);
-                self.rt.niri_action(&["focus-window", "--id", &wid.to_string()])?;
-                self.rt.niri_action(&["move-window-to-workspace", &src])?;
+                    .and_then(|f| snap.workspace_of(f))
+                    .or_else(|| snap.active_workspace())
+                    .map(|w| w.reference.clone())
+                    .ok_or("no focused workspace")?;
+                let psrc = snap.workspace_of(wid).map(|w| w.reference.clone());
+                self.rt.wm().move_to_workspace(wid, &src)?;
                 if let (Some(f), Some(p)) = (fwin, psrc)
                     && f != wid {
-                    self.rt.niri_action(&["focus-window", "--id", &f.to_string()])?;
-                    self.rt.niri_action(&["move-window-to-workspace", &p.to_string()])?;
+                    self.rt.wm().move_to_workspace(f, &p)?;
                 }
                 Ok(json!({"swapped": url}))
             }
@@ -1272,8 +1272,8 @@ impl<'a, R: Runtime> Controller<'a, R> {
     }
 
     /// POST /move {ctx, workspace} — every window of the ctx instance to
-    /// a workspace (cmd_move port: focus each then move; niri move acts
-    /// on the focused window).
+    /// a workspace (cmd_move port: one move per window; the focus-then-move
+    /// dance some WMs need lives in the backend, not here).
     pub fn move_ctx(&mut self, body: &Value) -> Result<Value, String> {
         let ctx = body.get("ctx").and_then(Value::as_str).filter(|c| !c.is_empty()).unwrap_or_default().to_string();
         let workspace = body.get("workspace").and_then(Value::as_str).unwrap_or_default().to_string();
@@ -1281,25 +1281,19 @@ impl<'a, R: Runtime> Controller<'a, R> {
             return Err("need workspace".into());
         }
         let (_, inst) = self.alive_instance_for(&ctx)?.ok_or(format!("ctx {ctx:?} not running"))?;
-        let snap = self.rt.niri_snapshot()?;
-        let wids: Vec<u64> = snap
-            .windows
-            .iter()
-            .filter(|w| w["pid"].as_u64() == Some(inst.pid as u64))
-            .filter_map(|w| w["id"].as_u64())
-            .collect();
+        let snap = self.rt.wm().snapshot()?;
+        let wids: Vec<u64> = snap.windows_of(inst.pid).map(|w| w.id).collect();
         if wids.is_empty() {
-            return Err(format!("no niri windows found for ctx {ctx:?}"));
+            return Err(format!("no windows found for ctx {ctx:?}"));
         }
         for wid in &wids {
-            self.rt.niri_action(&["focus-window", "--id", &wid.to_string()])?;
-            self.rt.niri_action(&["move-window-to-workspace", &workspace])?;
+            self.rt.wm().move_to_workspace(*wid, &workspace)?;
         }
         Ok(json!({"moved": wids.len(), "ctx": ctx, "workspace": workspace}))
     }
 
     /// POST /col {action, site?} — column-width memory (cmd_col port).
-    /// remember: focused niri window -> instance row -> matching live CDP
+    /// remember: focused window -> instance row -> matching live CDP
     /// page -> tile/output ratio snapped to a band -> SiteWidth row.
     /// show: remembered widths (site-ordered), optional substring filter.
     pub fn col(&mut self, body: &Value) -> Result<Value, String> {
@@ -1323,9 +1317,18 @@ impl<'a, R: Runtime> Controller<'a, R> {
         if action != "remember" {
             return Err(format!("unknown col action {action:?}"));
         }
-        let snap = self.rt.niri_snapshot()?;
+        let snap = self.rt.wm().snapshot()?;
         let win = snap.focused_window().ok_or("no focused window")?;
-        let pid = win["pid"].as_u64().ok_or("window has no pid")? as u32;
+        let pid = win.pid;
+        let title = win.title.clone();
+        // A WM without columns has no width to remember; say that instead of
+        // failing with whatever its CLI said.
+        let tile = win.width.ok_or_else(|| {
+            format!(
+                "this window manager ({}) has no window width to remember",
+                self.rt.wm().name()
+            )
+        })?;
         let mut inst = None;
         for k in all_keys(&self.store.instances).map_err(serr)? {
             if let Some(i) = self.store.instances.get_row(&k).map_err(serr)?
@@ -1337,23 +1340,17 @@ impl<'a, R: Runtime> Controller<'a, R> {
             }
         }
         let inst = inst.ok_or("focused window is not a running mudra instance")?;
-        let title = win["title"].as_str().unwrap_or_default();
         let page = self
             .rt
             .list_targets(inst.1.port as u16)?
             .into_iter()
-            .find(|t| t["title"].as_str() == Some(title))
+            .find(|t| t["title"].as_str() == Some(&title))
             .ok_or_else(|| format!("no CDP page matching focused window title {title:?}"))?;
         let url = page["url"].as_str().unwrap_or_default();
         let domain = mudra_store::url_site(url);
         if domain.is_empty() {
             return Err(format!("cannot derive domain from url {url:?}"));
         }
-        let tile = win["layout"]["tile_size"]
-            .as_array()
-            .and_then(|a| a.first())
-            .and_then(serde_json::Value::as_f64)
-            .ok_or("window has no layout.tile_size")?;
         let prop = tile / snap.output_width;
         let (band, frac) = snap_column_width(prop);
         let epoch = self.store.site_width_put(&domain, band).map_err(serr)?;
@@ -1449,7 +1446,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
     /// POST /tag_set {tag_id, on, page_id?} — single-edge assign/remove
     /// (mudra tag add/remove port; the panel's /set_tags replaces the
     /// whole set, this nudges one edge). Omitted page_id = the FOCUSED
-    /// page (_focused_page port: focused niri window -> instance by pid
+    /// page (_focused_page port: focused window -> instance by pid
     /// -> live CDP page by title -> row by target). Idempotent links stay
     /// silent on the epoch but answer honestly.
     pub fn tag_set(&mut self, body: &Value) -> Result<Value, String> {
@@ -1476,10 +1473,10 @@ impl<'a, R: Runtime> Controller<'a, R> {
                 (pk, p)
             }
             None => {
-                let snap = self.rt.niri_snapshot()?;
+                let snap = self.rt.wm().snapshot()?;
                 let win = snap.focused_window().ok_or("no focused window")?;
-                let pid = win["pid"].as_u64().ok_or("window has no pid")? as u32;
-                let title = win["title"].as_str().unwrap_or_default().to_string();
+                let pid = win.pid;
+                let title = win.title.clone();
                 let mut inst = None;
                 for k in all_keys(&self.store.instances).map_err(serr)? {
                     if let Some(i) = self.store.instances.get_row(&k).map_err(serr)?
@@ -1532,7 +1529,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
 
     /// POST /panel {action} — the console window lifecycle (ui.launch
     /// port; the orchestration lives backend-side so the CLI stays a
-    /// pure forwarder). focus: niri-focus the existing panel window when
+    /// pure forwarder). focus: raise the existing panel window when
     /// one is up (identified by process cmdline, never title — the
     /// Python rule), spawn a fresh one otherwise. spawn: force a new
     /// window. status: is a panel window up right now (live cmdline
@@ -1540,11 +1537,11 @@ impl<'a, R: Runtime> Controller<'a, R> {
     pub fn panel(&mut self, body: &Value) -> Result<Value, String> {
         match body.get("action").and_then(Value::as_str).unwrap_or("focus") {
             "status" => {
-                let snap = self.rt.niri_snapshot()?;
+                let snap = self.rt.wm().snapshot()?;
                 let up = snap
                     .windows
                     .iter()
-                    .any(|w| w["pid"].as_u64().is_some_and(|p| crate::spawn::cmdline_has(p, "panel-profile")));
+                    .any(|w| crate::spawn::cmdline_has(u64::from(w.pid), "panel-profile"));
                 Ok(json!({"running": up}))
             }
             "spawn" => {
@@ -1555,16 +1552,15 @@ impl<'a, R: Runtime> Controller<'a, R> {
                 Ok(json!({"spawned": pid}))
             }
             "focus" => {
-                let snap = self.rt.niri_snapshot()?;
+                let snap = self.rt.wm().snapshot()?;
                 let wid = snap
                     .windows
                     .iter()
-                    .filter(|w| w["pid"].as_u64().is_some_and(|p| crate::spawn::cmdline_has(p, "panel-profile")))
-                    .filter_map(|w| w["id"].as_u64())
-                    .next();
+                    .find(|w| crate::spawn::cmdline_has(u64::from(w.pid), "panel-profile"))
+                    .map(|w| w.id);
                 match wid {
                     Some(w) => {
-                        self.rt.niri_action(&["focus-window", "--id", &w.to_string()])?;
+                        self.rt.wm().focus(w)?;
                         Ok(json!({"focused": w}))
                     }
                     // ui.launch parity: no window up -> one spawn starts

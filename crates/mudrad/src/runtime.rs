@@ -11,7 +11,6 @@
 //! or record calls without a runtime.
 
 use std::io::{Read, Write};
-use std::process::Command;
 use std::time::Duration;
 
 /// Blocking GET of a local devtools endpoint, raw body as text. The
@@ -108,7 +107,7 @@ pub trait Runtime {
     fn target_exists(&mut self, port: u16, target_id: &str) -> bool;
     /// SIGTERM the instance process (close_ctx; watcher teardown follows).
     fn kill(&mut self, pid: u32) -> Result<(), String>;
-    /// Bring the instance's window to the front (niri; failure must not
+    /// Bring the instance's window to the front (WM backend; failure must not
     /// block the CDP activate — Python contract: best effort).
     fn focus_window(&mut self, pid: u32, title: &str, url: &str);
     /// Apply a remembered site width when the new window lands (spawn
@@ -126,12 +125,11 @@ pub trait Runtime {
     fn notify(&mut self, epoch: u64);
     /// Live page targets of an instance (CDP /json, type=page rows).
     fn list_targets(&mut self, port: u16) -> Result<Vec<serde_json::Value>, String>;
-    /// One niri read pass: windows (id, pid, title, is_focused,
-    /// workspace_id, layout.tile_size), workspaces (idx, id,
-    /// is_focused), and the focused output logical width. The col/page
-    /// verbs resolve geometry from this snapshot; Err when niri
-    /// refuses — those verbs cannot guess.
-    fn niri_snapshot(&mut self) -> Result<NiriSnapshot, String>;
+    /// The window-manager seam (see `wm`): windows, workspaces and widths in
+    /// neutral terms, with the backend detected at startup. `Err` when no
+    /// compositor backend is available or it refuses — the window verbs cannot
+    /// guess, but nothing else in the daemon asks.
+    fn wm(&mut self) -> &mut dyn crate::wm::Wm;
     /// Keep the seam's dev-mode projection in sync after a /dev switch
     /// (the store slot stays the fact source; the daemon reads it at
     /// boot, the verb updates the live copy).
@@ -142,10 +140,7 @@ pub trait Runtime {
     /// no PDEATHSIG (the window outlives daemon restarts — Python
     /// ui.launch parity). Returns the child pid.
     fn launch_panel(&mut self) -> Result<u32, String>;
-    /// `niri msg action ...` passthrough for the window verbs. niri's
-    /// move/center actions operate on the FOCUSED window, so callers
-    /// focus first (the Python wm sequence: focus_window then move).
-    fn niri_action(&mut self, args: &[&str]) -> Result<(), String>;
+
     /// Screenshot a live target via page-level CDP (port of
     /// ctl.screenshot): returns the base64 PNG data URL, or Ok(None)
     /// when the capture is unavailable (page gone, no url). The Python
@@ -165,48 +160,13 @@ pub trait Runtime {
     ) -> Result<Option<String>, String>;
 }
 
-/// One niri read pass (see `Runtime::niri_snapshot`).
-#[derive(Clone, Debug, Default)]
-pub struct NiriSnapshot {
-    pub windows: Vec<serde_json::Value>,
-    pub workspaces: Vec<serde_json::Value>,
-    pub output_width: f64,
-}
-
-impl NiriSnapshot {
-    pub fn focused_window(&self) -> Option<&serde_json::Value> {
-        self.windows.iter().find(|w| w["is_focused"].as_bool() == Some(true))
-    }
-    /// idx of the workspace a window sits on (windows carry an internal
-    /// workspace_id; move refs are idx-or-name — resolve via the
-    /// workspaces list, which pairs both).
-    pub fn workspace_idx_of_window(&self, wid: u64) -> Option<u64> {
-        let wsid = self
-            .windows
-            .iter()
-            .find(|w| w["id"].as_u64() == Some(wid))?
-            .get("workspace_id")
-            .and_then(serde_json::Value::as_u64)?;
-        self.workspaces
-            .iter()
-            .find(|w| w["id"].as_u64() == Some(wsid))
-            .and_then(|w| w["idx"].as_u64())
-    }
-    /// The active workspace's move ref (Python's active_workspace).
-    pub fn active_workspace_idx(&self) -> Option<u64> {
-        self.workspaces
-            .iter()
-            .find(|w| w["is_focused"].as_bool() == Some(true))
-            .and_then(|w| w["idx"].as_u64())
-    }
-}
-
 /// The machine-facing runtime: chromium spawn (PDEATHSIG-detached),
-/// devtools HTTP verbs, `niri msg` for window management.
+/// devtools HTTP verbs, the `wm` seam for window management.
 pub struct Real {
     pub profiles_dir: std::path::PathBuf,
     pub default_extensions: Vec<String>,
-    pub niri_socket: Option<std::path::PathBuf>,
+    /// detected once at startup (niri today; the none-backend answers in words)
+    pub wm: Box<dyn crate::wm::Wm>,
     /// extension dev mode (State slot): clear the five chromium cache
     /// points before every spawn so source edits land on the next cold
     /// start (Python parity: dev_mode gates clear_extension_caches).
@@ -214,20 +174,6 @@ pub struct Real {
 }
 
 impl Real {
-    fn niri(&self, args: &[&str]) -> std::io::Result<std::process::Output> {
-        // the CLI subcommand is `msg` (Python: ["niri","msg"]+args) —
-        // `niri -j windows` is NOT a thing; every call silently failed
-        // until the live-fire panel verb surfaced it (best-effort `let _`
-        // swallowed all of it in focus_window/apply_site_width)
-        let mut cmd = Command::new("niri");
-        cmd.arg("msg");
-        cmd.args(args);
-        if let Some(sock) = &self.niri_socket {
-            cmd.env("NIRI_SOCKET", sock);
-        }
-        cmd.output()
-    }
-
     fn launch(&self, ctx: &str, url: &str, port: Option<u16>, proxy: Option<&str>, extensions: Option<&str>) -> Result<u32, String> {
         let profile = self.profiles_dir.join(ctx);
         // The extension's script caches are per-profile, so a source edit
@@ -361,38 +307,37 @@ impl Runtime for Real {
     }
 
     fn focus_window(&mut self, pid: u32, title: &str, url: &str) {
-        // niri: find the instance's windows; prefer title/domain match,
-        // fall back to the first (the Python _focus_instance_window rule).
-        let Ok(out) = self.niri(&["-j", "windows"]) else { return };
-        let Ok(ws) = serde_json::from_str::<Vec<serde_json::Value>>(&String::from_utf8_lossy(&out.stdout)) else { return };
-        let domain = url.split("//").nth(1).map(|r| r.split('/').next().unwrap_or("").to_string()).unwrap_or_default();
-        let mine: Vec<&serde_json::Value> = ws.iter().filter(|w| w["pid"].as_u64() == Some(pid as u64)).collect();
-        let pick = mine.iter()
-            .find(|w| (!title.is_empty() && w["title"].as_str() == Some(title)) || (!domain.is_empty() && w["title"].as_str().is_some_and(|t| t.contains(&domain))))
-            .or_else(|| mine.first())
-            .copied();
-        if let Some(w) = pick
-            && let Some(id) = w["id"].as_u64()
-        {
-            let _ = self.niri(&["action", "focus-window", "--id", &id.to_string()]);
+        // Best effort, and backend-agnostic: no backend, no window, or a WM
+        // that refuses all read the same from here — the CDP activate has
+        // already happened, this is only the raise.
+        let domain = url
+            .split("//")
+            .nth(1)
+            .map(|r| r.split('/').next().unwrap_or("").to_string())
+            .unwrap_or_default();
+        let Ok(snap) = self.wm.snapshot() else { return };
+        if let Some(win) = snap.page_window(pid, title, &domain).map(|w| w.id) {
+            let _ = self.wm.focus(win);
         }
     }
 
     fn apply_site_width(&mut self, pid: u32, proportion: f64) {
-        let pct = (proportion * 100.0).clamp(1.0, 99.0).round() as u32;
-        let target = format!("{pct}%");
-        // Wait for the new window to take focus (new windows grab focus),
-        // then set its column width — same 30x100ms budget as Python.
+        // Wait for the new window to take focus (new windows grab focus), then
+        // set its width — same 30x100ms budget as Python. On a WM with no width
+        // concept nothing happens, which is the honest outcome; the old code
+        // set the width of whoever happened to be focused, right window or not.
+        let mut target = None;
         for _ in 0..30 {
-            if let Ok(out) = self.niri(&["-j", "windows"])
-                && let Ok(ws) = serde_json::from_str::<Vec<serde_json::Value>>(&String::from_utf8_lossy(&out.stdout))
-                && ws.iter().any(|w| w["pid"].as_u64() == Some(pid as u64) && w["is_focused"].as_bool() == Some(true))
-            {
+            let Ok(snap) = self.wm.snapshot() else { break };
+            if let Some(win) = snap.windows_of(pid).find(|w| w.focused) {
+                target = Some(win.id);
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
-        let _ = self.niri(&["action", "set-column-width", &target]);
+        if let Some(win) = target {
+            let _ = self.wm.set_width(win, proportion);
+        }
     }
 
     fn notify(&mut self, _epoch: u64) {
@@ -449,27 +394,6 @@ impl Runtime for Real {
             .unwrap_or_default())
     }
 
-    fn niri_snapshot(&mut self) -> Result<NiriSnapshot, String> {
-        let read = |args: &[&str]| -> Result<serde_json::Value, String> {
-            let out = self.niri(args).map_err(|e| format!("niri {args:?}: {e}"))?;
-            if !out.status.success() {
-                return Err(format!("niri {args:?}: {}", String::from_utf8_lossy(&out.stderr).trim()));
-            }
-            serde_json::from_slice(&out.stdout).map_err(|e| format!("niri {args:?} json: {e}"))
-        };
-        let windows = read(&["-j", "windows"])?;
-        let workspaces = read(&["-j", "workspaces"])?;
-        let output = read(&["-j", "focused-output"])?;
-        let width = output["logical"]["width"]
-            .as_f64()
-            .ok_or("focused-output has no logical.width")?;
-        Ok(NiriSnapshot {
-            windows: windows.as_array().cloned().unwrap_or_default(),
-            workspaces: workspaces.as_array().cloned().unwrap_or_default(),
-            output_width: width,
-        })
-    }
-
     fn set_dev_mode(&mut self, on: bool) {
         self.dev_mode = on;
     }
@@ -514,14 +438,8 @@ impl Runtime for Real {
         crate::spawn::spawn_detached_session(&mut cmd).map_err(|e| format!("panel spawn: {e}"))
     }
 
-    fn niri_action(&mut self, args: &[&str]) -> Result<(), String> {
-        let cmd: Vec<&str> = std::iter::once("action").chain(args.iter().copied()).collect();
-        let out = self.niri(&cmd).map_err(|e| format!("niri action: {e}"))?;
-        if out.status.success() {
-            Ok(())
-        } else {
-            Err(format!("niri action: {}", String::from_utf8_lossy(&out.stderr).trim()))
-        }
+    fn wm(&mut self) -> &mut dyn crate::wm::Wm {
+        self.wm.as_mut()
     }
 }
 

@@ -26,8 +26,39 @@ enum Call {
     Notify(u64),
     Shot { port: u16, target: String },
     Page { port: u16, target: String, method: String },
-    Niri(Vec<String>),
+    Wm(String),
     Panel,
+}
+
+/// The fake is also its own window-manager backend: a test that wants different
+/// WM behaviour (refuses a move, has no columns) overrides the method instead of
+/// reaching for a compositor.
+impl mudrad::wm::Wm for Fake {
+    fn name(&self) -> &'static str {
+        "fake"
+    }
+    fn capabilities(&self) -> &'static [mudrad::wm::Capability] {
+        &[
+            mudrad::wm::Capability::Windows,
+            mudrad::wm::Capability::Workspaces,
+            mudrad::wm::Capability::Width,
+        ]
+    }
+    fn snapshot(&mut self) -> Result<mudrad::wm::WmSnapshot, String> {
+        Ok(self.snapshot.clone())
+    }
+    fn focus(&mut self, win: mudrad::wm::WmId) -> Result<(), String> {
+        self.calls.push(Call::Wm(format!("focus {win}")));
+        Ok(())
+    }
+    fn move_to_workspace(&mut self, win: mudrad::wm::WmId, workspace: &str) -> Result<(), String> {
+        self.calls.push(Call::Wm(format!("move {win} -> {workspace}")));
+        Ok(())
+    }
+    fn set_width(&mut self, win: mudrad::wm::WmId, proportion: f64) -> Result<(), String> {
+        self.calls.push(Call::Wm(format!("width {win} {proportion}")));
+        Ok(())
+    }
 }
 
 struct Fake {
@@ -42,8 +73,8 @@ struct Fake {
     /// page_command answers: (method -> result JSON); missing = Ok(None)
     /// (target not live), matching the seam's "no page" contract.
     page_answers: std::collections::HashMap<String, serde_json::Value>,
-    /// the niri snapshot the fake serves (default: empty windows).
-    snapshot: mudrad::runtime::NiriSnapshot,
+    /// the window-manager snapshot the fake serves (default: empty windows).
+    snapshot: mudrad::wm::WmSnapshot,
     /// /json rows list_targets answers.
     targets: Vec<serde_json::Value>,
     dev: bool,
@@ -60,7 +91,7 @@ impl Fake {
             next_pid: std::process::id(),
             shot_answer: None,
             page_answers: std::collections::HashMap::new(),
-            snapshot: mudrad::runtime::NiriSnapshot::default(),
+            snapshot: mudrad::wm::WmSnapshot::default(),
             targets: Vec::new(),
             dev: false,
             panel_pids: 0,
@@ -122,12 +153,8 @@ impl Runtime for Fake {
         let _ = port;
         Ok(self.targets.clone())
     }
-    fn niri_snapshot(&mut self) -> Result<mudrad::runtime::NiriSnapshot, String> {
-        Ok(self.snapshot.clone())
-    }
-    fn niri_action(&mut self, args: &[&str]) -> Result<(), String> {
-        self.calls.push(Call::Niri(args.iter().map(ToString::to_string).collect()));
-        Ok(())
+    fn wm(&mut self) -> &mut dyn mudrad::wm::Wm {
+        self
     }
     fn set_dev_mode(&mut self, on: bool) {
         self.dev = on;
@@ -865,10 +892,20 @@ fn col_remember_snaps_and_show_lists_bands() {
     let mut h = Harness::new();
     let _k = seeded(&mut h);
     let pid = std::process::id();
-    h.rt.snapshot = mudrad::runtime::NiriSnapshot {
-        windows: vec![json!({"id": 7, "pid": pid, "title": "Alpha", "is_focused": true,
-            "workspace_id": 1, "layout": {"tile_size": [500, 800]}})],
-        workspaces: vec![json!({"idx": 1, "id": 1, "is_focused": true})],
+    h.rt.snapshot = mudrad::wm::WmSnapshot {
+        windows: vec![mudrad::wm::WmWindow {
+            id: 7,
+            pid,
+            title: "Alpha".into(),
+            workspace: Some(1),
+            focused: true,
+            width: Some(500.0),
+        }],
+        workspaces: vec![mudrad::wm::WmWorkspace {
+            id: 1,
+            reference: "1".into(),
+            focused: true,
+        }],
         output_width: 1000.0,
     };
     h.rt.targets = vec![json!({"id": "T1", "title": "Alpha", "url": "https://a.test/page"})];
@@ -1005,7 +1042,14 @@ fn panel_focus_raises_the_existing_window_instead_of_spawning() {
         .arg("--user-data-dir=/tmp/mudra-test/panel-profile")
         .spawn()
         .unwrap();
-    h.rt.snapshot.windows = vec![json!({"id": 42, "pid": child.id(), "app_id": "chrome-x"})];
+    h.rt.snapshot.windows = vec![mudrad::wm::WmWindow {
+        id: 42,
+        pid: child.id(),
+        title: "console".into(),
+        workspace: None,
+        focused: false,
+        width: None,
+    }];
 
     // /proc lags a beat behind spawn (and the suite runs tests in parallel):
     // poll the verb instead of racing the child's argv to appear.
@@ -1029,7 +1073,7 @@ fn panel_focus_raises_the_existing_window_instead_of_spawning() {
     assert!(!calls.contains(&Call::Panel), "a second panel was spawned: {calls:?}");
     assert_eq!(
         calls,
-        vec![Call::Niri(vec!["focus-window".into(), "--id".into(), "42".into()])]
+        vec![Call::Wm("focus 42".into())]
     );
 }
 

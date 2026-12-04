@@ -149,6 +149,23 @@ acceptance criteria: **`docs/SCHEMA.md`** (Chinese twin: `docs/SCHEMA.zh-CN.md`)
   not a page open); the refresh branch emits `page_open` only when the URL actually
   changed — a title-only change is metadata, not an event.
 
+## The window-manager seam
+
+Window management (raise, move to a workspace, remember a width) goes through
+`wm.rs`, in neutral terms: a window is an id + pid + title + workspace + width,
+whatever the compositor calls them. **niri is the only backend today**, detected
+at startup (`NIRI_SOCKET`, else a scan of `/run/user/*/niri*.sock`); with no
+backend detected every window verb answers in words and the rest of the daemon
+is unaffected — spawn, CDP, the extension plane and the store never ask the WM
+anything, which is why a Hyprland box can browse today minus the window verbs.
+
+A WM that cannot do something says so as a capability, not as an error: with no
+columns there is no width to remember, and `/col remember` says that instead of
+failing inside a CLI it never had. Hyprland (its scroll mode is what would make
+one-window-per-page behave) and Windows (a separate platform layer: PDEATHSIG,
+`/proc`, `flock`, paths) are deliberately not wired; the seam is what they plug
+into.
+
 ## Instances, isolation & workspaces
 
 - One instance per isolated tag dimension (own profile / cookie jar / cache / process).
