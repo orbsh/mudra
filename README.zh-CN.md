@@ -98,7 +98,13 @@ mudra ui                          # web 控制台
 
 窗口管理（抬升、移到 workspace、记住宽度）走 `wm.rs`，用中性词汇：一个窗口就是 id + pid + 标题 + 所在 workspace + 宽度，不关心合成器怎么叫它们。**目前只有 niri 一个后端**，启动时探测（`NIRI_SOCKET`，否则扫 `/run/user/*/niri*.sock`）；探测不到时每个窗口动词都用人话回答，daemon 其余部分不受影响——spawn、CDP、扩展面、store 从不问 WM 任何事，所以 Hyprland 上今天就能浏览，只是没有那几个窗口动词。
 
-做不到的事是**能力**，不是错误：没有列就没有宽度可记，`/col remember` 会直接这么说，而不是在一个根本不存在的 CLI 里失败。Hyprland（它的卷轴模式才能让一页一窗这个形态站得住）与 Windows（另一层平台工作：PDEATHSIG、`/proc`、`flock`、路径）都刻意没接；接缝就是它们插进来的地方。
+做不到的事是**能力**，不是错误：没有列就没有宽度可记，`/col remember` 会直接这么说，而不是在一个根本不存在的 CLI 里失败。Hyprland（它的卷轴模式才能让一页一窗这个形态站得住）刻意没接；接缝就是它插进来的地方。
+
+## 操作系统接缝
+
+再下一层是 `os.rs`，同一个形状：一个 trait 收住真正因 OS 而异的东西——启动一个随 daemon 死的子进程（`PR_SET_PDEATHSIG`）、分辨僵尸与活进程（Windows 根本没有僵尸）、读进程命令行、按 pid 终止、拿单实例锁（`flock` vs `LockFileEx`）、数据与配置目录、浏览器可执行文件、停机信号（SIGTERM vs 关控制台）。**只有 Linux 一个实现**；其余平台由 `Unsupported` 用人话回答，daemon 照样能起来。
+
+接缝之上不再出现任何系统调用名：`spawn::pid_alive`、`spawn::cmdline_has`、`daemon::acquire_lock`、`config::user_config_path` 现在都是薄委托，所以加一个 `windows` 模块不用改任何调用点。它需要：Job Object + `KILL_ON_JOB_CLOSE` 代替死亡信号、`TerminateProcess`、基于句柄的存活判断、WMI 读命令行、`LockFileEx`、`%LOCALAPPDATA%`/`%APPDATA%`、`chrome.exe` 发现——外加一条**不归这层管**的浏览器侧前提：品牌版 Chrome 已废弃 `--load-extension`，键位扩展在那儿要用 Chromium 或 Edge。
 
 ## 实例、隔离与 workspace
 

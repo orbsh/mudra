@@ -9,6 +9,10 @@
 //! - `wm`       — the window-manager seam: windows/workspaces/width in neutral
 //!   terms, niri as the one backend, detected at startup; with no backend the
 //!   window verbs answer in words and browsing is untouched
+//! - `os`       — the operating-system seam: process control (death signal,
+//!   /proc liveness, cmdline), singleton lock, session env, data/config dirs,
+//!   browser binary. Linux is the one implementation; `Unsupported` answers the
+//!   rest in words, and a Windows module plugs in at `platform()`
 //! - `spawn`    — chromium launch: PDEATHSIG, SingletonLock recovery,
 //!   WAYLAND env injection, 5 extension cache points, dev_mode
 //! - `cdp`      — CDP over WS: single-reader routing, /json* framed GETs
@@ -31,6 +35,7 @@
 // crate's own test build; `tests/` crates set the same line at their own root.
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unwrap_in_result, clippy::panic_in_result_fn))]
 pub mod cdp;
+pub mod os;
 pub mod wm;
 pub mod config;
 pub mod control;

@@ -251,8 +251,7 @@ pub fn load(
 /// The user layer path, `~/.config/mudra/config.kdl` (Python `USER_PATH`
 /// — literal home/.config, no XDG override, same as the Python tree).
 pub fn user_config_path() -> Option<std::path::PathBuf> {
-    std::env::var_os("HOME")
-        .map(|h| std::path::PathBuf::from(h).join(".config/mudra/config.kdl"))
+    crate::os::platform().config_dir().map(|d| d.join("config.kdl"))
 }
 
 /// The machine layer, `~/.config/mudra/local.kdl`, folded in after the user
@@ -260,8 +259,7 @@ pub fn user_config_path() -> Option<std::path::PathBuf> {
 /// committed: the deployed tree is a git worktree, so anything written into
 /// `config.kdl` there shows up as a repository edit. Git-ignored by name.
 pub fn local_config_path() -> Option<std::path::PathBuf> {
-    std::env::var_os("HOME")
-        .map(|h| std::path::PathBuf::from(h).join(".config/mudra/local.kdl"))
+    crate::os::platform().config_dir().map(|d| d.join("local.kdl"))
 }
 
 /// Resolve a launch-only setting from the three layers, last one wins.

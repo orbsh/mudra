@@ -21,7 +21,6 @@
 //!   (ping 15s / timeout 10s).
 
 use std::collections::HashMap;
-use std::os::fd::AsRawFd;
 use std::sync::Arc;
 
 use futures_util::{SinkExt, StreamExt};
@@ -107,32 +106,18 @@ impl Daemon {
     }
 }
 
-/// The flock singleton (port of `_acquire_lock`): LOCK_EX|LOCK_NB on
-/// `<home>/mudrad.lock`; the returned handle keeps the lock alive for
-/// the process lifetime (dropping it releases the lock).
-///
-/// `#[allow(unsafe_code)]` rationale: flock(2) — std exposes no
-/// advisory-lock wrapper.
-#[allow(unsafe_code)]
+/// The singleton lock (port of `_acquire_lock`): an exclusive, non-blocking
+/// lock on `<home>/mudrad.lock`; the returned handle keeps it for the process
+/// lifetime (dropping it releases the lock). `flock` on Linux, `LockFileEx` on
+/// Windows — behind `os::Os::lock_singleton`.
 pub fn acquire_lock(dir: &std::path::Path) -> Result<std::fs::File, String> {
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let file = std::fs::File::options()
-        .create(true)
-        .write(true)
-        .truncate(true) // lock file is a name-only artifact (same as Python's open("w"))
-        .open(dir.join("mudrad.lock"))
-        .map_err(|e| e.to_string())?;
-    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-    if rc != 0 {
-        return Err("another daemon is already running".into());
-    }
-    Ok(file)
+    crate::os::platform().lock_singleton(dir)
 }
 
 /// Boot check before ANY spawn: the Wayland session env. Missing vars
 /// spawned zombie chromium with stderr swallowed; surface them at boot.
 pub fn startup_env_gaps() -> Vec<&'static str> {
-    spawn::session_env_missing(|k| std::env::var(k).ok())
+    crate::os::platform().session_env_gaps()
 }
 
 // ================= control HTTP server =================
@@ -840,9 +825,7 @@ pub async fn run() -> Result<(), String> {
     { let d2 = Arc::clone(&d); tokio::spawn(async move { crate::host::supervise(d2).await }); }
 
     eprintln!("[mudrad] started");
-    let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-        .map_err(|e| format!("signal handler: {e}"))?;
-    sigterm.recv().await;
+    crate::os::platform().shutdown_signal().await;
     let store = d.store.lock().await;
     let _ = store.persist();
     eprintln!("[mudrad] persisted, bye");

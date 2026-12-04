@@ -294,16 +294,11 @@ impl Runtime for Real {
     }
 
     fn kill(&mut self, pid: u32) -> Result<(), String> {
-        // #[allow(unsafe_code)] rationale: bare kill(2) — the process was
-        // spawned detached on purpose (the daemon must not reap it), so
-        // std offers no handle; signalling by pid is the contract.
-        #[allow(unsafe_code)]
-        let rc = unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
-        if rc == 0 {
-            Ok(())
-        } else {
-            Err(format!("kill {pid}: {}", std::io::Error::last_os_error()))
-        }
+        // The instance was spawned detached on purpose (the daemon must not
+        // reap it), so there is no handle to signal — the OS seam does it by pid.
+        crate::os::platform()
+            .terminate(pid)
+            .map_err(|e| format!("kill {pid}: {e}"))
     }
 
     fn focus_window(&mut self, pid: u32, title: &str, url: &str) {

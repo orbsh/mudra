@@ -4,7 +4,7 @@
 //! Blood-lesson inventory carried from the Python tree (PLAN §11 R1
 //! deliverable; each maps to a test in `tests/spawn_test.rs`):
 //!
-//! - zombie pid: liveness must read `/proc/<pid>/stat` state after the
+//! - zombie pid: liveness reads process state (see `os`: `/proc/<pid>/stat`),
 //!   (space-containing) comm field — `kill(pid, 0)` succeeds for zombies
 //!   and would make /open join a dead instance.
 //! - SingletonLock: a stale lock pointing at a dead pid makes a new
@@ -18,7 +18,6 @@
 //!   daemon never leaves orphans holding profile singletons.
 
 use std::io;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 
 /// The cache points chromium keeps for `--load-extension` source dirs
@@ -50,24 +49,10 @@ pub const EXTENSION_SCRIPT_CACHE_POINTS: [&str; 5] = [
     "Default/Extension Rules",
 ];
 
-/// Session env chromium needs on this desktop (niri/Wayland). Missing any
-/// of these is the known cause of zombie-on-launch.
-pub const SESSION_ENV: [&str; 4] = [
-    "WAYLAND_DISPLAY",
-    "DISPLAY",
-    "XDG_RUNTIME_DIR",
-    "DBUS_SESSION_BUS_ADDRESS",
-];
-
-/// Session-env diagnostic as a pure lookup so it stays unit-testable
-/// (callers pass `|k| std::env::var(k).ok()`). Returns the missing names.
-pub fn session_env_missing(lookup: impl Fn(&str) -> Option<String>) -> Vec<&'static str> {
-    SESSION_ENV
-        .iter()
-        .filter(|k| lookup(k).is_none())
-        .copied()
-        .collect()
-}
+// The desktop-session probe is the Linux backend's business (see `os.rs`);
+// re-exported here because this is where callers and tests have always found it.
+#[cfg(target_os = "linux")]
+pub use crate::os::{SESSION_ENV, session_env_missing};
 
 /// First bindable loopback port in `[start, start+span)`.
 /// (The pkill self-match lesson has no Rust analogue: ports are probed by
@@ -113,21 +98,12 @@ fn expand_bare_host(input: &str) -> String {
     }
 }
 
-/// `/proc`-backed liveness. A zombie (exited, unreaped child of mudrad) is
-/// DEAD: its pid answers `kill(pid, 0)` but the instance is gone — exactly
-/// the false positive that made /open join dead instances in Python.
+/// Liveness through the OS seam: a zombie (exited, unreaped child of mudrad)
+/// counts as dead — its pid still answers `kill(pid, 0)`, the instance does not.
+/// An OS that cannot tell (`None`) reads as gone, the conservative answer for a
+/// lock file.
 pub fn pid_alive(pid: u32) -> bool {
-    match std::fs::read(format!("/proc/{pid}/stat")) {
-        Ok(stat) => {
-            // `comm` is parenthesized and may contain spaces or ')'; the
-            // state field is the first token after the LAST ')'.
-            match stat.rsplit(|b| *b == b')').next() {
-                Some(rest) if rest.len() > 2 => rest[1] != b'Z', // skip space, read state
-                _ => false,
-            }
-        }
-        Err(_) => false,
-    }
+    crate::os::platform().pid_alive(pid).unwrap_or(false)
 }
 
 /// The dead pid behind a profile's `SingletonLock`, if any. The link
@@ -225,7 +201,7 @@ pub fn build_command(
     extensions: Option<&[String]>,
     default_extensions: &[String],
 ) -> std::process::Command {
-    let mut cmd = std::process::Command::new("chromium");
+    let mut cmd = std::process::Command::new(crate::os::platform().browser());
     let mut args = base_args(app_url, profile_dir);
     if let Some(port) = debug_port {
         args.push(format!("--remote-debugging-port={port}"));
@@ -261,29 +237,13 @@ fn log_spawn(pid: u32, cmd: &std::process::Command) {
     eprintln!("[mudrad] spawn {pid}: chromium {}", args.join(" "));
 }
 
-/// Detach a launch from the daemon's lifecycle while keeping it waitable:
-/// PR_SET_PDEATHSIG(SIGTERM) + setsid in the child between fork and exec.
-/// Returns the child pid.
-///
-/// `#[allow(unsafe_code)]` rationale: `pre_exec` is an `unsafe fn` by
-/// contract (runs after fork in a threaded process); the closure body is
-/// limited to async-signal-safe `prctl`/`setsid` calls.
-#[allow(unsafe_code)]
+/// Detach a launch from the daemon's lifecycle while keeping it waitable: the
+/// child is set to die with the daemon where the OS can express it (Linux:
+/// `PR_SET_PDEATHSIG(SIGTERM)` + `setsid`, in the fork window).
 pub fn spawn_detached(cmd: &mut std::process::Command) -> io::Result<u32> {
-    let child = unsafe {
-        cmd.pre_exec(|| {
-            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) != 0 {
-                return Err(io::Error::last_os_error());
-            }
-            if libc::setsid() == -1 {
-                return Err(io::Error::last_os_error());
-            }
-            Ok(())
-        })
-        .spawn()?
-    };
-    log_spawn(child.id(), cmd);
-    Ok(child.id())
+    let pid = crate::os::platform().spawn_detached(cmd)?;
+    log_spawn(pid, cmd);
+    Ok(pid)
 }
 
 /// True when the process's /proc cmdline contains `needle` (panel window
@@ -297,46 +257,27 @@ pub fn cmdline_has(pid: u64, needle: &str) -> bool {
     if n.is_empty() {
         return false;
     }
-    std::fs::read(format!("/proc/{pid}/cmdline"))
-        .map(|raw| {
+    crate::os::platform()
+        .cmdline(pid as u32)
+        .is_some_and(|raw| {
             raw.split(|b| *b == 0)
                 .any(|arg| arg.windows(n.len()).any(|w| w == n))
         })
-        .unwrap_or(false)
 }
 
-/// Detach WITHOUT PDEATHSIG: the panel window must outlive daemon
-/// restarts (Python ui.launch used start_new_session only).
-/// `#[allow(unsafe_code)]`: same fork-window prctl/setsid contract as
-/// spawn_detached, minus the death signal.
-#[allow(unsafe_code)]
+/// Detach WITHOUT the death signal: the panel window must outlive daemon
+/// restarts (only the session split, not the lifetime tie).
 pub fn spawn_detached_session(cmd: &mut std::process::Command) -> io::Result<u32> {
-    let child = unsafe {
-        cmd.pre_exec(|| {
-            if libc::setsid() == -1 {
-                return Err(io::Error::last_os_error());
-            }
-            Ok(())
-        })
-        .spawn()?
-    };
-    log_spawn(child.id(), cmd);
-    Ok(child.id())
+    let pid = crate::os::platform().spawn_detached_session(cmd)?;
+    log_spawn(pid, cmd);
+    Ok(pid)
 }
 
-/// Data directory layout: `MUDRA_HOME` overrides (tests), else
-/// `~/.local/share/mudra` — same root the fjall store and profiles live under.
-///
-/// Fallible because the fallback IS the environment: a session with neither
-/// variable set has no data directory to name, and inventing one (cwd-relative,
-/// /tmp) would scatter state instead of reporting the gap.
+/// Data directory: `MUDRA_HOME` override, else the platform's root
+/// (`~/.local/share/mudra` on Linux). See `os::Os::data_dir` for why this is
+/// fallible rather than invented.
 pub fn mudra_home() -> Result<PathBuf, String> {
-    if let Some(v) = std::env::var_os("MUDRA_HOME") {
-        return Ok(PathBuf::from(v));
-    }
-    let home = std::env::var_os("HOME")
-        .ok_or_else(|| "neither MUDRA_HOME nor HOME is set: no data directory".to_string())?;
-    Ok(PathBuf::from(home).join(".local/share/mudra"))
+    crate::os::platform().data_dir()
 }
 
 pub fn profile_dir(name: &str) -> Result<PathBuf, String> {

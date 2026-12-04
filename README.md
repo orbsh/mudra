@@ -162,9 +162,27 @@ anything, which is why a Hyprland box can browse today minus the window verbs.
 A WM that cannot do something says so as a capability, not as an error: with no
 columns there is no width to remember, and `/col remember` says that instead of
 failing inside a CLI it never had. Hyprland (its scroll mode is what would make
-one-window-per-page behave) and Windows (a separate platform layer: PDEATHSIG,
-`/proc`, `flock`, paths) are deliberately not wired; the seam is what they plug
+one-window-per-page behave) is deliberately not wired; the seam is what it plugs
 into.
+
+## The operating-system seam
+
+The layer below is `os.rs`, same shape: one trait for what actually differs
+between OSes — spawn a child that dies with the daemon (`PR_SET_PDEATHSIG`), tell
+a zombie from a live pid (Windows has none), read a command line, terminate by
+pid, take the singleton lock (`flock` vs `LockFileEx`), resolve the data/config
+directories, name the browser, and wait for the shutdown signal (SIGTERM vs
+console-close). **Linux is the only implementation**; everywhere else
+`Unsupported` answers in words and the daemon still starts.
+
+Nothing above the seam names a syscall: `spawn::pid_alive`, `spawn::cmdline_has`,
+`daemon::acquire_lock`, `config::user_config_path` and the rest are thin delegates
+now, so a `windows` module changes no call site. It would need: a Job Object with
+`KILL_ON_JOB_CLOSE` instead of the death signal, `TerminateProcess`, a
+handle-based liveness check, WMI for the command line, `LockFileEx`,
+`%LOCALAPPDATA%`/`%APPDATA%`, and `chrome.exe` discovery — plus one browser-side
+caveat that is *not* this seam's problem: branded Chrome dropped
+`--load-extension`, so the keyboard extension needs Chromium or Edge there.
 
 ## Instances, isolation & workspaces
 
