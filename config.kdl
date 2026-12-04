@@ -58,7 +58,7 @@ sequence {
 
 scroll {
     stepLines 1                 // lines per scroll key (h/j/k/l)
-    overlapLines 5              // lines kept when paging a whole page (pageDown/pageUp)
+    overlapLines 5              // lines kept when paging a whole page (SPC/pageUp); 5-8 is the useful range
 }
 
 extensions {

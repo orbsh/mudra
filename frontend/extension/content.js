@@ -532,7 +532,10 @@
     // direction
     pageUp:      { defaultKey: null, group: "move", desc: "up a whole page", run: (_a, o) => scrollPage(-1, o) },
     halfPageUp:  { defaultKey: "e", group: "move", desc: "up half a page", run: (_a, o) => scrollHalfPage(-1, o) },
-    pageDown:    { defaultKey: null, group: "move", desc: "down a whole page", run: (_a, o) => scrollPage(1, o) },
+    // A whole page keeps N lines of the previous one (`scroll overlapLines`), so
+    // paging never replaces all the context at once; the count override is the
+    // overlap itself (`7 SPC` keeps seven lines).
+    pageDown:    { defaultKey: " ", group: "move", desc: "down a whole page (keeps the overlap)", run: (_a, o) => scrollPage(1, o) },
     halfPageDown:{ defaultKey: "d", group: "move", desc: "down half a page", run: (_a, o) => scrollHalfPage(1, o) },
     back:        { defaultKey: "s", group: "move", desc: "history back", run: () => history.go(-1) },
     forward:     { defaultKey: "f", group: "move", desc: "history forward", run: () => history.go(1) },
@@ -629,17 +632,22 @@
   // `defaultKey` and aliases. The old shape scanned COMMANDS for the first key
   // mapped to each name, so a command bound to two keys only ever answered on
   // one of them; a map has no such order dependence.
+  // A KDL binding names its key as a node name, and a bare space cannot be one:
+  // `space` is how a config says it, keydown carries `" "`.
+  const KEY_NAMES = { space: " " };
+
   function keyMap(cfg) {
     const out = {};
     const unknown = [];
     for (const [k, raw] of Object.entries(cfg.keybindings || {})) {
       const name = RENAMED[raw] || raw;
+      const key = KEY_NAMES[k] || k;
       // keybindings map one key to one command; a multi-character key here was
       // never dispatched (sequences live in SEQUENCES), so report it instead of
       // parking it in the map where no keydown can ever match it
-      if (k.length !== 1) { unknown.push(`${k}→${raw}`); continue; }
+      if (key.length !== 1) { unknown.push(`${k}→${raw}`); continue; }
       if (!COMMANDS[name]) { unknown.push(`${k}→${raw}`); continue; }
-      out[k] = name;
+      out[key] = name;
     }
     for (const [name, def] of Object.entries(COMMANDS)) {
       if (def.defaultKey && !out[def.defaultKey]) out[def.defaultKey] = name;
@@ -1216,6 +1224,9 @@
   // half page. Sequences and the openers that are not commands (":" and "?")
   // get their own section at the bottom; height is the viewport's problem, not
   // the list's — the menu scrolls.
+  // A space in a key column is invisible: the row reads as having no key.
+  const keyLabel = (k) => (k === " " ? "SPC" : k);
+
   async function openKeymap() {
     closeOverlay();
     const cfg = await MudraConfig.all();
@@ -1239,7 +1250,8 @@
           const lb = b.toLowerCase();
           return la !== lb ? la.localeCompare(lb) : (a === la ? -1 : 1);
         });
-        const keys = boundKeys.join(" / ") || def.defaultKey || "";
+        const keys = boundKeys.map(keyLabel).join(" / ") ||
+                     (def.defaultKey ? keyLabel(def.defaultKey) : "");
         if (keys) section.push({ key: keys, desc: def.desc });
       }
       // no header for an empty section: a heading over nothing reads as a
@@ -1248,7 +1260,7 @@
     }
     const tail = [];
     for (const [sk, seq] of Object.entries(SEQUENCES))
-      for (const it of seq.items) tail.push({ key: `${sk} ${it.key}`, desc: it.desc });
+      for (const it of seq.items) tail.push({ key: `${keyLabel(sk)} ${it.key}`, desc: it.desc });
     tail.push({ key: ":", desc: "command line" });
     tail.push({ key: "?", desc: "this list" });
     tail.push({ key: "Esc", desc: "cancel" });

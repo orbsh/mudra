@@ -91,12 +91,12 @@ Tab 走选中、Enter 取高亮的那条 URL，
 | `y` `y` | — | 复制当前页地址到剪贴板 |
 | `y` `t` | — | 复制当前页标题到剪贴板 |
 | `?` | — | 键位表（在状态条上方弹出，超出高度可滚动） |
-| — | pageDown / pageUp | 翻**整**页（保留 `pageOverlapLines` 行重叠）；无默认键，需要时 `:set keybindings.u=pageUp` 之类自己绑 |
+| `SPC` | pageDown | 向下翻**整**页，并保留上一页的 `scroll overlapLines` 行（默认 5）；`<N> SPC` 用 N 行重叠（`8 SPC` 留 8 行） |
+| — | pageUp | 向上翻整页（同一重叠）；无默认键，需要时 `:set keybindings.<键>=pageUp` 自己绑 |
 | `x` | q | 关闭当前页（与 `:q` 同一命令） |
 | `:` | — | command 模式 |
 
-整页上下翻（`pageDown` / `pageUp`）没有默认键：内置布局把那一对位置让给了半屏，需要时
-`keybindings` 自己绑。别名只影响显示与默认键：`keybindings` 里写一条显式绑定，永远压过默认键和别名。
+整页**下**翻是 `SPC`（与 vimium 同键），**上**翻是 `pageUp`，没有默认键：内置布局把那对位置让给了半屏，需要时自己绑。翻一整页时保留上一页的若干行——纯粹整屏替换会让人丢掉"我读到哪"的锚点，而 5 行足够认出上一屏的末尾。行数在 `scroll { overlapLines N }` 里调（机器层写 `~/.config/mudra/local.kdl` 同样生效，实测 5 → 7 换的是同一个数），临时想换一次就写数字前缀：`8 SPC` 留 8 行。`space` 是配置里写空格的拼法（KDL 的节点名不能是裸空格），面板里显示成 `SPC`——空格本身在键列里是看不见的。别名只影响显示与默认键：`keybindings` 里写一条显式绑定，永远压过默认键和别名。
 
 **机器层可以整套搬走，`none` 用来拔键。** 本机跑的是 esdf 布局（`~/.config/mudra/local.kdl`，
 git 忽略）：`e`/`E` = 整页/半页上、`d`/`D` = 整页/半页下、`s`/`f` = 历史后退/前进，
