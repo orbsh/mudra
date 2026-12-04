@@ -569,7 +569,12 @@
     tag:     { defaultKey: "t", group: "page", desc: "tag this page", run: () => showTagPrompt() },
     pages:   { defaultKey: "P", group: "page", desc: "switch page (mudrad)", run: () => showPages() },
     fillPassword: { defaultKey: "b", group: "page", desc: "fill a password (bitwarden guest)", run: () => fillPassword() },
-    q:       { defaultKey: "x", group: "page", desc: "close this page (also :q)", run: () => closeSelf() },
+    // the tab cluster: x/c walk the ring `P` lists, z closes. Close used to be
+    // `x`; it moved off the walk because the walk is the thing done repeatedly,
+    // and the destructor is the one that should cost a deliberate reach.
+    prevPage: { defaultKey: "x", group: "page", desc: "previous page", run: () => hopPage(-1) },
+    nextPage: { defaultKey: "c", group: "page", desc: "next page", run: () => hopPage(1) },
+    q:       { defaultKey: "z", group: "page", desc: "close this page (also :q)", run: () => closeSelf() },
     // address — both verbs have two entry points: the key types the verb into
     // the line (`a` ≡ `:open `, which is why completion and the key share one
     // surface), and pickCmd fires the verb once the line carries an address.
@@ -905,6 +910,17 @@
       if (URL_VERBS.has(now)) filterCmd(cmdApi.value());
     }).catch(() => {});
   };
+
+  // ---- hops: the ring is what `P` lists, walked from this tab ----
+  // The daemon resolves "where am I" from this tab, so a hop works on the page
+  // the key was pressed in, and succeeds or fails on facts rather than on which
+  // window the WM believes is focused. A hop that lands somewhere is silent: the
+  // window coming forward is the feedback.
+  async function hopPage(step) {
+    const r = await send({ type: "hop_page", step, url: location.href });
+    if (r.ok === false) return flashBar(r.err || "no other page");
+    return undefined;
+  }
 
   // ---- pages command: mudrad page list -> candidate filtering -> focus_page ----
   async function showPages() {

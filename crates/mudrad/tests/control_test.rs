@@ -512,6 +512,60 @@ fn focus_page_acts_on_both_planes() {
 }
 
 #[test]
+fn hop_page_walks_the_ring_and_wraps() {
+    // The ring is `/pages`' list and it wraps at both ends. The caller says
+    // where it stands — an explicit page id, or the chrome tabId the extension
+    // sends (which resolves through the store, not through CDP).
+    let mut h = Harness::new();
+    let k = seeded(&mut h);
+    let a = h.store.page_by_target("T1").unwrap().unwrap().0;
+    h.store
+        .sync_targets(
+            k.id,
+            &[
+                mudra_store::TargetInfo { target_id: "T2".into(), url: "https://b.test".into(), title: "Beta".into(), opener_id: String::new() },
+                mudra_store::TargetInfo { target_id: "T3".into(), url: "https://c.test".into(), title: "Gamma".into(), opener_id: String::new() },
+            ],
+            2000,
+            false,
+        )
+        .unwrap();
+    let b = h.store.page_by_target("T2").unwrap().unwrap().0;
+    let c = h.store.page_by_target("T3").unwrap().unwrap().0;
+    let _ = h.calls();
+
+    let r = h.verb("/hop_page", json!({"page_id": a.id, "step": 1})).unwrap();
+    assert_eq!(r["focused"], b.id, "next from the first page is the second");
+    assert_eq!(r["total"], 3);
+    let r = h.verb("/hop_page", json!({"page_id": a.id, "step": -1})).unwrap();
+    assert_eq!(r["focused"], c.id, "previous from the first wraps to the last");
+
+    let r = h.verb("/hop_page", json!({"tabId": "T2", "step": 1})).unwrap();
+    assert_eq!(r["focused"], c.id);
+    // the extension's real identity is a chrome tabId (not a target id) plus the
+    // page's own url: the url is what resolves
+    let r = h.verb("/hop_page", json!({"tabId": "987654", "url": "https://b.test/", "step": 1})).unwrap();
+    assert_eq!(r["focused"], c.id, "url names the caller when the tab id names nothing");
+    let r = h.verb("/hop_page", json!({"step": 1})).unwrap();
+    assert_eq!(r["focused"], a.id, "no caller: forward starts at the first page");
+    let r = h.verb("/hop_page", json!({"step": -1})).unwrap();
+    assert_eq!(r["focused"], c.id, "no caller: back starts at the last page");
+
+    assert!(
+        h.calls().iter().filter(|c| matches!(c, Call::Activate { .. })).count() == 6,
+        "every hop is one activate"
+    );
+
+    assert!(h.verb("/hop_page", json!({"page_id": a.id, "step": 0})).is_err(), "step 0 is not a hop");
+    h.store.close_target(k.id, "T2", 3000).unwrap();
+    h.store.close_target(k.id, "T3", 3000).unwrap();
+    assert!(
+        h.verb("/hop_page", json!({"page_id": a.id, "step": 1})).is_err(),
+        "one page is not a ring"
+    );
+}
+
+#[test]
 fn ctx_status_answers_console_role_without_lookup() {
     let mut h = Harness::new();
     let r = h.verb("/ctx_status", json!({"url": "http://127.0.0.1:9299/"})).unwrap();
@@ -897,6 +951,7 @@ fn col_remember_snaps_and_show_lists_bands() {
             id: 7,
             pid,
             title: "Alpha".into(),
+            app_id: "chrome-a.test__-Default".into(),
             workspace: Some(1),
             focused: true,
             width: Some(500.0),
@@ -1046,6 +1101,7 @@ fn panel_focus_raises_the_existing_window_instead_of_spawning() {
         id: 42,
         pid: child.id(),
         title: "console".into(),
+        app_id: "chrome-127.0.0.1__-Default".into(),
         workspace: None,
         focused: false,
         width: None,

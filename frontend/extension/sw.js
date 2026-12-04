@@ -113,6 +113,13 @@ async function handle(msg, tabId) {
       // switch to another page via mudrad (CDP activate + WM raise)
       return post("/focus_page", { page_id: msg.page_id });
     }
+    case "hop_page": {
+      // previous/next page inside the ring `/pages` lists; the sender's own tab
+      // is the cursor, so the daemon needs no guess about which window is front
+      // `url` is the identity that actually resolves: the chrome tabId is not a
+      // CDP target id, so mudrad matches the sender's own address instead
+      return post("/hop_page", { tabId, url: msg.url, step: msg.step });
+    }
     case "close": {
       // `:q` — the sender's own tab, no URL matching. tabs.remove needs no
       // permission; on an --app window (one tab) it closes the window.

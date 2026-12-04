@@ -61,6 +61,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
             "/tags" => self.tags(body),
             "/pages" => self.pages(body),
             "/focus_page" => self.focus_page(body),
+            "/hop_page" => self.hop_page(body),
             "/ctx_status" => self.ctx_status(body),
             // R2 slice 2: the panel's control-plane verbs. Reads that
             // need server-side shaping (forest, ctx_pages, shot) and
@@ -143,6 +144,33 @@ impl<'a, R: Runtime> Controller<'a, R> {
             }
         }
         Ok((profiles.len() == 1).then(|| profiles.remove(0)))
+    }
+
+    /// url -> the open page showing it. The caller's address names the page it
+    /// sits on, and the store's copy of that address can differ by the trailing
+    /// slash (`https://b.test` in the store, `https://b.test/` in the page) or by
+    /// a fragment, so the match trims those and accepts either side as the
+    /// prefix. First open row when the reader has twins of one address.
+    fn page_by_url(&self, url: &str) -> Result<Option<u64>, String> {
+        fn norm(u: &str) -> &str {
+            u.split('#').next().unwrap_or(u).trim().trim_end_matches('/')
+        }
+        let want = norm(url);
+        if want.is_empty() {
+            return Ok(None);
+        }
+        for (k, _) in self.running_instances()? {
+            for (pk, p) in self.store.pages_of_instance(k.id, false).map_err(serr)? {
+                let have = norm(&p.url);
+                if p.closed_at == 0
+                    && !have.is_empty()
+                    && (have == want || have.starts_with(want) || want.starts_with(have))
+                {
+                    return Ok(Some(pk.id));
+                }
+            }
+        }
+        Ok(None)
     }
 
     fn running_instances(&self) -> Result<Vec<(mudra_store::InstanceKey, mudra_store::Instance)>, String> {
@@ -601,6 +629,69 @@ impl<'a, R: Runtime> Controller<'a, R> {
         self.rt.activate_target(inst.port as u16, &page.target_id)?;
         self.rt.focus_window(inst.pid, &page.title, &page.url); // best effort
         Ok(json!({"focused": page_id}))
+    }
+
+    /// POST /hop_page {step, tabId?, page_id?} — focus the previous/next open
+    /// page, walking the ring that `/pages` lists (wrapping at both ends).
+    ///
+    /// The ring is every live page, not the caller's own context: a mudra page
+    /// is a window, the reader's windows belong to one profile or another by
+    /// accident of where the link was found, and a hop that stopped at the
+    /// profile boundary would need a mode ("hops inside this profile only")
+    /// that the key cannot express. Same ring `P` shows, so the order a hop
+    /// takes is the order that list puts on screen.
+    ///
+    /// The caller names itself either with an explicit `page_id` or with the
+    /// chrome tabId the extension already sends; the tab id is not a CDP target
+    /// id, so it resolves through the store (the same resolution `/tag` uses).
+    /// Without either, the hop starts at the head of the ring rather than
+    /// guessing a position from window focus — focus lies after a WM raise.
+    pub fn hop_page(&mut self, body: &Value) -> Result<Value, String> {
+        let step = body.get("step").and_then(Value::as_i64).unwrap_or(1);
+        if step == 0 {
+            return Err("step 0 is not a hop".into());
+        }
+        let here = match body.get("page_id").and_then(Value::as_u64).filter(|id| *id != 0) {
+            Some(id) => Some(id),
+            None => {
+                let tab = tab_text(body.get("tabId"));
+                let by_tab = if tab.is_empty() {
+                    None
+                } else {
+                    self.store.page_by_target(&tab).map_err(serr)?.map(|(k, _)| k.id)
+                };
+                // The extension's identity is a chrome tab id, which is not a
+                // CDP target id, so the store lookup above usually answers
+                // nothing. The page's own address does name it — the same
+                // reverse lookup `/ctx_status` falls back to.
+                match by_tab {
+                    Some(id) => Some(id),
+                    None => {
+                        let url = body.get("url").and_then(Value::as_str).unwrap_or_default();
+                        self.page_by_url(url)?
+                    }
+                }
+            }
+        };
+        let ring: Vec<u64> = self.pages(&json!({}))?["pages"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|p| p.get("id").and_then(Value::as_u64)).collect())
+            .unwrap_or_default();
+        if ring.len() < 2 {
+            return Err("only one open page".into());
+        }
+        let n = ring.len() as i64;
+        let idx = match here.and_then(|h| ring.iter().position(|id| *id == h)) {
+            Some(i) => (i as i64 + step).rem_euclid(n) as usize,
+            // No caller: start at the end the hop comes from (the first page
+            // going forward, the last going back) instead of inventing a
+            // position — the wrong guess would still focus a real page, which
+            // is the kind of failure nobody reports.
+            None if step > 0 => 0,
+            None => (n - 1) as usize,
+        };
+        self.focus_page(&json!({ "page_id": ring[idx] }))?;
+        Ok(json!({ "focused": ring[idx], "index": idx, "total": ring.len() }))
     }
 
     /// POST /ctx_status {tabId?, url?} — the extension bar data source.

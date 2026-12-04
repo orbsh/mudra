@@ -28,6 +28,12 @@ pub struct WmWindow {
     pub id: WmId,
     pub pid: u32,
     pub title: String,
+    /// the compositor's app id. Chromium's `--app` windows carry a URL-derived
+    /// one (`chrome-example.net__-Default`), which is the only field that tells
+    /// two windows of one browser apart when both pages are titled the same —
+    /// Web apps commonly title every window with the site name, and a raise that
+    /// matched on title alone would move the wrong window forward.
+    pub app_id: String,
     /// the workspace this window sits on (`WmWorkspace::id`)
     pub workspace: Option<u64>,
     pub focused: bool,
@@ -75,17 +81,33 @@ impl WmSnapshot {
     pub fn active_workspace(&self) -> Option<&WmWorkspace> {
         self.workspaces.iter().find(|w| w.focused)
     }
-    /// Which window of `pid` is the page: title first, then the site's domain,
-    /// then the first window (the Python `_focus_instance_window` rule).
+    /// Which window of `pid` is the page: title first, then the site's domain in
+    /// the title or in the app id, then — only when that browser has exactly one
+    /// window — that window.
+    ///
+    /// The one-window rule replaced an unconditional "first window" fallback,
+    /// which is where a raise went silently wrong: with several `--app` windows
+    /// on one pid, "first" is list order, so a verb could answer `focused: N`
+    /// and bring a different window forward. A miss is now visible as no raise
+    /// instead of as the wrong window.
     pub fn page_window(&self, pid: u32, title: &str, domain: &str) -> Option<&WmWindow> {
         let mine: Vec<&WmWindow> = self.windows_of(pid).collect();
-        let first = mine.first().copied();
-        mine.into_iter()
-            .find(|w| {
-                (!title.is_empty() && w.title == title)
-                    || (!domain.is_empty() && w.title.contains(domain))
+        // Domain first: two windows of one browser commonly share a title, so a
+        // title match alone does not say which window. The domain (in the title
+        // or in the URL-derived app id) does.
+        let by_domain = (!domain.is_empty())
+            .then(|| {
+                mine.iter()
+                    .copied()
+                    .find(|w| w.title.contains(domain) || w.app_id.contains(domain))
             })
-            .or(first)
+            .flatten();
+        let by_title = (!title.is_empty())
+            .then(|| mine.iter().copied().find(|w| w.title == title))
+            .flatten();
+        by_domain
+            .or(by_title)
+            .or_else(|| (mine.len() == 1).then(|| mine[0]))
     }
 }
 
@@ -202,6 +224,7 @@ impl Niri {
                             id: w["id"].as_u64()?,
                             pid: w["pid"].as_u64()? as u32,
                             title: w["title"].as_str().unwrap_or_default().to_string(),
+                            app_id: w["app_id"].as_str().unwrap_or_default().to_string(),
                             workspace: w["workspace_id"].as_u64(),
                             focused: w["is_focused"].as_bool() == Some(true),
                             width: w["layout"]["tile_size"]
@@ -348,11 +371,14 @@ mod tests {
     fn niri_rows() -> (serde_json::Value, serde_json::Value, serde_json::Value) {
         (
             json!([
-                {"id": 7, "pid": 4242, "title": "Alpha", "is_focused": true,
+                {"id": 7, "pid": 4242, "title": "Example Domain", "is_focused": true,
+                 "app_id": "chrome-example.com__-Default",
                  "workspace_id": 11, "layout": {"tile_size": [960, 800]}},
-                {"id": 8, "pid": 4242, "title": "Beta", "is_focused": false,
+                {"id": 8, "pid": 4242, "title": "Example Domain", "is_focused": false,
+                 "app_id": "chrome-example.net__-Default",
                  "workspace_id": 11},
                 {"id": 9, "pid": 99, "title": "panel", "is_focused": false,
+                 "app_id": "chrome-127.0.0.1__-Default",
                  "workspace_id": 12},
             ]),
             json!([
@@ -376,9 +402,17 @@ mod tests {
         assert_eq!(snap.workspace_of(7).unwrap().reference, "1");
         assert_eq!(snap.active_workspace().unwrap().id, 11);
         assert_eq!(snap.windows_of(4242).count(), 2);
-        assert_eq!(snap.page_window(4242, "Beta", "").unwrap().id, 8);
-        // no match on title or domain falls back to the first window
-        assert_eq!(snap.page_window(4242, "Nope", "").unwrap().id, 7);
+        // both windows are titled the same (the shape every Web app produces):
+        // the app id is what tells them apart, and it is what a raise must use
+        assert_eq!(snap.page_window(4242, "Example Domain", "example.net").unwrap().id, 8);
+        assert_eq!(snap.page_window(4242, "Example Domain", "example.com").unwrap().id, 7);
+        // a title that matched one window still wins on its own
+        assert_eq!(snap.page_window(4242, "Example Domain", "").unwrap().id, 7);
+        // nothing matched and the browser has two windows: no raise, rather than
+        // the wrong one (this used to answer `first` and move another window)
+        assert!(snap.page_window(4242, "Nope", "other.test").is_none());
+        // one window: it is the page by elimination
+        assert_eq!(snap.page_window(99, "Nope", "").unwrap().id, 9);
         // a window without tile_size has no width rather than width 0
         assert_eq!(snap.window(9).unwrap().width, None);
     }
