@@ -152,6 +152,17 @@ pub trait Runtime {
     /// path swallowed errors to None; the Rust seam keeps Err for
     /// transport failures so the verb can surface them in the panel log.
     fn screenshot(&mut self, port: u16, target_id: &str) -> Result<Option<String>, String>;
+    /// The action popup of the extension at `dir`, as a `chrome-extension://`
+    /// url chromium will load — `None` when this context never loaded that
+    /// dir. An unpacked extension's id is a hash of its path, so the id is
+    /// not computable here without reimplementing chromium's hash (and
+    /// getting it wrong means a silent blank page); the profile's
+    /// `Default/Preferences` is where chromium writes the mapping down.
+    fn extension_popup_url(
+        &mut self,
+        ctx: &str,
+        dir: &std::path::Path,
+    ) -> Result<Option<String>, String>;
 }
 
 /// One niri read pass (see `Runtime::niri_snapshot`).
@@ -406,6 +417,31 @@ impl Runtime for Real {
             .map(|d| format!("data:image/png;base64,{d}")))
     }
 
+    fn extension_popup_url(
+        &mut self,
+        ctx: &str,
+        dir: &std::path::Path,
+    ) -> Result<Option<String>, String> {
+        let prefs_path = self.profiles_dir.join(ctx).join("Default/Preferences");
+        let raw = match std::fs::read_to_string(&prefs_path) {
+            Ok(raw) => raw,
+            // a profile that has never launched has no Preferences yet: the
+            // extension is not loaded, which reads the same as "not there"
+            Err(_) => return Ok(None),
+        };
+        let prefs: serde_json::Value =
+            serde_json::from_str(&raw).map_err(|e| format!("prefs parse: {e}"))?;
+        let Some(id) = extension_id_from_prefs(&prefs, dir) else {
+            return Ok(None);
+        };
+        let manifest_path = dir.join("manifest.json");
+        let manifest: serde_json::Value = match std::fs::read_to_string(&manifest_path) {
+            Ok(raw) => serde_json::from_str(&raw).map_err(|e| format!("manifest parse: {e}"))?,
+            Err(_) => return Ok(None),
+        };
+        Ok(extension_popup_of(&id, &manifest))
+    }
+
     fn list_targets(&mut self, port: u16) -> Result<Vec<serde_json::Value>, String> {
         let v = devtools_json(port, "/json")?;
         Ok(v.as_array()
@@ -486,5 +522,98 @@ impl Runtime for Real {
         } else {
             Err(format!("niri action: {}", String::from_utf8_lossy(&out.stderr).trim()))
         }
+    }
+}
+
+/// Which id chromium gave the unpacked extension living at `dir`, read out of a
+/// profile's `Preferences`: `extensions.settings` is keyed by id and carries the
+/// path each id was loaded from. Comparing the raw strings is enough — chromium
+/// writes back the path it was handed, and trailing slashes are stripped on both
+/// sides so `…/bitwarden` and `…/bitwarden/` are the same directory.
+fn extension_id_from_prefs(prefs: &serde_json::Value, dir: &std::path::Path) -> Option<String> {
+    let want = dir.to_string_lossy();
+    let want = want.trim_end_matches('/');
+    prefs
+        .get("extensions")?
+        .get("settings")?
+        .as_object()?
+        .iter()
+        .find(|(_, v)| {
+            v.get("path")
+                .and_then(|p| p.as_str())
+                .is_some_and(|p| p.trim_end_matches('/') == want)
+        })
+        .map(|(id, _)| id.clone())
+}
+
+/// The url to open an extension's action popup as a page. MV3 spells it
+/// `action.default_popup`, MV2 `browser_action.default_popup` — both is one
+/// lookup each, and a missing popup answers `None` rather than opening the
+/// extension's background page by accident.
+fn extension_popup_of(id: &str, manifest: &serde_json::Value) -> Option<String> {
+    let popup = manifest
+        .get("action")
+        .and_then(|a| a.get("default_popup"))
+        .or_else(|| {
+            manifest
+                .get("browser_action")
+                .and_then(|a| a.get("default_popup"))
+        })?
+        .as_str()?
+        .trim_start_matches('/');
+    Some(format!("chrome-extension://{id}/{popup}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{extension_id_from_prefs, extension_popup_of};
+    use serde_json::json;
+    use std::path::Path;
+
+    #[test]
+    fn prefs_name_the_id_of_the_dir_that_was_loaded() {
+        let prefs = json!({
+            "extensions": {"settings": {
+                "hfdmffmgflapgdcliohjjilnpghnfkhp": {"path": "/home/master/world/mudra/frontend"},
+                "nngceckbapebfimnlniiiahkandclblb": {"path": "/home/master/.local/share/mudra/extensions/bitwarden"},
+                "mhjfbmdgcfjbbpaeojofohoefgiehjai": {"path": "/nix/store/x/resources/pdf"},
+            }}
+        });
+        assert_eq!(
+            extension_id_from_prefs(
+                &prefs,
+                Path::new("/home/master/.local/share/mudra/extensions/bitwarden")
+            ),
+            Some("nngceckbapebfimnlniiiahkandclblb".into())
+        );
+        // the trailing-slash spelling must not silently miss
+        assert_eq!(
+            extension_id_from_prefs(
+                &prefs,
+                Path::new("/home/master/.local/share/mudra/extensions/bitwarden/")
+            ),
+            Some("nngceckbapebfimnlniiiahkandclblb".into())
+        );
+        // and a dir that was never loaded answers None instead of a neighbour's id
+        assert_eq!(
+            extension_id_from_prefs(&prefs, Path::new("/nonexistent/ext")),
+            None
+        );
+    }
+
+    #[test]
+    fn popup_url_comes_from_the_manifest_and_never_guesses() {
+        let mv3 = json!({"action": {"default_popup": "popup/index.html"}});
+        assert_eq!(
+            extension_popup_of("abc", &mv3),
+            Some("chrome-extension://abc/popup/index.html".into())
+        );
+        let mv2 = json!({"browser_action": {"default_popup": "/popup.html"}});
+        assert_eq!(
+            extension_popup_of("abc", &mv2),
+            Some("chrome-extension://abc/popup.html".into())
+        );
+        // no popup declared: nothing to open (an empty page would look like a bug)
+        assert_eq!(extension_popup_of("abc", &json!({"action": {}})), None);
     }
 }

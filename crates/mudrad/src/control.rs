@@ -34,6 +34,10 @@ pub struct Controller<'a, R: Runtime> {
     /// page carries no CDP openerId, so the page-tree parent link travels
     /// through this queue instead (see `watch::PendingParent`).
     pub pending: &'a mut Vec<crate::watch::PendingParent>,
+    /// The extension `mudra vault` opens: `<data>/extensions/<name>`, resolved
+    /// per request (a dir added later needs no restart). `None` = nothing
+    /// installed there, and the verb says so instead of opening nothing.
+    pub vault_dir: Option<std::path::PathBuf>,
     /// `browser { proxy … }` from config.kdl, resolved per request by the
     /// caller. Every context shares it: which backend a request takes is
     /// sing-box's job, and a second rule system here could not be constrained
@@ -49,6 +53,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
             "/history" => self.history(body),
             "/events" => self.events(body),
             "/add" => self.add(body),
+            "/vault" => self.vault(body),
             "/close_page" => self.close_page(body),
             "/close_ctx" => self.close_ctx(body),
             "/ctx" => self.set_ctx(body),
@@ -389,6 +394,36 @@ impl<'a, R: Runtime> Controller<'a, R> {
         self.rt.launch_join(&ctx, &url, self.proxy.as_deref(), or_none(&inst.extensions))?;
         self.store.history_bump(&url, "", crate::watch::now_ms()).map_err(serr)?;
         Ok(json!({"mode": "joined", "port": inst.port, "ctx": ctx}))
+    }
+
+    /// POST /vault {ctx?} — the password manager's own UI, as a window.
+    ///
+    /// Why a verb and not a click: every window here is `--app`, so there is no
+    /// toolbar and an extension's action popup has nowhere to open from —
+    /// measured, `Ctrl+Shift+Y` (the command the vault's manifest declares)
+    /// does nothing at all. The popup is still a page, so it can be opened as
+    /// one; the id comes out of the profile (a path hash, written down by
+    /// chromium) and the path inside it out of the manifest, so this works for
+    /// any extension mudra ships and fails loudly rather than opening a blank
+    /// window when either is missing.
+    fn vault(&mut self, body: &Value) -> Result<Value, String> {
+        let ctx = match body.get("ctx").and_then(Value::as_str).filter(|c| !c.is_empty()) {
+            Some(c) => c.to_string(),
+            None => self.current_ctx()?,
+        };
+        let dir = self
+            .vault_dir
+            .clone()
+            .ok_or("no extension installed under <data>/extensions/")?;
+        let url = self.rt.extension_popup_url(&ctx, &dir)?.ok_or_else(|| {
+            format!(
+                "ctx {ctx:?} has never loaded {} — open a window there once",
+                dir.display()
+            )
+        })?;
+        let mut out = self.open(&json!({"url": url, "ctx": ctx}))?;
+        out["vault"] = Value::from(url);
+        Ok(out)
     }
 
     /// POST /close_page {query, ctx?} — close the CDP target only; the

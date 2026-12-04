@@ -113,6 +113,14 @@ enum Cmd {
         #[arg(long)]
         ctx: Option<String>,
     },
+    /// open the vault extension's own window (its action popup, which an --app
+    /// window has no toolbar to open)
+    #[command(alias = "bw")]
+    Vault {
+        /// situation leaf (default: current context)
+        #[arg(long)]
+        ctx: Option<String>,
+    },
     /// list live page targets (CDP)
     Targets { ctx: String },
     /// find page by url/title and activate (ctx optional -> current)
@@ -232,6 +240,7 @@ fn main() {
     let code = match opts.cmd {
         Cmd::Ls { ctx, filter } => ls(ctx, filter),
         Cmd::Open { url, ctx } => open(&url, ctx),
+        Cmd::Vault { ctx } => vault(ctx),
         Cmd::Targets { ctx } => targets(&ctx),
         Cmd::Focus { query, ctx } => focus(&query, ctx),
         Cmd::Goto { url, ctx } => nav("goto", Some(url), ctx),
@@ -527,6 +536,20 @@ fn close(query: Option<String>, ctx: Option<String>) -> i32 {
             );
         }
     }
+    0
+}
+
+fn vault(ctx: Option<String>) -> i32 {
+    let mut body = json!({});
+    if let Some(c) = ctx {
+        body["ctx"] = json!(c);
+    }
+    let r = ctl("/vault", body);
+    println!(
+        "opened vault in ctx {} (port {})",
+        repr(r["ctx"].as_str().unwrap_or_default()),
+        r["port"].as_u64().unwrap_or(0)
+    );
     0
 }
 

@@ -272,9 +272,18 @@ pub(crate) async fn run_verb(d: &Arc<Daemon>, path: &str, req: Value) -> Result<
         // edit takes effect on the next window without a daemon restart
         // (three small files; the verbs are human-paced).
         let proxy = crate::config::browser_proxy(&d.config_default);
+        // `<data>/extensions/<name>` is where extensions mudra ships are copied
+        // to; resolved per verb so installing one needs no restart.
+        let vault_dir = rt.profiles_dir.parent().and_then(first_extension_dir);
         // store derefs by coercion (concrete field type); rt is generic,
         // so the explicit deref is required there.
-        let mut c = Controller { store: &mut store, rt: &mut *rt, pending: &mut pending, proxy };
+        let mut c = Controller {
+            store: &mut store,
+            rt: &mut *rt,
+            pending: &mut pending,
+            vault_dir,
+            proxy,
+        };
         c.handle(path, &req)
     };
     if out.is_ok() {
@@ -284,6 +293,22 @@ pub(crate) async fn run_verb(d: &Arc<Daemon>, path: &str, req: Value) -> Result<
         d.publish_epoch(store.epoch().map_err(|e| e.to_string())?);
     }
     out
+}
+
+/// The extension `mudra vault` reaches: the first directory under
+/// `<data>/extensions/`, sorted so that "first" stays put between calls.
+/// Chromium's own `Default/Extensions/<id>/<version>/` tree is deliberately not
+/// searched — those ids are not `--load-extension` sources, and a window here
+/// never loads from it.
+fn first_extension_dir(data: &std::path::Path) -> Option<std::path::PathBuf> {
+    let mut dirs: Vec<std::path::PathBuf> = std::fs::read_dir(data.join("extensions"))
+        .ok()?
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .map(|e| e.path())
+        .collect();
+    dirs.sort();
+    dirs.into_iter().next()
 }
 
 fn find_sub(hay: &[u8], needle: &[u8]) -> Option<usize> {

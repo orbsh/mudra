@@ -48,6 +48,8 @@ struct Fake {
     targets: Vec<serde_json::Value>,
     dev: bool,
     panel_pids: u32,
+    /// extension_popup_url's answer (None = the ctx never loaded that dir).
+    popup: Option<String>,
 }
 
 impl Fake {
@@ -62,6 +64,7 @@ impl Fake {
             targets: Vec::new(),
             dev: false,
             panel_pids: 0,
+            popup: None,
         }
     }
     fn take_calls(&mut self) -> Vec<Call> {
@@ -129,6 +132,13 @@ impl Runtime for Fake {
     fn set_dev_mode(&mut self, on: bool) {
         self.dev = on;
     }
+    fn extension_popup_url(
+        &mut self,
+        _ctx: &str,
+        _dir: &std::path::Path,
+    ) -> Result<Option<String>, String> {
+        Ok(self.popup.clone())
+    }
     fn launch_panel(&mut self) -> Result<u32, String> {
         self.calls.push(Call::Panel);
         self.panel_pids += 1;
@@ -140,21 +150,29 @@ struct Harness {
     _dir: tempfile::TempDir,
     store: MudraStore,
     rt: Fake,
+    /// what `mudra vault` would find under <data>/extensions (None = nothing).
+    vault_dir: Option<std::path::PathBuf>,
 }
 
 impl Harness {
     fn new() -> Harness {
         let dir = tempfile::TempDir::new().unwrap();
         let store = MudraStore::open(dir.path()).unwrap();
-        Harness { _dir: dir, store, rt: Fake::new() }
+        Harness { _dir: dir, store, rt: Fake::new(), vault_dir: None }
     }
 
     /// Run one verb. The split borrow (store / rt) is why Controller is
     /// built per call.
     fn verb(&mut self, path: &str, body: Value) -> Result<Value, String> {
-        let Harness { store, rt, .. } = self;
+        let Harness { store, rt, vault_dir, .. } = self;
         let mut pending = Vec::new();
-        let mut c = Controller { store, rt, pending: &mut pending, proxy: None };
+        let mut c = Controller {
+            store,
+            rt,
+            pending: &mut pending,
+            vault_dir: vault_dir.clone(),
+            proxy: None,
+        };
         c.handle(path, &body)
     }
 
@@ -300,6 +318,7 @@ fn launch_takes_the_proxy_from_the_controller_not_the_row() {
         store: &mut h.store,
         rt: &mut h.rt,
         pending: &mut pending,
+        vault_dir: h.vault_dir.clone(),
         proxy: Some("127.0.0.1:7890".into()),
     };
     c.handle("/add", &json!({"url": "https://x.test", "ctx": "work"})).unwrap();
@@ -1278,4 +1297,43 @@ fn hook_verbs_upsert_list_delete_and_reinject_into_live_pages() {
     assert!(h.verb("/hook_set", json!({ "name": "x" })).is_err(), "code required");
     assert!(h.verb("/hook_set", json!({ "code": "1;" })).is_err(), "name required");
     assert!(h.verb("/hook_delete", json!({})).is_err());
+}
+
+/// `mudra vault` is `/open` plus a lookup: the popup is an extension page, and
+/// the window it lands in is the same window every other page lands in.
+#[test]
+fn vault_opens_the_extension_popup_through_the_open_path() {
+    let mut h = Harness::new();
+    seeded(&mut h);
+    h.store.put_state_text(state::CURRENT_CONTEXT, "work").unwrap();
+    h.vault_dir = Some("/data/extensions/vault".into());
+    h.rt.popup = Some("chrome-extension://abc/popup/index.html".into());
+    let out = h.verb("/vault", json!({})).unwrap();
+    assert_eq!(out["ctx"], "work");
+    assert_eq!(out["vault"], "chrome-extension://abc/popup/index.html");
+    assert_eq!(out["mode"], "joined");
+    assert_eq!(
+        h.calls(),
+        vec![Call::LaunchJoin {
+            ctx: "work".into(),
+            url: "chrome-extension://abc/popup/index.html".into(),
+        }]
+    );
+}
+
+/// Both ways this can be impossible say which one it was, and neither opens a
+/// window: a blank one would look like a broken vault instead of an unused ctx.
+#[test]
+fn vault_explains_what_is_missing_instead_of_opening_nothing() {
+    let mut h = Harness::new();
+    seeded(&mut h);
+    h.store.put_state_text(state::CURRENT_CONTEXT, "work").unwrap();
+
+    let err = h.verb("/vault", json!({})).unwrap_err();
+    assert!(err.contains("extensions"), "{err}");
+
+    h.vault_dir = Some("/data/extensions/vault".into());
+    let err = h.verb("/vault", json!({})).unwrap_err();
+    assert!(err.contains("never loaded"), "{err}");
+    assert!(h.calls().is_empty());
 }
