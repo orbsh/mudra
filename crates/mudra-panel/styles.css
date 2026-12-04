@@ -16,6 +16,9 @@
   /* one height for every pill in a strip (page tag capsules, the rank axis,
      the filter groups): a shared knob so neighbours cannot drift apart */
   --cap-h: 18px;
+  /* one header bar height: the tallest single-row bar (18px control + 4px
+     padding each side + the 1px rule) */
+  --hdr-h: 31px;
   /* one page-tree nesting level; config.kdl `ui.indent` overwrites it inline */
   --indent: 1.4em;
 }
@@ -23,14 +26,34 @@ html, body, #root { height: 100%; }
 body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC", sans-serif; font-size: 13px; }
 .panel { height: 100vh; display: flex; flex-direction: row; }
 /* surface tabs: a left rail, text rotated counterclockwise (reads upward) */
-.side { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 4px;
-        border-right: 1px solid var(--line); flex: 0 0 auto; }
+/* no horizontal padding and full-bleed children: the active tab's background has
+   to reach the column's edge, or the rail leaves a 2px strip of its own colour
+   between the tab and the page it opens (measured before: 2px seam at x=25..27). */
+.side { display: flex; flex-direction: column; align-items: stretch; gap: 1px; padding: 6px 0;
+        background: var(--bg); flex: 0 0 auto; }
+/* the rail is a strip of labels, not a column of buttons: at 4px of side padding
+   the rotated text still has room to breathe, and 16px of rail width goes back
+   to the list it is a rail for (measured: 45px -> 29px). */
+.side .b { padding: 3px 2px; border: none; border-radius: 0; background: var(--chip); text-align: center; }
 .side .b.v { writing-mode: vertical-lr; transform: rotate(180deg); }
 .col { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
 
-/* ---- header: the filter row, on top of the tree it filters ---- */
-.hdr { border-bottom: 1px solid var(--line); padding: 8px 12px; }
+/* ---- the header bar: one shape for every surface ----
+   `min-height`, never `height`: a surface whose bar is one row stays at exactly
+   this height (the four used to differ — 31px on the tree, 29px on the log
+   views — so switching tabs moved the line the content starts at), while a
+   surface that needs more rows (adblock's form) grows on its own. Sticky covers
+   both lives: the tree's bar sits outside its scrolling area, the logs' bars
+   scroll with their rows and need to hold the top edge. */
+.hdr { position: sticky; top: 0; z-index: 2; background: var(--bg);
+       display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
+       min-height: var(--hdr-h); padding: 4px 12px; border-bottom: 1px solid var(--line); }
 .hdr-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+/* a button in the bar is a pill of the shared height, like every other control
+   in a strip: at its own padding it pushed the hooks bar to 37px while the tree
+   and the log sat at 31 (measured), which is the drift this bar is meant to
+   stop. */
+.hdr .b { height: var(--cap-h); padding: 0 8px; display: inline-flex; align-items: center; }
 /* the box is the whole filter the operator types into: Enter widens it from
    the loaded rows to the store's recall, Escape clears both */
 .hdr .q { background: var(--chip); color: var(--fg); border: 1px solid var(--line); border-radius: 6px;
@@ -58,7 +81,7 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 .chip.on { background: var(--on); color: #3c3836; border-color: var(--on); font-weight: 600; }
 
 /* ---- tree ---- */
-.tree { flex: 1; overflow: auto; padding: 6px 0; }
+.tree { flex: 1; overflow: auto; padding: 0 0 6px; }
 
 /* ---- page nodes: one container per page, kids nested in `.kids` ---- */
 .node { display: flex; flex-direction: column; }
@@ -117,16 +140,21 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 .shot { position: fixed; z-index: 30; border: 1px solid var(--sel); border-radius: 8px; overflow: hidden; box-shadow: 0 8px 30px var(--shadow); pointer-events: none; }
 .shot img { display: block; max-width: 320px; max-height: 200px; background: #fbf1c7; }
 
-/* ---- surface switch (pages / events / hooks) ---- */
+/* ---- surface switch (pages / events / hooks) ----
+   A tab, not a button: the active one wears the page's own colour and the rail
+   has no colour of its own, so there is nothing to cross — the surface looks
+   cut out of the paper. An inactive tab is the only thing standing off the page
+   (--chip #ebdbb2 on --bg #fbf1c7, 16 RGB units — the palette's neighbouring
+   tones are ~7 apart and read as one surface, measured). A darker rail was
+   tried and rejected: a full-height strip of --line pulled the eye off the list
+   it is a rail for. */
 .b.v { color: var(--muted); }
-.b.v.on { background: var(--sel); border-color: var(--sel); color: var(--on-sel); font-weight: 600; }
+.side .b.v.on { background: var(--bg); color: var(--sel); font-weight: 600; }
+.side .b.v:hover { background: var(--panel); }
 
 /* ---- view header (count + filter chips) + error line ---- */
 /* each log surface's own controls: it is the first child of the scrolling
    area, so it sticks to the top edge instead of scrolling away with the rows */
-.vhdr { position: sticky; top: 0; z-index: 2; background: var(--bg);
-        display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-        padding: 6px 12px 4px; border-bottom: 1px solid var(--line); }
 .err { color: var(--red); font-size: 12px; padding: 6px 12px; }
 
 /* ---- event log rows (one line per event, newest first) ---- */
@@ -143,7 +171,7 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 .hk-name { color: var(--fg); font-weight: 600; }
 .hk-match { color: var(--muted); font-size: 11px; }
 .hk-code { color: var(--muted); font-family: monospace; font-size: 11px; padding-left: 22px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hk-edit { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.hk-edit { display: flex; flex-direction: column; gap: 6px; flex: 1 1 100%; }
 .hk-f { display: flex; align-items: center; gap: 6px; }
 .hk-in { flex: 1; background: var(--chip); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; font-family: inherit; font-size: 12px; }
 .hk-code-in { background: var(--chip); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; min-height: 120px; font-family: monospace; font-size: 12px; resize: vertical; }

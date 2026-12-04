@@ -127,7 +127,8 @@ pub fn AdblockView(view: ReadSignal<String>, tick: ReadSignal<u64>) -> impl Into
 
     view! {
         <div class="hk-wrap">
-            <div class="hk-edit">
+            <header class="hdr">
+                <div class="hk-edit">
                 <div class="hk-f">
                     <input class="hk-in" type="text"
                         placeholder="filter — a DNR urlFilter: ||ads.example^  /banner\\d+/  ||host^$image"
@@ -148,7 +149,8 @@ pub fn AdblockView(view: ReadSignal<String>, tick: ReadSignal<u64>) -> impl Into
                         "served at GET /adblock; the extension polls every 5 minutes"
                     </span>
                 </div>
-            </div>
+                </div>
+            </header>
             <Show when=move || !err.get().is_empty() fallback=|| ()>
                 <div class="hk-err">{err.get()}</div>
             </Show>

@@ -79,7 +79,7 @@ pub fn EventsView(view: ReadSignal<String>, tick: ReadSignal<u64>) -> impl IntoV
 
     view! {
         <div class="evs">
-            <div class="vhdr">
+            <header class="hdr">
                 <span class="count">
                     {move || format!(
                         "{} of {} events · head #{}",
@@ -117,7 +117,7 @@ pub fn EventsView(view: ReadSignal<String>, tick: ReadSignal<u64>) -> impl IntoV
                         }
                     />
                 </div>
-            </div>
+            </header>
             <Show when=move || !err.get().is_empty() fallback=|| ()>
                 <div class="err">{move || err.get()}</div>
             </Show>

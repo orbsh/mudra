@@ -146,10 +146,10 @@ pub fn HooksView(view: ReadSignal<String>, tick: ReadSignal<u64>) -> impl IntoVi
 
     view! {
         <div class="hks">
-            <div class="vhdr">
+            <header class="hdr">
                 <span class="count">{move || format!("{} hooks", rows.get().len())}</span>
                 <button class="b" on:click=new_hook>"＋ new hook"</button>
-            </div>
+            </header>
             <Show when=move || !err.get().is_empty() fallback=|| ()>
                 <div class="err">{move || err.get()}</div>
             </Show>
