@@ -511,4 +511,5 @@ refinement phases (P8–P12).
 | `docs/PANEL.md` | console architecture and the tag-forest abstraction roadmap |
 | `docs/EXTENSIONS.md` | extension authoring |
 | `docs/ADR-*.md` | decision records — `rust-fullstack`, `self-maintained-extension`, `no-favorites` (bilingual), `page-break-marker` (bilingual), `extension-protocol` (bilingual), `aura-probe-federation` (superseded, bilingual) |
+| `docs/ideas/*.md` | ideas — shapes to argue about before they are built (`ai-annotation`: model summaries + tag placement, keyed by url, model outside the daemon) |
 | `docs/WS-SYNC.md`, `docs/BASELINE.md` | sync design and baseline notes |
