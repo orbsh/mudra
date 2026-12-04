@@ -263,9 +263,19 @@ Every window loads `frontend/` plus every sibling `extensions/<name>/` that has 
 `manifest.json`; the list is computed per launch, so adding a directory needs no
 restart.
 
-Ad rules are also manageable from mudra's side: `GET /adblock` (a plain read, no
-store lock) returns the filters in `~/.config/mudra/adblock.txt` — one DNR
-`urlFilter` per line, `#` for comments — and the extension's worker replaces its
-dynamic ruleset with that list every five minutes. The static ruleset inside the
-package keeps working when mudrad is down; the file is for additions that should
-not need a repack.
+Ad rules are manageable from mudra's side, in two halves that answer one
+question — *what does this machine block beyond the curated set?*
+
+- **managed** (ns 10): `mudra adblock add "||ads.example^" --note "network"`,
+  `mudra adblock ls`, `mudra adblock rm "||ads.example^"`, or the same three
+  verbs over 8899 (`/adblock_set`, `/adblock_list`, `/adblock_delete`). The
+  filter string is the upsert identity; a bare host is refused with the
+  `||host^` spelling rather than stored as a rule that matches nothing.
+- **hand-written**: `~/.config/mudra/adblock.txt` — one DNR `urlFilter` per
+  line, `#` for comments — for the list NixOS or a script owns.
+
+`GET /adblock` (a plain read beside `/config`) serves the enabled managed rules
+first, then the file, deduplicated; the extension's worker replaces its dynamic
+ruleset with that list every five minutes. The static ruleset inside the package
+keeps working when mudrad is down, so a stopped daemon means fewer rules, not no
+blocking.

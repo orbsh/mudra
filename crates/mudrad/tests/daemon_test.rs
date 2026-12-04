@@ -386,3 +386,20 @@ fn a_hook_listing_shows_what_the_script_actually_listens_to() {
     let everywhere = ScriptMeta::parse(&Hook { matches: String::new(), ..legacy.clone() });
     assert_eq!(everywhere.scope(), "*");
 }
+
+#[test]
+fn ad_rules_merge_managed_first_then_the_file_deduplicated() {
+    // `/adblock` answers one list from two homes: the store collection a person
+    // edits through verbs, and the hand-written file NixOS can own. Managed
+    // wins on order (it is the list with ids and notes behind it), duplicates
+    // collapse, blanks never reach the extension.
+    let merged = mudrad::daemon::merge_ad_rules(
+        vec!["||a.example^".into(), "||shared.example^".into()],
+        vec!["||shared.example^".into(), "  ||b.example^  ".into(), String::new()],
+    );
+    assert_eq!(
+        merged,
+        vec!["||a.example^", "||shared.example^", "||b.example^"]
+    );
+    assert!(mudrad::daemon::merge_ad_rules(Vec::new(), Vec::new()).is_empty());
+}

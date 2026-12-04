@@ -231,6 +231,19 @@ enum Cmd {
         #[arg(long)]
         disable: bool,
     },
+    /// ad filters (ns 10): the rules the adblock extension pulls from /adblock
+    Adblock {
+        /// add | ls | rm
+        action: String,
+        /// DNR urlFilter, e.g. "||ads.example^"
+        filter: Option<String>,
+        /// free-text note (add)
+        #[arg(long)]
+        note: Option<String>,
+        /// store it disabled
+        #[arg(long)]
+        disable: bool,
+    },
     /// set sort preference (MRU/time/rating)
     Sort { kind: SortKind },
 }
@@ -269,6 +282,12 @@ fn main() {
             enable,
             disable,
         } => hook(&action, name, code, file, matches, enable, disable),
+        Cmd::Adblock {
+            action,
+            filter,
+            note,
+            disable,
+        } => adblock(&action, filter, note, disable),
         Cmd::Ui => ui(),
         Cmd::Sort { kind } => {
             let kind = match kind {
@@ -686,6 +705,82 @@ fn ui() -> i32 {
         );
     }
     0
+}
+
+/// ns 10: the managed half of the adblock extension's rules. `add` upserts on
+/// the filter string (a bare host is refused with the `||host^` spelling rather
+/// than stored as a rule that matches nothing), `ls` prints id/flag/filter/note,
+/// `rm` deletes. The extension picks the change up on its next `/adblock` poll.
+fn adblock(action: &str, filter: Option<String>, note: Option<String>, disable: bool) -> i32 {
+    match action {
+        "ls" | "list" => {
+            let r = ctl("/adblock_list", json!({}));
+            let rules = r["rules"].as_array().cloned().unwrap_or_default();
+            if rules.is_empty() {
+                println!("no ad filters (the extension's built-in ruleset still applies)");
+                return 0;
+            }
+            for rule in rules {
+                let flag = if rule["enabled"].as_u64().unwrap_or(0) == 1 {
+                    "on"
+                } else {
+                    "off"
+                };
+                let note = rule["note"].as_str().unwrap_or_default();
+                println!(
+                    "{} {} {} {}",
+                    rule["id"],
+                    flag,
+                    rule["filter"].as_str().unwrap_or_default(),
+                    note
+                );
+            }
+            0
+        }
+        "rm" | "delete" => {
+            let Some(filter) = filter else {
+                eprintln!("adblock rm needs a filter");
+                return 1;
+            };
+            let r = ctl("/adblock_delete", json!({ "filter": filter }));
+            if r["deleted"].as_bool().unwrap_or(false) {
+                println!("removed {filter}");
+                0
+            } else {
+                println!("no such filter: {filter}");
+                1
+            }
+        }
+        "add" | "set" => {
+            let Some(filter) = filter else {
+                eprintln!("adblock add needs a filter (a DNR urlFilter, e.g. '||ads.example^')");
+                return 1;
+            };
+            let mut body = json!({ "filter": filter });
+            if let Some(n) = note {
+                body["note"] = json!(n);
+            }
+            if disable {
+                body["enabled"] = json!(0);
+            }
+            let r = ctl("/adblock_set", body);
+            if r["ok"].as_bool() == Some(false) {
+                eprintln!("{}", r["err"].as_str().unwrap_or("adblock add failed"));
+                return 1;
+            }
+            println!(
+                "filter {} {} id={} (the extension picks it up on its next poll)",
+                r["filter"].as_str().unwrap_or_default(),
+                if r["created"].as_bool().unwrap_or(false) { "added" } else { "updated" },
+                r["id"].as_u64().unwrap_or(0),
+            );
+            0
+        }
+        other => {
+            eprintln!("unknown adblock action {other:?} (add|ls|rm)");
+            1
+        }
+    }
 }
 
 /// `@require <url>` — fetch and place the library ahead of the script, the way

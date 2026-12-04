@@ -305,6 +305,27 @@ index bodies and no 12-byte ones. The reverse read above is a lead face
   same injection point through `host:invoke` — the Hook collection is not an
   extension-storage substitute.
 
+### AdRule (ns 10) — registered 2026-12-04, per the same rule
+
+- key: `id: u64` (auto-increment via the `ad_rule` counter).
+- payload: `filter` (a `declarativeNetRequest` `urlFilter` string —
+  `||host^`, `/regex/`, or a `*$type` option tail), `note` (free text, for the
+  person reading the list), `enabled` (u8 0/1), `updated_at` (u64 millis).
+- access method: `by_ad_filter` func index on `filter` — the upsert identity, so
+  adding the same filter twice updates the note instead of stacking a second rule
+  that could disagree. Reads are full scans (a handful of rules).
+- semantics: the **managed half** of the adblock extension's rules. The extension
+  keeps its curated static ruleset inside the package (that is what works while
+  the daemon is down); this collection is the part a person edits, and `GET
+  /adblock` serves the enabled filters, managed first and then the hand-written
+  `<config>/adblock.txt`, deduplicated. Writing does NOT bump the epoch: the
+  extension polls, so there is no panel to wake. Verbs: `/adblock_set`
+  (a bare host is refused with the `||host^` spelling rather than stored as a rule
+  that matches nothing), `/adblock_list`, `/adblock_delete`.
+- boundary: the filter text is the contract with the browser's rule engine, not
+  with mudra — validation stays minimal on purpose (form, not semantics), and an
+  over-broad filter is the author's problem, exactly as it is in uBlock.
+
 ## Epoch invalidation signal
 
 mudrad bumps the `epoch` row after every CDP-driven write (page open /

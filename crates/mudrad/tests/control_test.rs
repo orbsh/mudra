@@ -1381,3 +1381,49 @@ fn vault_explains_what_is_missing_instead_of_opening_nothing() {
     assert!(err.contains("never loaded"), "{err}");
     assert!(h.calls().is_empty());
 }
+
+#[test]
+fn adblock_verbs_manage_the_rules_the_extension_pulls() {
+    // ns 10: the managed half of the adblock ruleset. The upsert identity is
+    // the filter string itself, and a bare host is refused with the DNR
+    // spelling rather than stored as a rule that silently matches nothing.
+    let mut h = Harness::new();
+
+    let err = h
+        .verb("/adblock_set", json!({"filter": "ads.example.com"}))
+        .unwrap_err();
+    assert!(err.contains("||ads.example.com^"), "{err}");
+
+    let out = h
+        .verb("/adblock_set", json!({"filter": "||ads.example^", "note": "network"}))
+        .unwrap();
+    assert_eq!(out["created"], json!(true));
+    let id = out["id"].as_u64().unwrap();
+
+    let again = h
+        .verb("/adblock_set", json!({"filter": "||ads.example^", "note": "renamed"}))
+        .unwrap();
+    assert_eq!(again["created"], json!(false));
+    assert_eq!(again["id"].as_u64(), Some(id));
+
+    let list = h.verb("/adblock_list", json!({})).unwrap();
+    let rules = list["rules"].as_array().unwrap();
+    assert_eq!(rules.len(), 1, "one filter, one row: {list}");
+    assert_eq!(rules[0]["note"], json!("renamed"));
+    assert_eq!(rules[0]["enabled"], json!(1));
+
+    // a disabled rule stays stored but leaves the extension-facing list
+    h.verb("/adblock_set", json!({"filter": "||quiet.example^", "enabled": 0}))
+        .unwrap();
+    let enabled = h.store.ad_rules_enabled().unwrap();
+    assert_eq!(enabled, vec!["||ads.example^"]);
+
+    let del = h
+        .verb("/adblock_delete", json!({"filter": "||ads.example^"}))
+        .unwrap();
+    assert_eq!(del["deleted"], json!(true));
+    let gone = h
+        .verb("/adblock_delete", json!({"filter": "||ads.example^"}))
+        .unwrap();
+    assert_eq!(gone["deleted"], json!(false));
+}

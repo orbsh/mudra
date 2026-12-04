@@ -93,6 +93,9 @@ impl<'a, R: Runtime> Controller<'a, R> {
             // ns 9: the page-side rule path (Hook collection) — JS as data,
             // governed here, executed through the existing INJECT_JS bridge
             "/hook_set" => self.hook_set(body),
+            "/adblock_set" => self.adblock_set(body),
+            "/adblock_list" => self.adblock_list(),
+            "/adblock_delete" => self.adblock_delete(body),
             "/hook_list" => self.hook_list(),
             "/hook_delete" => self.hook_delete(body),
             "/sort" => self.sort(body),
@@ -885,6 +888,85 @@ impl<'a, R: Runtime> Controller<'a, R> {
             })
             .collect();
         Ok(json!({ "hooks": hooks }))
+    }
+
+    /// POST /adblock_set {filter, note?, enabled?} — the managed half of the
+    /// adblock extension's rules. Upsert on the filter string itself: `||ads.example^`
+    /// added twice is one rule with a newer note, never two entries that disagree.
+    pub fn adblock_set(&mut self, body: &Value) -> Result<Value, String> {
+        let filter = body
+            .get("filter")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|f| !f.is_empty())
+            .ok_or("adblock_set needs a filter")?
+            .to_string();
+        if !filter.starts_with("||") && !filter.contains('/') && !filter.contains('*') {
+            // A bare domain is what people type; DNR wants `||host^`. Say the
+            // shape instead of storing something that silently matches nothing.
+            return Err(format!(
+                "filter {filter:?} looks like a bare host — write it as \"||{filter}^\" (DNR urlFilter)"
+            ));
+        }
+        let existing = self
+            .store
+            .ad_rule_by_filter(&filter)
+            .map_err(serr)?
+            .map(|(_, r)| r);
+        let note = body
+            .get("note")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .or_else(|| existing.as_ref().map(|r| r.note.clone()))
+            .unwrap_or_default();
+        let enabled = match body.get("enabled").and_then(Value::as_u64) {
+            Some(v) => u8::from(v != 0),
+            None => existing.as_ref().map(|r| r.enabled).unwrap_or(1),
+        };
+        let at = crate::watch::now_ms();
+        let (id, created) = self
+            .store
+            .ad_rule_upsert(&filter, &note, enabled, at)
+            .map_err(serr)?;
+        Ok(json!({
+            "id": id,
+            "created": created,
+            "filter": filter,
+            "enabled": enabled,
+            "synced": 0,
+        }))
+    }
+
+    /// POST /adblock_list — every managed rule, id order.
+    pub fn adblock_list(&self) -> Result<Value, String> {
+        let rules: Vec<Value> = self
+            .store
+            .ad_rules_all()
+            .map_err(serr)?
+            .into_iter()
+            .map(|(k, r)| {
+                json!({
+                    "id": k.id,
+                    "filter": r.filter,
+                    "note": r.note,
+                    "enabled": r.enabled,
+                    "updated_at": r.updated_at,
+                })
+            })
+            .collect();
+        Ok(json!({ "rules": rules }))
+    }
+
+    /// POST /adblock_delete {filter} — the extension's next poll drops it.
+    pub fn adblock_delete(&mut self, body: &Value) -> Result<Value, String> {
+        let filter = body
+            .get("filter")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|f| !f.is_empty())
+            .ok_or("adblock_delete needs a filter")?;
+        let deleted = self.store.ad_rule_delete_by_filter(filter).map_err(serr)?;
+        Ok(json!({ "deleted": deleted }))
     }
 
     /// POST /hook_delete {name} — remove both halves (primary + by_name).

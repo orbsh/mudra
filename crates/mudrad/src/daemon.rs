@@ -186,10 +186,19 @@ async fn handle_control_conn(mut sock: TcpStream, d: Arc<Daemon>) -> std::io::Re
         return http_response(&mut sock, status, payload.as_bytes(), "application/json").await;
     }
     if method == "get" && path == "/adblock" {
-        // Read-only, and no store lock: the list is a file. A browser-fetchable
-        // read (the adblock extension's worker), so it sits beside /config and
-        // not behind the POST-only verb surface.
-        let payload = json!({ "ok": true, "rules": crate::config::adblock_filters() });
+        // Two sources, one answer: the managed rules (ns 10, edited through
+        // /adblock_set) and the hand-written list in `<config>/adblock.txt`
+        // (NixOS can own that one). Managed first, file second, deduplicated —
+        // a filter in both places is one rule.
+        //
+        // A browser-fetchable read beside /config, so it sits outside the
+        // POST-only verb surface; the store lock is held only for the read.
+        let managed = {
+            let store = d.store.lock().await;
+            store.ad_rules_enabled().unwrap_or_default()
+        };
+        let rules = merge_ad_rules(managed, crate::config::adblock_filters());
+        let payload = json!({ "ok": true, "rules": rules });
         return http_response(&mut sock, 200, payload.to_string().as_bytes(), "application/json").await;
     }
     if method == "options" {
@@ -289,6 +298,21 @@ pub(crate) async fn run_verb(d: &Arc<Daemon>, path: &str, req: Value) -> Result<
         // (or its runtime side effects) may have bumped — an unreadable
         // epoch is an error, not a stale number
         d.publish_epoch(store.epoch().map_err(|e| e.to_string())?);
+    }
+    out
+}
+
+/// The two ad-rule sources as one list: managed first, then whatever the file
+/// says, first occurrence wins. Dedup on the string, because a filter repeated
+/// across the two homes is one rule — and because the extension turns the list
+/// into rule ids by position, two copies would be two rules with one meaning.
+pub fn merge_ad_rules(managed: Vec<String>, from_file: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::with_capacity(managed.len() + from_file.len());
+    for f in managed.into_iter().chain(from_file) {
+        let f = f.trim().to_string();
+        if !f.is_empty() && !out.contains(&f) {
+            out.push(f);
+        }
     }
     out
 }

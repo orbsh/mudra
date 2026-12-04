@@ -386,8 +386,9 @@ hand-rolled JSON with id-routed waiters and self-removing timeouts (no JSON-RPC 
 - **Browser-side extensions** are the other expansion point: every window loads
   `frontend/` (mudra-keys, not optional) plus every sibling `extensions/<name>/` with a
   `manifest.json` — `extensions/adblock/` is the MV3 `declarativeNetRequest` blocker
-  (network-level; a hook can only hide what has already loaded). Rules beyond the static
-  set come from `GET /adblock`, which serves `~/.config/mudra/adblock.txt` to the
+  (network-level; a hook can only hide what has already loaded). Rules beyond the curated
+  static set come from `GET /adblock`, which serves the managed collection (ns 10, `mudra
+  adblock add|ls|rm`) and then `~/.config/mudra/adblock.txt`, deduplicated, to the
   extension's worker. The Bitwarden extension installs under `<data>/extensions/`.
 - **Not implemented**: the `store` arm (extension state belongs to the extension; the
   host-owned event log is delivery infrastructure, not storage), the `iterate` arms (empty;

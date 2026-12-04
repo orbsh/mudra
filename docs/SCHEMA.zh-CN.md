@@ -239,6 +239,24 @@ Rust 重写的 mudrad 用单一 fjall store 取代 sqlite 文件，经 okm 静�
   托的子进程），它经 `host:invoke` 抵达同一个注入点——Hook collection 不是
   扩展存储的替代品。
 
+### AdRule（ns 10）——2026-12-04 登记，同一条纪律
+
+- key：`id: u64`（自增，走 `ad_rule` 计数器）。
+- payload：`filter`（`declarativeNetRequest` 的 `urlFilter` 字符串——`||host^`、
+  `/regex/`、或带 `*$type` 选项尾巴）、`note`（自由文本，给人看列表用）、
+  `enabled`（u8 0/1）、`updated_at`（u64 毫秒）。
+- 访问方法：`filter` 上的 `by_ad_filter` func 索引——upsert 身份，同一个
+  filter 加两次是更新 note，而不是叠出两条互相矛盾的规则。读取走全扫
+  （规则就一小把）。
+- 语义：adblock 扩展规则的**受管那一半**。扩展的精选静态规则集留在包内
+  （daemon 不在时也能拦）；这个 collection 是人来编辑的部分，`GET /adblock`
+  把启用的 filter 发出去——受管的在前、手写的 `<config>/adblock.txt` 在后、
+  去重。写库不 bump epoch：扩展是轮询的，没有面板要唤醒。动词：`/adblock_set`
+  （裸域名会被拒绝并给出 `||host^` 写法，而不是存一条什么也匹配不到的规则）、
+  `/adblock_list`、`/adblock_delete`。
+- 边界：filter 文本是与浏览器规则引擎的契约，不是与 mudra 的——校验故意只
+  查形态不判语义，规则过宽是作者的事，和 uBlock 里一样。
+
 ## epoch 失效信号
 
 mudrad 每完成一次 CDP 驱动的写库（开页 / 页销毁 / 标题更新、tag 变更）

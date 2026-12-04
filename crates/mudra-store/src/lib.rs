@@ -98,6 +98,13 @@ pub struct HookKey {
     pub id: u64,
 }
 
+/// Ad-filter identity: surrogate id, `filter` is the upsert identity
+/// (indexed) — same discipline as `HookKey`.
+#[derive(KeyEncode, Clone, PartialEq, Eq, Debug, Default)]
+pub struct AdRuleKey {
+    pub id: u64,
+}
+
 /// State identity: a fixed slot from the closed set in [`state`].
 #[derive(KeyEncode, Clone, PartialEq, Eq, Debug, Default)]
 pub struct StateKey {
@@ -356,6 +363,7 @@ pub mod state {
     pub const HISTORY_ID: u8 = 12;
     pub const EVENT_ID: u8 = 13;
     pub const HOOK_ID: u8 = 14;
+    pub const AD_RULE_ID: u8 = 15;
 }
 
 /// One opaque raw value per State slot (text settings, u64 counters, the
@@ -944,6 +952,31 @@ pub struct Hook {
     pub updated_at: u64,
 }
 
+fn ad_filter(a: &AdRule) -> [String; 1] {
+    [a.filter.clone()]
+}
+
+/// One ad filter: a `declarativeNetRequest` `urlFilter` string, managed from
+/// mudra instead of a text file. The extension keeps its curated static ruleset
+/// (that is what works while the daemon is down); this collection is the part a
+/// person edits — one home, one verb surface, and the panel can grow a view over
+/// it later.
+///
+/// `filter` is the upsert identity (`||ads.example^`, `*$image,domain=x`), so a
+/// second `adblock add` of the same string updates the note instead of stacking
+/// duplicates. `enabled` is u8 (the derive has no bool). Writing does NOT bump
+/// the epoch — the extension polls `/adblock`, so there is no panel to wake.
+#[derive(DocumentEncode, Clone, PartialEq, Eq, Debug, Default)]
+#[ok_ref(AdRuleKey)]
+#[ok_ns(10)]
+#[ok_index(by_ad_filter { func(ad_filter) })]
+pub struct AdRule {
+    pub filter: String,
+    pub note: String,
+    pub enabled: u8,
+    pub updated_at: u64,
+}
+
 /// Address-bar style similarity: subsequence match of `query` over
 /// `target` (case-insensitive), rewarding contiguous runs and early
 /// matches. Returns 0.0..=1.0; a query that is not a subsequence is 0.
@@ -1038,6 +1071,7 @@ pub use __OkmIndex_SiteWidth_by_site as BySite;
 pub use __OkmIndex_Tag_by_name as ByTagName;
 pub use __OkmIndex_Tag_by_parent as ByTagParent;
 pub use __OkmIndex_Hook_by_name as ByHookName;
+pub use __OkmIndex_AdRule_by_ad_filter as ByAdFilter;
 
 // ================= engine-free byte layout =================
 
@@ -1099,6 +1133,7 @@ pub struct MudraStore {
     pub history: Collection<FjallStore, HistoryKey, History>,
     pub events: Collection<FjallStore, EventKey, Event>,
     pub hooks: Collection<FjallStore, HookKey, Hook>,
+    pub ad_rules: Collection<FjallStore, AdRuleKey, AdRule>,
     db: FjallStore,
     /// The bar's resident corpus, built on first read and kept in step by the
     /// two history write paths (see [`HistoryIndex`]). Interior mutability
@@ -1126,6 +1161,7 @@ impl MudraStore {
             history: Collection::open(store.clone())?,
             events: Collection::open(store.clone())?,
             hooks: Collection::open(store.clone())?,
+            ad_rules: Collection::open(store.clone())?,
             db: store,
             history_index: std::cell::RefCell::new(HistoryIndex::default()),
             history_index_built: std::cell::Cell::new(false),
@@ -1691,6 +1727,73 @@ impl MudraStore {
     pub fn hook_delete_by_name(&mut self, name: &str) -> StoreResult<bool> {
         match self.hook_by_name(name)? {
             Some((k, _)) => self.hooks.purge(&k),
+            None => Ok(false),
+        }
+    }
+
+    // ---- ad filters (ns 10): the rules the adblock extension pulls ---------
+
+    pub fn ad_rule_by_filter(&self, filter: &str) -> StoreResult<Option<(AdRuleKey, AdRule)>> {
+        Ok(self
+            .ad_rules
+            .scan::<ByAdFilter>(filter.as_bytes())
+            .collect::<okm_core::error::Result<Vec<_>>>()?
+            .into_iter()
+            .filter_map(|(_, pk, row)| row.map(|r| (pk.decoded, r)))
+            .next())
+    }
+
+    /// Idempotent upsert on `filter`; returns `(id, created)`.
+    pub fn ad_rule_upsert(
+        &mut self,
+        filter: &str,
+        note: &str,
+        enabled: u8,
+        at: u64,
+    ) -> StoreResult<(u64, bool)> {
+        let row = AdRule {
+            filter: filter.to_string(),
+            note: note.to_string(),
+            enabled,
+            updated_at: at,
+        };
+        match self.ad_rule_by_filter(filter)? {
+            Some((k, _)) => {
+                self.ad_rules.put(&k, &row)?;
+                Ok((k.id, false))
+            }
+            None => {
+                let k = AdRuleKey { id: self.next_id(state::AD_RULE_ID)? };
+                self.ad_rules.put(&k, &row)?;
+                Ok((k.id, true))
+            }
+        }
+    }
+
+    pub fn ad_rules_all(&self) -> StoreResult<Vec<(AdRuleKey, AdRule)>> {
+        let mut rows: Vec<(AdRuleKey, AdRule)> = Vec::new();
+        for k in all_keys(&self.ad_rules)? {
+            if let Some(r) = self.ad_rules.get_row(&k)? {
+                rows.push((k, r));
+            }
+        }
+        rows.sort_by_key(|(k, _)| k.id);
+        Ok(rows)
+    }
+
+    /// The enabled filters, id order — what `/adblock` serves the extension.
+    pub fn ad_rules_enabled(&self) -> StoreResult<Vec<String>> {
+        Ok(self
+            .ad_rules_all()?
+            .into_iter()
+            .filter(|(_, r)| r.enabled == 1)
+            .map(|(_, r)| r.filter)
+            .collect())
+    }
+
+    pub fn ad_rule_delete_by_filter(&mut self, filter: &str) -> StoreResult<bool> {
+        match self.ad_rule_by_filter(filter)? {
+            Some((k, _)) => self.ad_rules.purge(&k),
             None => Ok(false),
         }
     }

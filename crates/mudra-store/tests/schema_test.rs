@@ -656,3 +656,48 @@ fn hook_delete_removes_both_halves_and_frees_the_name() {
     s2.hook_upsert("tmp", "d.test", "4;", 1, 40).unwrap();
     assert_eq!(s2.epoch().unwrap(), e0);
 }
+
+// ================= ns 10: ad filters =================
+
+#[test]
+fn ad_rule_upsert_is_idempotent_on_the_filter_string() {
+    // Contract (SCHEMA ns 10): the filter IS the identity — adding the same
+    // `||host^` twice updates the note, it never stacks a second rule that
+    // could disagree with the first.
+    let (_d, mut s) = open_tmp();
+    let (id1, created1) = s
+        .ad_rule_upsert("||ads.example^", "example network", 1, 1000)
+        .unwrap();
+    assert!(created1);
+    let (id2, created2) = s
+        .ad_rule_upsert("||ads.example^", "still the same network", 1, 2000)
+        .unwrap();
+    assert!(!created2);
+    assert_eq!(id1, id2);
+
+    let (k, r) = s
+        .ad_rule_by_filter("||ads.example^")
+        .unwrap()
+        .expect("indexed lookup finds it");
+    assert_eq!(k.id, id1);
+    assert_eq!(r.note, "still the same network");
+    assert_eq!(r.updated_at, 2000);
+    assert_eq!(s.ad_rules_all().unwrap().len(), 1);
+}
+
+#[test]
+fn ad_rules_enabled_is_the_extension_facing_list() {
+    let (_d, mut s) = open_tmp();
+    s.ad_rule_upsert("||off.example^", "", 0, 1).unwrap();
+    s.ad_rule_upsert("||on-a.example^", "", 1, 2).unwrap();
+    s.ad_rule_upsert("||on-b.example^", "", 1, 3).unwrap();
+    assert_eq!(
+        s.ad_rules_enabled().unwrap(),
+        vec!["||on-a.example^", "||on-b.example^"],
+        "disabled rules are stored but not served"
+    );
+
+    assert!(s.ad_rule_delete_by_filter("||on-a.example^").unwrap());
+    assert!(!s.ad_rule_delete_by_filter("||on-a.example^").unwrap());
+    assert_eq!(s.ad_rules_enabled().unwrap(), vec!["||on-b.example^"]);
+}
