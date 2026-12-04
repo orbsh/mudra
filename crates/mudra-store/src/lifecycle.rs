@@ -313,6 +313,77 @@ impl MudraStore {
         Ok(Some(self.bump_epoch()?))
     }
 
+    /// Reconcile a snapshot into the rows WITHOUT emitting page events, and
+    /// bump the epoch only when something actually moved.
+    ///
+    /// This is the title-refresh path, and it exists because Chromium never
+    /// tells anyone about a title: a document that sets `document.title` after
+    /// load produces no `Target.targetInfoChanged` (measured 2026-12-04 — a
+    /// title written through `Runtime.evaluate` emitted nothing at all). The
+    /// row therefore kept whatever `targetInfo.title` said at creation, which
+    /// for a page that had not loaded yet is the URL minus its scheme. Hence
+    /// the symptom the panel showed: a running page labelled with its link, and
+    /// the real title appearing only once the row was rewritten by some other
+    /// event.
+    ///
+    /// Unknown targets are upserted (a missed `targetCreated` must not leave a
+    /// page invisible); known ones only get url/title refreshed.
+    pub fn refresh_targets(
+        &mut self,
+        instance_id: u32,
+        infos: &[TargetInfo],
+        ts: u64,
+    ) -> StoreResult<bool> {
+        if infos.is_empty() {
+            return Ok(false);
+        }
+        let open = self.pages_of_instance(instance_id, true)?;
+        let mut changed = false;
+        for info in infos {
+            match open.iter().find(|(_, p)| p.target_id == info.target_id) {
+                Some((k, p)) => {
+                    if p.url != info.url || p.title != info.title {
+                        let mut row = p.clone();
+                        row.url = info.url.clone();
+                        row.title = info.title.clone();
+                        self.pages.put(k, &row)?;
+                        changed = true;
+                    }
+                }
+                None => {
+                    self.upsert_target(instance_id, info, ts, false)?;
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.bump_epoch()?;
+        }
+        Ok(changed)
+    }
+
+    /// An instance that stopped has no open pages. Rows must not keep
+    /// reporting themselves as running: the panel draws open rows live and
+    /// closed rows struck through, so a browser that died left its pages
+    /// looking alive forever — with the title they were born with.
+    pub fn close_pages_of_instance(&mut self, instance_id: u32, ts: u64) -> StoreResult<Option<u64>> {
+        let open = self.pages_of_instance(instance_id, true)?;
+        let mut any = false;
+        for (k, mut p) in open {
+            if p.closed_at != 0 {
+                continue;
+            }
+            p.closed_at = ts;
+            self.pages.put(&k, &p)?;
+            any = true;
+        }
+        if any {
+            Ok(Some(self.bump_epoch()?))
+        } else {
+            Ok(None)
+        }
+    }
+
     /// One CDP targetInfo -> pages row (the port of `page_upsert_by_target`).
     /// Identity order: (instance, target) row wins; else revive the latest
     /// closed same-URL row; else insert. Returns the row key and why.

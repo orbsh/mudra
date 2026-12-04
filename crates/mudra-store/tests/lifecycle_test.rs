@@ -398,3 +398,56 @@ fn event_args_carry_the_self_describing_snapshot() {
     assert_eq!(tags[1]["tag_ids"], serde_json::json!([t1.id, t2.id]));
     assert_eq!(tags[1]["page_id"], serde_json::json!(pk.id));
 }
+
+#[test]
+fn refresh_targets_carries_a_title_that_no_event_announces() {
+    // Chromium does not emit `Target.targetInfoChanged` for a document title
+    // change, so a live row only learns its title from this reconcile. It must
+    // write on a difference, stay quiet otherwise (the epoch is watched by the
+    // panel), and never leave a new target invisible.
+    let (_d, mut s) = open_tmp();
+    let born = info("T1", "https://x.test/", "", "");
+    s.sync_targets(1, std::slice::from_ref(&born), 100, false).unwrap();
+    assert_eq!(s.page_by_target("T1").unwrap().unwrap().1.title, "");
+
+    let loaded = info("T1", "https://x.test/", "Real Title", "");
+    assert!(
+        s.refresh_targets(1, std::slice::from_ref(&loaded), 200).unwrap(),
+        "a title change is a change"
+    );
+    assert_eq!(s.page_by_target("T1").unwrap().unwrap().1.title, "Real Title");
+
+    assert!(
+        !s.refresh_targets(1, std::slice::from_ref(&loaded), 300).unwrap(),
+        "same snapshot, no write"
+    );
+
+    // a target nobody announced (missed targetCreated) still gets a row
+    let missed = info("T2", "https://y.test/", "Other", "");
+    assert!(s.refresh_targets(1, &[loaded, missed], 400).unwrap());
+    assert!(s.page_by_target("T2").unwrap().is_some());
+}
+
+#[test]
+fn close_pages_of_instance_retires_the_rows_a_dead_browser_left_open() {
+    // A stopped instance has no open pages. The panel draws open rows live, so
+    // leaving them was the reason a dead page kept looking alive.
+    let (_d, mut s) = open_tmp();
+    s.sync_targets(1, &[info("T1", "https://x.test/", "X", "")], 100, false).unwrap();
+    s.sync_targets(2, &[info("T9", "https://z.test/", "Z", "")], 100, false).unwrap();
+
+    assert!(s.close_pages_of_instance(1, 500).unwrap().is_some());
+    // `page_by_target` is the OPEN-row lookup, so the retired row comes from the
+    // all-rows read
+    let row = s
+        .pages_of_instance(1, false)
+        .unwrap()
+        .into_iter()
+        .find(|(_, p)| p.target_id == "T1")
+        .expect("row survives its close")
+        .1;
+    assert_ne!(row.closed_at, 0);
+    assert!(s.close_pages_of_instance(1, 600).unwrap().is_none(), "nothing left open");
+    // another instance keeps its own open page
+    assert_eq!(s.page_by_target("T9").unwrap().unwrap().1.closed_at, 0);
+}

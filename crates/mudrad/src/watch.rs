@@ -245,7 +245,13 @@ impl WatchSession {
     /// Public so the daemon's stream-end branch (event loop exits) can
     /// call it without consuming the session.
     pub fn teardown<N: FnMut(u64)>(store: &mut MudraStore, instance_id: u32, notify: &mut N) -> Result<(), String> {
-        if let Some(epoch) = store.mark_down(instance_id, now_ms()).map_err(serr)? {
+        let ts = now_ms();
+        if let Some(epoch) = store.mark_down(instance_id, ts).map_err(serr)? {
+            notify(epoch);
+        }
+        // no browser, no open pages: leaving the rows "running" is what made a
+        // dead page keep a live-looking row (with the title it was born with)
+        if let Some(epoch) = store.close_pages_of_instance(instance_id, ts).map_err(serr)? {
             notify(epoch);
         }
         Ok(())

@@ -131,8 +131,17 @@ acceptance criteria: **`docs/SCHEMA.md`** (Chinese twin: `docs/SCHEMA.zh-CN.md`)
   works on error pages too.
 - **Navigation**: `Page.navigate`, `Page.reload`, `Page.getNavigationHistory`,
   `Page.navigateToHistoryEntry` — all behind the single `/nav` verb.
-- **Realtime sync**: `targetCreated` / `infoChanged` → upsert page (url/title live);
-  `targetDestroyed` → set `closed_at`. No polling.
+- **Realtime sync**: `targetCreated` / `targetInfoChanged` → upsert page (a new target,
+  a navigation); `targetDestroyed` → set `closed_at`.
+- **Titles are polled, not pushed**: chromium emits no `targetInfoChanged` for a
+  `document.title` change (measured 2026-12-04 — writing the title through
+  `Runtime.evaluate` produced no event at all), so every watcher re-reads the debug
+  port's `/json` every 3 s and folds url/title differences into the rows without
+  emitting page events (`refresh_targets`, epoch bumped only when something moved). A
+  title set on a live page lands in the store within one tick. Without the poll the row
+  keeps the title its target had at creation — for a page still loading, Chromium's
+  default, which is the URL minus its scheme, so the console showed a link where the
+  title belonged until some other event rewrote the row.
 - **New-window interception (cascade)**: in `--app`, `_blank` / `window.open` still open a
   chrome-default window, so `mudrad` injects a script (override `window.open`, capture
   `a[target=_blank]` → Image beacon → local `/open` → a new `--app`). It must be injected
@@ -144,7 +153,10 @@ acceptance criteria: **`docs/SCHEMA.md`** (Chinese twin: `docs/SCHEMA.zh-CN.md`)
 - **Close semantics**: mudra-initiated close deletes the page (no trace); a WM close or a
   crash keeps the row and only marks `closed_at`. All three close paths (`close_target` /
   `close_page` / `mark_down`) emit `page_close` — a dead instance produces no
-  `targetDestroyed`, so teardown must emit it.
+  `targetDestroyed`, so teardown must emit it. An instance that stops also has its open
+  pages closed (`close_pages_of_instance`, from teardown and from the scheduler's 2 s
+  scan), because "running" is what the console draws as live: a browser that died while
+  the daemon was down would otherwise leave rows claiming to be open forever.
 - **Event log rules**: baseline replay at daemon start is not a page event (a restart is
   not a page open); the refresh branch emits `page_open` only when the URL actually
   changed — a title-only change is metadata, not an event.

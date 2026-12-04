@@ -606,11 +606,31 @@ pub async fn watch_instance(d: Arc<Daemon>, instance_id: u32, port: u16, ctx: St
         return;
     }
 
-    // event loop: await outside the lock, apply inside
+    // event loop: await outside the lock, apply inside. A 3 s tick polls the
+    // debug port's /json beside the event stream, because chromium does NOT
+    // emit `Target.targetInfoChanged` for a document title change: a live row
+    // would otherwise keep the title it was created with (for a page that had
+    // not loaded yet, that is the URL without its scheme — the panel showed a
+    // link where the title belonged).
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(3));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    tick.tick().await; // the first tick fires immediately; skip it (baseline ran)
     loop {
-        let ev = match conn.next_event().await {
-            Some(ev) => ev,
-            None => break, // stream end = instance gone
+        // two wake-ups: the event stream, and the title poll
+        enum Wake {
+            Event(Option<Value>),
+            Poll,
+        }
+        let ev = match tokio::select! {
+            ev = conn.next_event() => Wake::Event(ev),
+            _ = tick.tick() => Wake::Poll,
+        } {
+            Wake::Poll => {
+                refresh_titles(&d, instance_id, port, &ctx).await;
+                continue;
+            }
+            Wake::Event(Some(ev)) => ev,
+            Wake::Event(None) => break, // stream end = instance gone
         };
         let (created, step) = {
             let mut store = d.store.lock().await;
@@ -653,6 +673,34 @@ pub async fn watch_instance(d: Arc<Daemon>, instance_id: u32, port: u16, ctx: St
         }
     }
     teardown(&d, instance_id).await;
+}
+
+/// Poll one instance's `/json` and fold url/title changes into its rows.
+///
+/// Chromium never reports a document title: `Target.targetInfoChanged` fires for
+/// navigations, not for `document.title = …`. Without this poll a live row keeps
+/// the title it was created with — for a page whose document had not loaded yet,
+/// Chromium's default, which is the URL without its scheme. That is the whole
+/// reason the panel appeared to show "a link while running, the title when
+/// closed": the title only arrived when some other event rewrote the row.
+async fn refresh_titles(d: &Daemon, instance_id: u32, port: u16, ctx: &str) {
+    let Ok(rows) = cdp::list_targets(port).await else {
+        return; // the port is gone; the stream end is the authority on that
+    };
+    let infos = crate::watch::page_infos(&Value::Array(rows));
+    if infos.is_empty() {
+        return;
+    }
+    let mut store = d.store.lock().await;
+    match store.refresh_targets(instance_id, &infos, crate::watch::now_ms()) {
+        Ok(true) => {
+            if let Ok(e) = store.epoch() {
+                d.publish_epoch(e);
+            }
+        }
+        Ok(false) => {}
+        Err(e) => eprintln!("[watcher] {ctx}: title poll failed: {e}"),
+    }
 }
 
 /// Stream-end/never-ready teardown under one short lock.
@@ -977,8 +1025,9 @@ pub async fn scheduler(d: Arc<Daemon>) {
     let mut ticker = tokio::time::interval(std::time::Duration::from_secs(2));
     loop {
         ticker.tick().await;
+        let mut retired: Vec<u64> = Vec::new();
         let candidates: Vec<(u32, u16, String)> = {
-            let store = d.store.lock().await;
+            let mut store = d.store.lock().await;
             let mut out = Vec::new();
             match mudra_store::all_keys(&store.instances) {
                 Ok(keys) => {
@@ -989,7 +1038,19 @@ pub async fn scheduler(d: Arc<Daemon>) {
                             {
                                 out.push((k.id, i.port as u16, i.profile));
                             }
-                            Ok(_) => {}
+                            // not running = no open pages. The row would
+                            // otherwise keep claiming to be live (the panel
+                            // draws open rows live, closed rows struck
+                            // through) — and nothing else closes it, because
+                            // there is no watcher session to tear down.
+                            Ok(_) => match store.close_pages_of_instance(k.id, crate::watch::now_ms()) {
+                                Ok(Some(e)) => retired.push(e),
+                                Ok(None) => {}
+                                Err(e) => eprintln!(
+                                    "[mudrad] scheduler could not retire instance {}'s pages: {e}",
+                                    k.id
+                                ),
+                            },
                             // a mid-walk refusal ends this round, not the
                             // loop: the next tick starts over (2s later)
                             Err(e) => {
@@ -1003,6 +1064,9 @@ pub async fn scheduler(d: Arc<Daemon>) {
             }
             out
         };
+        for e in retired {
+            d.publish_epoch(e);
+        }
         let mut watched = d.watched.lock().await;
         watched.retain(|_, h| !h.is_finished());
         for (id, port, ctx) in candidates {

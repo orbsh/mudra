@@ -88,7 +88,9 @@ mudra ui                          # web 控制台
 
 - **Target**：`Target.createTarget` 开页、`Page.close` 关页、`Target.activateTarget` 聚焦；`Target.getTargets` 列所有 target（url/title/type），因此按页精确控制对错误页同样成立。
 - **导航**：`Page.navigate`、`Page.reload`、`Page.getNavigationHistory`、`Page.navigateToHistoryEntry`——统一走 `/nav` 一个动词。
-- **实时同步**：`targetCreated` / `infoChanged` → upsert page（url/title 实时）；`targetDestroyed` → 置 `closed_at`。不轮询。
+- **实时同步**：`targetCreated` / `targetInfoChanged` → upsert page（新页、导航）；`targetDestroyed` → 置 `closed_at`。
+- **标题靠轮询，不靠推送**：chromium 对 `document.title` 变化不发 `targetInfoChanged`（2026-12-04 实测：用 `Runtime.evaluate` 改标题，一个事件都没有），所以每个 watcher 每 3 秒重读一次调试端口的 `/json`，把 url/title 差异折进行里而不发页面事件（`refresh_targets`，只有真变化才 bump epoch）。活页上改标题，一次 tick 内落库。没有这一步，行会一直保留 target 创建时的标题——页面还没加载完时那是 chromium 的默认标题，也就是去掉 scheme 的 URL，于是控制台在标题的位置显示了链接，直到别的什么事件把行重写一遍。
+- **实例停了就没有开着的页**：`close_pages_of_instance` 在 teardown 和调度器 2 秒扫描里都会跑——"running" 正是控制台画成活页的依据，而 daemon 停着时死掉的浏览器会留下永远显示为开着的行。
 - **新窗口拦截（级联）**：`--app` 里 `_blank` / `window.open` 仍会开出 chrome 默认窗口，所以 `mudrad` 注入脚本（改写 `window.open`、捕获 `a[target=_blank]` → Image beacon → 本地 `/open` → 新的 `--app`）。**每个新 page target 出现时都要注入**（`Target.targetCreated` → `Page.addScriptToEvaluateOnNewDocument`）；否则 mudrad 自己开出的窗口没带脚本，它里面再点 `_blank` 又退回 chrome 默认。
 - **窗口 ↔ 实例映射**：拉起时即记录（地址、pid、窗口 id）——CDP target 归属对齐到 niri 窗口 id，从不看窗口标题。
 - **关闭语义**：mudra 主动关 → 从归档删除（不留痕）；WM 关窗或崩溃 → 保留该行、只标 `closed_at`。三个关闭出口（`close_target` / `close_page` / `mark_down`）都发 `page_close`——实例尸体不会产生 `targetDestroyed`，teardown 必须补发。
