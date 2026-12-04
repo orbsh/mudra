@@ -326,9 +326,22 @@ const MudraBar = {
     box.style.cssText = "flex:1 1 auto;min-height:0;overflow-y:auto;box-sizing:border-box";
     // Key column padded to the widest key: descriptions line up in one column
     // instead of ragging a pixel or two with every row.
-    const keyW = rows.reduce((w, r) => Math.max(w, (r.key || "").length), 0);
+    const keyW = rows.reduce((w, r) => Math.max(w, r.header ? 0 : (r.key || "").length), 0);
     const descColor = MudraConfig.withAlpha(fg, 0.72);
     for (const r of rows) {
+      // A section title, not a row: no key column, dimmer, and set apart from
+      // the rows above — the keymap reads as groups instead of one list.
+      if (r.header) {
+        const h = document.createElement("div");
+        h.textContent = r.header;
+        h.style.cssText = [
+          `padding:${box.childElementCount ? 7 : 3}px 10px 1px`,
+          "font-weight:600", "letter-spacing:.06em", "text-transform:uppercase",
+          "font-size:.86em", "opacity:.62", "white-space:pre",
+        ].join(";");
+        box.appendChild(h);
+        continue;
+      }
       const row = document.createElement("div");
       row.style.cssText = `display:flex;gap:12px;padding:0 10px;white-space:pre;line-height:${cfg.statusHeight + 2}px`;
       const k = document.createElement("span");

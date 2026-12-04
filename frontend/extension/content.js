@@ -522,37 +522,58 @@
   // freed `s`/`f` take the browser's left/right — history back and forward.
   // `aliases` are a second key for the same verb (o/O are the mnemonic twins of
   // a/A); an explicit `keybindings` entry always beats both.
+  //
+  // `group` is the ? panel's section, and the order inside a group is this
+  // definition order — not the alphabet. The panel is a map of the keyboard: an
+  // alphabetical list dissolves the one thing that makes a layout learnable,
+  // that a cluster of keys belongs together (the esdf cluster does the moving,
+  // the whole-page form above its half-page form on each axis).
   const COMMANDS = {
-    hint:    { defaultKey: "w", desc: "link hints — open (this page)", run: (_a, o) => startHints(false, o) },
-    hintNew: { defaultKey: "W", desc: "link hints — new (another page)", run: (_a, o) => startHints(true, o) },
-    halfPageUp:  { defaultKey: "e", desc: "scroll up half a page", run: (_a, o) => scrollHalfPage(-1, o) },
-    halfPageDown: { defaultKey: "d", desc: "scroll down half a page", run: (_a, o) => scrollHalfPage(1, o) },
-    back:    { defaultKey: "s", desc: "history back", run: () => history.go(-1) },
-    forward: { defaultKey: "f", desc: "history forward", run: () => history.go(1) },
-    insert:  { defaultKey: "i", desc: "insert mode (focus input)", run: () => startInsert() },
-    scrollDown:  { defaultKey: "j", desc: "scroll down one line", run: (_a, o) => scrollLines(1, o) },
-    scrollUp:    { defaultKey: "k", desc: "scroll up one line", run: (_a, o) => scrollLines(-1, o) },
-    scrollLeft:  { defaultKey: "h", desc: "scroll left", run: (_a, o) => scrollCols(-1, o) },
-    scrollRight: { defaultKey: "l", desc: "scroll right", run: (_a, o) => scrollCols(1, o) },
-    // A whole page lost its keys to the half page; still bindable
-    pageDown:    { defaultKey: null, desc: "page down (bindable)", run: (_a, o) => scrollPage(1, o) },
-    pageUp:      { defaultKey: null, desc: "page up (bindable)", run: (_a, o) => scrollPage(-1, o) },
-    scrollTop:   { defaultKey: "g", desc: "scroll to top / <N>% of page", run: (_a, o) => scrollToPctOrTop(o) },
-    scrollBottom:{ defaultKey: "G", desc: "scroll to bottom", run: () => scrollToBottom() },
-    refresh: { defaultKey: "r", desc: "reload page", run: () => location.reload() },
-    tag:     { defaultKey: "t", desc: "toggle tag on this page", run: () => showTagPrompt() },
-    // Both verbs have two entry points: the key types the verb into the line
-    // (`a` ≡ `:open `, which is why completion and the key share one surface),
-    // and pickCmd fires the verb once the line carries an address.
-    open:    { defaultKey: "a", aliases: ["o"], desc: "open a url, search, or filter history",
+    // direction
+    pageUp:      { defaultKey: null, group: "move", desc: "up a whole page", run: (_a, o) => scrollPage(-1, o) },
+    halfPageUp:  { defaultKey: "e", group: "move", desc: "up half a page", run: (_a, o) => scrollHalfPage(-1, o) },
+    pageDown:    { defaultKey: null, group: "move", desc: "down a whole page", run: (_a, o) => scrollPage(1, o) },
+    halfPageDown:{ defaultKey: "d", group: "move", desc: "down half a page", run: (_a, o) => scrollHalfPage(1, o) },
+    back:        { defaultKey: "s", group: "move", desc: "history back", run: () => history.go(-1) },
+    forward:     { defaultKey: "f", group: "move", desc: "history forward", run: () => history.go(1) },
+    // lines
+    scrollUp:    { defaultKey: "k", group: "lines", desc: "up one line", run: (_a, o) => scrollLines(-1, o) },
+    scrollDown:  { defaultKey: "j", group: "lines", desc: "down one line", run: (_a, o) => scrollLines(1, o) },
+    scrollLeft:  { defaultKey: "h", group: "lines", desc: "left one column", run: (_a, o) => scrollCols(-1, o) },
+    scrollRight: { defaultKey: "l", group: "lines", desc: "right one column", run: (_a, o) => scrollCols(1, o) },
+    scrollTop:   { defaultKey: "g", group: "lines", desc: "to the top (or <N>% of the page)", run: (_a, o) => scrollToPctOrTop(o) },
+    scrollBottom:{ defaultKey: "G", group: "lines", desc: "to the bottom", run: () => scrollToBottom() },
+    // links
+    hint:    { defaultKey: "w", group: "links", desc: "link hints — open here", run: (_a, o) => startHints(false, o) },
+    hintNew: { defaultKey: "W", group: "links", desc: "link hints — open as another page", run: (_a, o) => startHints(true, o) },
+    // modes
+    insert:  { defaultKey: "i", group: "mode", desc: "insert mode (focus input)", run: () => startInsert() },
+    // page
+    refresh: { defaultKey: "r", group: "page", desc: "reload the page", run: () => location.reload() },
+    tag:     { defaultKey: "t", group: "page", desc: "tag this page", run: () => showTagPrompt() },
+    pages:   { defaultKey: "P", group: "page", desc: "switch page (mudrad)", run: () => showPages() },
+    fillPassword: { defaultKey: "b", group: "page", desc: "fill a password (bitwarden guest)", run: () => fillPassword() },
+    q:       { defaultKey: "x", group: "page", desc: "close this page (also :q)", run: () => closeSelf() },
+    // address — both verbs have two entry points: the key types the verb into
+    // the line (`a` ≡ `:open `, which is why completion and the key share one
+    // surface), and pickCmd fires the verb once the line carries an address.
+    open:    { defaultKey: "a", aliases: ["o"], group: "address", desc: "open a url, search, or filter history",
                run: (arg) => (arg.trim() ? openCurrent((typedRow(arg) || {}).value || arg) : enterCommand("open ")) },
-    new:     { defaultKey: "A", aliases: ["O"], desc: "open a url or search in a new window",
+    new:     { defaultKey: "A", aliases: ["O"], group: "address", desc: "open a url or search as another page",
                run: (arg) => (arg.trim() ? openNew((typedRow(arg) || {}).value || arg) : enterCommand("new ")) },
-    pages:   { defaultKey: "P", desc: "switch page (mudrad)", run: () => showPages() },
-    fillPassword: { defaultKey: "b", desc: "fill password from bitwarden (guest)", run: () => fillPassword() },
-    q:       { defaultKey: null, desc: "close this page", run: () => closeSelf() },
-    set:     { defaultKey: null, desc: ":set <key> <value> (e.g. set scrollStepLines 5)", run: (arg) => runSet(arg) },
+    // command
+    set:     { defaultKey: null, group: "command", desc: ":set <key> <value> (e.g. set scrollStepLines 5)", run: (arg) => runSet(arg) },
+    // "the key does nothing" has to be expressible: a machine that moves the
+    // whole cluster off the built-in keys leaves holes, and an unmentioned hole
+    // refills with the built-in default the next time the map is built (that is
+    // how `w` would keep hinting after hints moved to `a`).
+    none:    { defaultKey: null, group: "other", desc: "nothing — this key is out of the map", run: () => {} },
   };
+
+  // The ? panel's sections, in reading order. A command with a group nobody
+  // listed still shows up (under "other"): a hidden binding is indistinguishable
+  // from a broken one.
+  const KEYMAP_GROUPS = ["move", "lines", "links", "mode", "page", "address", "command", "other"];
 
   // ---- :set <key> <value>: writes chrome.storage.local (extension-local config, not mudrad global) ----
   // keybindings is special-cased: set keybindings.j=scrollDown form (dot notation targets a subkey).
@@ -1156,32 +1177,56 @@
     pending.timer = setTimeout(closeOverlay, cfg.seqTimeout);
   }
 
-  // Every binding in one list, including the sequences and the two openers that
-  // are not commands (":" and "?"). Height is the viewport's problem, not the
-  // list's: the menu scrolls.
+  // Every binding, grouped by what it does. Sections read in a fixed order and
+  // keys inside one keep their definition order, so the panel shows the layout
+  // instead of an alphabet: the esdf cluster sits together, whole page above
+  // half page. Sequences and the openers that are not commands (":" and "?")
+  // get their own section at the bottom; height is the viewport's problem, not
+  // the list's — the menu scrolls.
   async function openKeymap() {
     closeOverlay();
     const cfg = await MudraConfig.all();
     const { keys: km, unknown } = keyMap(cfg);
-    const rows = [];
-    for (const [name, def] of Object.entries(COMMANDS)) {
-      // every key that resolves here, not just the first one found: the list is
-      // the truth of what is bound, so it has to read from the same map the
-      // dispatcher uses
-      const bound = Object.keys(km).filter((k) => km[k] === name);
-      const keys = bound.length ? bound.join(" / ") : def.defaultKey || "";
-      if (keys) rows.push({ key: keys, desc: def.desc });
+    // command -> every key that resolves to it, read from the same map the
+    // dispatcher uses: the panel is the truth of what is bound
+    const byName = new Map();
+    for (const [k, name] of Object.entries(km)) {
+      if (!byName.has(name)) byName.set(name, []);
+      byName.get(name).push(k);
     }
+    const rows = [];
+    for (const group of KEYMAP_GROUPS) {
+      const section = [];
+      for (const [name, def] of Object.entries(COMMANDS)) {
+        if ((def.group || "other") !== group) continue;
+        // same command on two keys: the plain form first (a before A, w before
+        // W), so a shift variant always reads as a variant of something
+        const boundKeys = (byName.get(name) || []).slice().sort((a, b) => {
+          const la = a.toLowerCase();
+          const lb = b.toLowerCase();
+          return la !== lb ? la.localeCompare(lb) : (a === la ? -1 : 1);
+        });
+        const keys = boundKeys.join(" / ") || def.defaultKey || "";
+        if (keys) section.push({ key: keys, desc: def.desc });
+      }
+      // no header for an empty section: a heading over nothing reads as a
+      // missing feature rather than an unused group on this machine
+      if (section.length) rows.push({ header: group }, ...section);
+    }
+    const tail = [];
     for (const [sk, seq] of Object.entries(SEQUENCES))
-      for (const it of seq.items) rows.push({ key: `${sk} ${it.key}`, desc: it.desc });
-    rows.push({ key: ":", desc: "command line" });
-    rows.push({ key: "?", desc: "this list" });
-    rows.push({ key: "Esc", desc: "cancel" });
-    rows.push({ key: "0-9", desc: "count prefix (5j, 30g)" });
+      for (const it of seq.items) tail.push({ key: `${sk} ${it.key}`, desc: it.desc });
+    tail.push({ key: ":", desc: "command line" });
+    tail.push({ key: "?", desc: "this list" });
+    tail.push({ key: "Esc", desc: "cancel" });
+    tail.push({ key: "0-9", desc: "count prefix (5j, 30g)" });
+    rows.push({ header: "sequences & openers" }, ...tail);
     // dead entries stay visible: the user's config still says this key does
     // something, so hiding it is how the key quietly stops working
-    for (const u of unknown) rows.push({ key: u, desc: "unbound — no such command" });
-    rows.sort((a, b) => a.key.localeCompare(b.key));
+    if (unknown.length) {
+      rows.push({ header: "unbound — no such command" });
+      for (const u of unknown) rows.push({ key: u, desc: "ignored — check the spelling" });
+    }
     menu = await MudraBar.showMenu({ rows });
     keymapOpen = true;
   }
