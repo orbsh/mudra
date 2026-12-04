@@ -887,6 +887,36 @@
     }
   }
 
+  // ---- clicks that mean "not here" ----
+  // Shift+click, ctrl/cmd+click and middle-click all say the same thing: this
+  // page, somewhere else. In a mode where every page is its own --app window,
+  // Chromium answers shift+click with a PLAIN window — tab strip, no bar, no
+  // keys, and the visit never reaches mudra — and answers the other two with a
+  // tab whose strip the app window does not draw (a page you cannot get to).
+  // Both are outside the mode, so they go to the `new` verb instead: same
+  // window shape as everything else, and the daemon records the visit.
+  const elsewhere = (e) => {
+    const meant = e.button === 1 || (e.button === 0 && (e.shiftKey || e.ctrlKey || e.metaKey));
+    if (!meant) return null;
+    const t = e.target instanceof Element ? e.target : e.target?.parentElement;
+    const href = t?.closest?.("a[href]")?.href;
+    return href && /^https?:/i.test(href) ? href : null;
+  };
+  for (const type of ["click", "auxclick"]) {
+    document.addEventListener(
+      type,
+      (e) => {
+        if (e.defaultPrevented) return;
+        const href = elsewhere(e);
+        if (!href) return;
+        e.preventDefault();
+        e.stopPropagation();
+        send({ type: "new", url: href, from: location.href, ctx });
+      },
+      true, // capture: the page's own handlers must not resurrect the default
+    );
+  }
+
   function activate(el, newWindow) {
     hideHints();
     const a = el.closest("a");
