@@ -139,8 +139,15 @@ async function syncConfig() {
       if (pinned.has(k)) continue; // :set wins over the file
       if (!(k in stored) || stored[k] !== v) patch[k] = v;
     }
+    // A key the file STOPS carrying goes away with it. Without this, emptying
+    // `keys { }` left the last map answering on screen for good — the file said
+    // the built-in layout, the page still ran a layout from some earlier config,
+    // and nothing was ever going to overwrite it. The last sync's list is what
+    // makes "no longer declared" knowable.
+    const drop = (stored.configKeys || []).filter((k) => !(k in config) && !pinned.has(k));
+    if (drop.length) await chrome.storage.local.remove(drop);
     if (Object.keys(patch).length) await chrome.storage.local.set(patch);
-    await chrome.storage.local.set({ configSyncedAt: Date.now() });
+    await chrome.storage.local.set({ configKeys: Object.keys(config), configSyncedAt: Date.now() });
   } catch { /* mudrad offline: silently fall back to local defaults */ }
 }
 
