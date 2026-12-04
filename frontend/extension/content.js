@@ -816,19 +816,44 @@
 
   // ---- hints (links / clickable elements) ----
   const HINT_ATTR = "data-mudra-hint";
+  // What the platform says is interactive.
+  const EXPLICIT = "a[href], button, input[type=submit], input[type=button], [role=button], [onclick]";
+
+  const onScreen = (el) => {
+    const r = el.getBoundingClientRect();
+    const st = getComputedStyle(el);
+    return r.width > 0 && r.height > 0 && st.visibility !== "hidden" &&
+           st.display !== "none" && r.bottom > 0 && r.top < innerHeight;
+  };
+
+  // …and what the web actually is: a styled `div` with `cursor: pointer` and a
+  // click handler is a button in everything but name, and the modern console is
+  // nothing but those (Aliyun's whole admin UI — measured on its dashboard: 433
+  // anchors, and every tile you mean to click is a div). A hint set that only
+  // reads the explicit list hints the links and none of the targets.
+  //
+  // Shadow roots included, for both passes: WebUI pages put their controls in
+  // there, where querySelectorAll on the document sees none of them.
   const clickable = () => {
-    // Shadow roots included: WebUI pages (and much of the modern web) put their
-    // links and buttons in there, where querySelectorAll on the document sees
-    // none of them.
-    const els = deepQueryAll(
-      "a[href], button, input[type=submit], input[type=button], [role=button], [onclick]"
-    );
-    return els.filter((el) => {
-      const r = el.getBoundingClientRect();
-      const st = getComputedStyle(el);
-      return r.width > 0 && r.height > 0 && st.visibility !== "hidden" &&
-             st.display !== "none" && r.bottom > 0 && r.top < innerHeight;
-    });
+    const out = deepQueryAll(EXPLICIT).filter(onScreen);
+    const seen = new Set(out);
+    const pointer = [];
+    for (const el of deepQueryAll("*")) {
+      if (seen.has(el) || !onScreen(el) || getComputedStyle(el).cursor !== "pointer") continue;
+      pointer.push(el);
+    }
+    const inPointer = new Set(pointer);
+    for (const el of pointer) {
+      // outermost of a pointer chain only: the span inside the tile is the same
+      // target as the tile, and two labels on one click is a coin flip
+      if (el.parentElement && inPointer.has(el.parentElement)) continue;
+      // a wrapper holding a real control is not the target — the control is
+      if (el.querySelector(EXPLICIT)) continue;
+      // an icon with no text counts only when something says what it is
+      if (!(el.innerText || "").trim() && !el.getAttribute("aria-label") && !el.title) continue;
+      out.push(el);
+    }
+    return out;
   };
 
   // Letter sequences: hintChars pool + short codes first (initials bias toward the pool head, the one-hand zone)
@@ -917,11 +942,19 @@
   // Both are outside the mode, so they go to the `new` verb instead: same
   // window shape as everything else, and the daemon records the visit.
   const elsewhere = (e) => {
-    const meant = e.button === 1 || (e.button === 0 && (e.shiftKey || e.ctrlKey || e.metaKey));
-    if (!meant) return null;
+    // The page's own programmatic clicks (routers dispatch synthetic ones) must
+    // keep their default: only a human's gesture is ours to redirect.
+    if (!e.isTrusted) return null;
     const t = e.target instanceof Element ? e.target : e.target?.parentElement;
-    const href = t?.closest?.("a[href]")?.href;
-    return href && /^https?:/i.test(href) ? href : null;
+    const a = t?.closest?.("a[href]");
+    if (!a || a.hasAttribute("download")) return null;
+    const modifier = e.button === 1 || (e.button === 0 && (e.shiftKey || e.ctrlKey || e.metaKey));
+    // …and `target=_blank` on a plain click: the page asked for another tab, and
+    // this window has no tab strip to put it in (Aliyun's console is all such
+    // links). Downloads and _self are left alone.
+    const blank = e.button === 0 && !!a.target && a.target !== "_self";
+    if (!modifier && !blank) return null;
+    return /^https?:/i.test(a.href) ? a.href : null;
   };
   for (const type of ["click", "auxclick"]) {
     document.addEventListener(
