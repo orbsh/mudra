@@ -967,11 +967,33 @@
     if (!modifier && !blank) return null;
     return /^https?:/i.test(a.href) ? a.href : null;
   };
+  // A click while hints are up means THAT hint. The labels are
+  // `pointer-events:none`, so the click lands on the page element underneath —
+  // and without this branch the element's own `target=_blank` won the argument:
+  // clicking a hint opened a new window where the bar said "hint" (open here),
+  // and `s` and `S` became indistinguishable to the hand.
+  const hinted = (e) => {
+    if (!hintSession) return null;
+    const t = e.target instanceof Element ? e.target : e.target?.parentElement;
+    if (!t) return null;
+    return hintSession.nodes.find((n) => n.el === t || n.el.contains(t)) || null;
+  };
   for (const type of ["click", "auxclick"]) {
     document.addEventListener(
       type,
       (e) => {
         if (e.defaultPrevented) return;
+        const node = hinted(e);
+        if (node) {
+          // only the primary button is the hint; middle/right keep their own
+          // meanings (and `elsewhere` below still forks modified clicks)
+          if (e.button !== 0) return;
+          const fresh = hintSession.newWindow;
+          e.preventDefault();
+          e.stopPropagation();
+          activate(node.el, fresh); // same verb the letters would have run
+          return;
+        }
         const href = elsewhere(e);
         if (!href) return;
         e.preventDefault();
