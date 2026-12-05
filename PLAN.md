@@ -77,3 +77,5 @@
 ## 排除的方案
 
 保 Python 只换存储 / 保 hyperscript 零构建面板 / IndexedDB 后端 / wasm 进 content script / CRDT 面板-守护同步 — Why Not 在 `docs/ADR-rust-fullstack.md`。
+
+页面挂起（关闭=冻结、删除=关闭）— 2026-12-05 量完否掉：CDP 只有 `Page.setWebLifecycleState frozen`（CPU 归零，内存原样——500MB 堆的页面冻结前后 570MB），`discarded` 不是合法状态（报 Unidentified lifecycle state），discard 只能靠 Chrome 的 Memory Saver 或扩展 `chrome.tabs.discard`。冻结省不了内存：本机 28 个页面渲染进程 PSS 合计 2.14GB，中位 72MB/页、长文 127–134MB；受控测量里纯文本页每页增量也有 ~29MB。进程内存落盘再恢复同样不成立：Chrome 的 bfcache 只在内存里，`Page.captureSnapshot` 只是 MHTML（DOM+资源，JS 状态全丢），CRIU 式 checkpoint 恢复不了 Wayland/GPU/共享内存。磁盘账也不好：几十页 2–5GB/次，寿命不是问题（几百 TBW），恢复时间却比重载长。结论：关闭就是关闭（重载），要省内存只有 discard，而 discard 对 mudra 就等于现在的关闭+重开。
