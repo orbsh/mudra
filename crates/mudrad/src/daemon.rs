@@ -573,6 +573,9 @@ pub async fn watch_instance(d: Arc<Daemon>, instance_id: u32, port: u16, ctx: St
     };
 
     let mut session = WatchSession::new(instance_id, port, &ctx);
+    // Which URLs are not pages: built-ins plus `pages.exclude`, read once per
+    // session (the files are small; a config edit lands on the next instance).
+    session.hide = crate::pages::exclusions_from(&d.config_default);
     // /open's hand-offs: the only source of parent links for windows mudrad
     // spawns itself (CDP gives those no openerId)
     session.pending = Some(std::sync::Arc::clone(&d.pending_parent));
@@ -584,6 +587,11 @@ pub async fn watch_instance(d: Arc<Daemon>, instance_id: u32, port: u16, ctx: St
             return;
         }
     };
+    // the baseline is the door hidden targets would otherwise slip through
+    let infos: Vec<TargetInfo> = infos
+        .into_iter()
+        .filter(|t| !crate::pages::hidden_in(&session.hide, &t.url))
+        .collect();
     // injection is a CDP round trip: awaited OUTSIDE the store lock. A hook
     // read that fails is reported and the injection goes on without the
     // hook sources — the durable arming path (`inject_pages` per new
@@ -635,7 +643,7 @@ pub async fn watch_instance(d: Arc<Daemon>, instance_id: u32, port: u16, ctx: St
             _ = tick.tick() => Wake::Poll,
         } {
             Wake::Poll => {
-                refresh_titles(&d, instance_id, port, &ctx).await;
+                refresh_titles(&d, instance_id, port, &ctx, &session.hide).await;
                 continue;
             }
             Wake::Event(Some(ev)) => ev,
@@ -692,11 +700,14 @@ pub async fn watch_instance(d: Arc<Daemon>, instance_id: u32, port: u16, ctx: St
 /// Chromium's default, which is the URL without its scheme. That is the whole
 /// reason the panel appeared to show "a link while running, the title when
 /// closed": the title only arrived when some other event rewrote the row.
-async fn refresh_titles(d: &Daemon, instance_id: u32, port: u16, ctx: &str) {
+async fn refresh_titles(d: &Daemon, instance_id: u32, port: u16, ctx: &str, hide: &[String]) {
     let Ok(rows) = cdp::list_targets(port).await else {
         return; // the port is gone; the stream end is the authority on that
     };
-    let infos = crate::watch::page_infos(&Value::Array(rows));
+    let infos: Vec<TargetInfo> = crate::watch::page_infos(&Value::Array(rows))
+        .into_iter()
+        .filter(|t| !crate::pages::hidden_in(hide, &t.url))
+        .collect();
     if infos.is_empty() {
         return;
     }
@@ -1174,6 +1185,9 @@ pub async fn run() -> Result<(), String> {
     }); }
     { let d2 = Arc::clone(&d); tokio::spawn(async move { scheduler(d2).await }); }
     { let d2 = Arc::clone(&d); tokio::spawn(async move { crate::host::supervise(d2).await }); }
+    // the previous process's windows died with it (PDEATHSIG); re-open the
+    // session the pages table still lists as open, so an update is a restart
+    { let d2 = Arc::clone(&d); tokio::spawn(async move { crate::resume::run(d2).await }); }
 
     eprintln!("[mudrad] started");
     crate::os::platform().shutdown_signal().await;

@@ -109,6 +109,10 @@ pub struct WatchSession {
     /// `/open`'s hand-off queue (shared with the controller); a session
     /// without it just never assigns parent links by url.
     pub pending: Option<Arc<Mutex<Vec<PendingParent>>>>,
+    /// URL prefixes that never become pages (Chromium surfaces, extension
+    /// UIs, `pages.exclude`). Filled by the daemon from config; the default
+    /// is the built-in list, so a session built in a test hides the floor.
+    pub hide: Vec<String>,
     discovery_enabled: bool,
 }
 
@@ -129,7 +133,14 @@ fn serr(e: mudra_store::StoreError) -> String {
 
 impl WatchSession {
     pub fn new(instance_id: u32, port: u16, ctx: &str) -> Self {
-        WatchSession { instance_id, port, ctx: ctx.to_string(), pending: None, discovery_enabled: false }
+        WatchSession {
+            instance_id,
+            port,
+            ctx: ctx.to_string(),
+            pending: None,
+            hide: crate::pages::BUILTINS.iter().map(|s| (*s).to_string()).collect(),
+            discovery_enabled: false,
+        }
     }
 
     /// Phase 1 (awaits only, never touches the store): fetch the
@@ -153,12 +164,22 @@ impl WatchSession {
         F: FnMut(u16, &str, &str),
         N: FnMut(u64),
     {
-        for t in infos {
+        // browser furniture and excluded prefixes never enter the store: a row
+        // is what the panel lists and what resume reopens
+        let infos: Vec<TargetInfo> = infos
+            .iter()
+            .filter(|t| !crate::pages::hidden_in(&self.hide, &t.url))
+            .cloned()
+            .collect();
+        if infos.is_empty() {
+            return Ok(None);
+        }
+        for t in &infos {
             inject(self.port, &t.target_id, &self.ctx);
         }
         // absence (an empty batch wrote nothing) stays `None`; a refused
         // write is the `Err` the caller must act on
-        let Some(epoch) = store.sync_targets(self.instance_id, infos, now_ms(), false).map_err(serr)? else {
+        let Some(epoch) = store.sync_targets(self.instance_id, &infos, now_ms(), false).map_err(serr)? else {
             return Ok(None);
         };
         notify(epoch);
@@ -182,6 +203,13 @@ impl WatchSession {
                     .filter(|t| t.get("type").and_then(Value::as_str) == Some("page"))
                     .map(|t| page_infos(&Value::Array(vec![t.clone()])))
                     .unwrap_or_default();
+                if infos.is_empty() {
+                    return Ok(Step::Ignored);
+                }
+                let infos: Vec<TargetInfo> = infos
+                    .into_iter()
+                    .filter(|t| !crate::pages::hidden_in(&self.hide, &t.url))
+                    .collect();
                 if infos.is_empty() {
                     return Ok(Step::Ignored);
                 }

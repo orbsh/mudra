@@ -22,7 +22,7 @@ const MudraConfig = {
     cmdFg: "#3c3836",                // command panel text: gruvbox dark gray
     cmdScrollbar: 2,                 // command list scrollbar width px (thumb only, no track)
     progressHeight: 2,               // page-load bar thickness px; 0 hides it
-    progressColors: "#fb4934 #fe8019 #fabd2f #b8bb26 #83a598 #d3869b", // multi-stop gradient, left to right
+    progressColors: "#fabd2f #b8bb26", // solid fill; colour walks first -> last by progress
     keybindings: null,               // {key: command}; null = use COMMANDS defaultKey
     seqTimeout: 1200,                // ms a key waits for its sequence partner (y → yy / yt)
     scrollStepLines: 1,              // lines per scroll key (h/j/k/l)
@@ -568,33 +568,70 @@ const MudraBar = {
 // ---- load progress bar ----------------------------------------------------
 // The browser reports a load in the tab strip, which a keyboard-driven window
 // rarely looks at. This is the one piece of chrome mudra adds at the top of a
-// page: a 4px (`progressHeight`) bar whose fill is a multi-stop gradient
-// (`progressColors`), mounted at document_start so it spans the whole load,
-// then faded out. The gradient is painted at viewport width and clipped by the
-// growing box, so the colours stay put instead of scrolling with the fill.
+// page: a 2px (`progressHeight`) bar, mounted at document_start so it spans the
+// whole load, then faded out. The fill is ONE flat colour at any instant; that
+// colour walks from the first `progressColors` stop at 0% to the last at 100%,
+// so the bar reads as progress twice over (length and hue) without a gradient
+// that would decouple colour from how far the load actually got.
 const MudraProgress = {
   el: null,
   _done: false,
+  _stops: ["#fabd2f", "#b8bb26"],
 
-  gradient(colors) {
+  // first stop = 0%, last = 100%; a legacy multi-colour list still works —
+  // the stops in between just bend the ramp
+  stops(colors) {
     const cs = String(colors || "").trim().split(/\s+/).filter(Boolean);
-    if (!cs.length) cs.push("#fabd2f", "#83a598");
+    if (!cs.length) return this._stops.slice();
     if (cs.length === 1) cs.push(cs[0]);
-    return "linear-gradient(90deg, " +
-      cs.map((c, i) => `${c} ${((i / (cs.length - 1)) * 100).toFixed(1)}%`).join(", ") + ")";
+    return cs;
+  },
+
+  rgb(c) {
+    const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(c).trim());
+    if (!m) return null;
+    let h = m[1];
+    if (h.length === 3) h = h.replace(/./g, (x) => x + x);
+    const n = parseInt(h, 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  },
+
+  // the colour at fraction `t` of the way along the stop list (non-hex
+  // colours cannot be mixed, so they pass through verbatim)
+  colorAt(t) {
+    const cs = this._stops;
+    const x = Math.max(0, Math.min(1, t)) * (cs.length - 1);
+    const i = Math.min(Math.floor(x), cs.length - 2);
+    const a = this.rgb(cs[i]);
+    const b = this.rgb(cs[i + 1]);
+    if (!a || !b) return cs[Math.min(Math.round(x), cs.length - 1)];
+    const f = x - i;
+    const mix = a.map((v, k) => Math.round(v + (b[k] - v) * f));
+    return `rgb(${mix[0]}, ${mix[1]}, ${mix[2]})`;
+  },
+
+  // The width is animated by CSS, so the only honest progress sample is the
+  // box itself; one rAF read per frame keeps the colour on the fill's leading
+  // edge for the bar's ~2.4s life. Stops once the element is gone.
+  paint() {
+    if (!this.el) return;
+    const vw = window.innerWidth || 1;
+    const w = this.el.getBoundingClientRect().width;
+    this.el.style.backgroundColor = this.colorAt(w / vw);
+    requestAnimationFrame(() => this.paint());
   },
 
   mount() {
     // A document that has already finished loading has nothing left to report
     if (this.el || document.readyState === "complete") return null;
     const d = MudraConfig.defaults;
+    this._stops = this.stops(d.progressColors);
     const el = document.createElement("div");
     el.id = "mudra-progress";
     el.style.cssText = [
       "position:fixed", "top:0", "left:0",
       `height:${d.progressHeight}px`, "width:0",
-      `background-image:${this.gradient(d.progressColors)}`,
-      "background-size:100vw 100%", "background-repeat:no-repeat",
+      `background-color:${this.colorAt(0)}`,
       "z-index:2147483647", "pointer-events:none",
       "transition:width 2.4s cubic-bezier(.08,.72,.24,1), opacity .3s ease-out",
     ].join(";");
@@ -603,6 +640,7 @@ const MudraProgress = {
     // The fill creeps forward on its own: there is no progress API, only a
     // load event, and a bar that sits at 0% until the end reports nothing.
     requestAnimationFrame(() => { if (this.el) el.style.width = "72%"; });
+    requestAnimationFrame(() => this.paint());
     MudraConfig.all().then((c) => this.restyle(c)).catch(() => {});
     if (document.readyState === "complete") this.finish();
     else window.addEventListener("load", () => this.finish(), { once: true });
@@ -621,7 +659,7 @@ const MudraProgress = {
       return;
     }
     this.el.style.height = `${px}px`;
-    this.el.style.backgroundImage = this.gradient(cfg.progressColors);
+    this._stops = this.stops(cfg.progressColors);
   },
 
   finish() {

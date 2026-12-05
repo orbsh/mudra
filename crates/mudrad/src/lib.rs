@@ -43,7 +43,9 @@ pub mod daemon;
 pub mod export;
 pub mod host;
 pub mod interchange;
+pub mod pages;
 pub mod runtime;
+pub mod resume;
 pub mod spawn;
 pub mod watch;
 

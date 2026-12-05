@@ -49,7 +49,7 @@ command {
 
 progress {
     height 2                   // page-load bar thickness px; 0 = no bar
-    colors "#fb4934 #fe8019 #fabd2f #b8bb26 #83a598 #d3869b" // multi-stop gradient, left to right
+    colors "#fabd2f #b8bb26"   // one flat colour at a time: walks yellow -> green with progress
 }
 
 sequence {
@@ -61,6 +61,13 @@ scroll {
     overlapPercent 20           // share of the viewport kept when paging a whole page (SPC/pageUp): 20% = 80% step; half-page is 50% by construction
     markColor "#d79921"         // the page-break marker's hue (amber: a pale tint disappears on warm pages); alpha is fixed
 }
+
+// Chrome's own surfaces (chrome://, chrome-extension://, devtools://, about:)
+// never enter the page list — that is hard-wired, because they are browser
+// furniture, not reading material. Extra prefixes go here, one line:
+// pages {
+//     exclude "https://vault.bitwarden.com"
+// }
 
 // Markdown export (`m` on a page, or `:exportMd`). The rules are applied in
 // the page; the daemon owns the directory, the file name and the frontmatter.

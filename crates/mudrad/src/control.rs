@@ -441,6 +441,17 @@ impl<'a, R: Runtime> Controller<'a, R> {
         crate::config::load(self.config_default, self.config_user, self.config_local)
     }
 
+    /// Is this url one of the surfaces that never becomes a page row?
+    /// Built-ins always are (`pages.rs`); `pages.exclude` adds prefixes. A
+    /// config read that fails falls back to the built-ins: a broken file must
+    /// not un-hide Chromium's own windows.
+    fn url_hidden(&self, url: &str) -> bool {
+        match self.export_config() {
+            Ok(cfg) => crate::pages::is_hidden(&cfg, url),
+            Err(_) => crate::pages::is_builtin(url),
+        }
+    }
+
     /// POST /history {query?, limit?} — address-bar candidates: the store's
     /// four-leg ranking over the history log (addressing-text BM25 x
     /// subsequence similarity x visits x recency, fused with RRF).
@@ -648,7 +659,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
                 continue;
             }
             for (pk, p) in self.store.pages_of_instance(k.id, false).map_err(serr)? {
-                if p.closed_at == 0 {
+                if p.closed_at == 0 && !self.url_hidden(&p.url) {
                     out.push(json!({"id": pk.id, "title": p.title, "url": p.url, "ctx": inst.profile}));
                 }
             }
@@ -923,6 +934,9 @@ impl<'a, R: Runtime> Controller<'a, R> {
             let mut pages: Vec<(mudra_store::PageKey, mudra_store::Page)> =
                 self.store.pages_of_instance(ik.id, false).map_err(serr)?;
             pages.sort_by_key(|(_, p)| p.position);
+            // rows written before the filter existed (or by an older daemon)
+            // are hidden here rather than deleted: the list is a view
+            pages.retain(|(_, p)| !self.url_hidden(&p.url));
             for (pk, p) in pages {
                 if keep.as_ref().is_some_and(|k| !k.contains(&pk.id)) {
                     continue;

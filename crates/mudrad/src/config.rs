@@ -192,6 +192,25 @@ pub fn parse(text: &str) -> Result<Value, String> {
                 };
                 ex.insert(child.name().value().to_string(), value);
             }
+        } else if gname == "pages" {
+            // Which targets are not reading material. The Chromium surfaces
+            // (chrome://, chrome-extension:// …) are hidden unconditionally in
+            // `pages.rs`; this node adds prefixes the operator never wants in
+            // the list. One `exclude` line with several quoted args, so the
+            // whole list reads as one setting.
+            let mut exclude: Vec<Value> = Vec::new();
+            for child in children(group) {
+                if child.name().value() != "exclude" {
+                    continue;
+                }
+                for entry in child.entries() {
+                    if entry.name().is_some() {
+                        continue; // properties (`k=v`), not list items
+                    }
+                    exclude.push(to_json(entry.value(), false));
+                }
+            }
+            out.insert("pages".to_string(), serde_json::json!({ "exclude": exclude }));
         } else if gname == "keys" {
             // per-key entries: child name = key, first arg = command name
             let kb = out
@@ -598,6 +617,20 @@ scroll { stepLines 4 }
     }
 
     #[test]
+    fn pages_exclude_reads_every_positional_prefix() {
+        // one line, several quoted prefixes: the list is positional args on
+        // the `exclude` node, not repeated node names (those would fold)
+        let cfg = parse(
+            "pages {\n    exclude \"https://vault.bitwarden.com\" \"chrome-extension://abc\"\n}\n",
+        )
+        .unwrap();
+        assert_eq!(
+            cfg["pages"]["exclude"],
+            json!(["https://vault.bitwarden.com", "chrome-extension://abc"])
+        );
+    }
+
+    #[test]
     fn repo_config_kdl_parses_to_expected_shape() {
         // the shipped default file is part of the contract: load it
         // through the same code path (CARGO_MANIFEST_DIR/../config.kdl)
@@ -611,7 +644,7 @@ scroll { stepLines 4 }
         assert_eq!(cfg["cmdFg"], json!("#3c3836"));
         assert_eq!(cfg["cmdScrollbar"], json!(2));
         assert_eq!(cfg["progressHeight"], json!(2));
-        assert_eq!(cfg["progressColors"], json!("#fb4934 #fe8019 #fabd2f #b8bb26 #83a598 #d3869b"));
+        assert_eq!(cfg["progressColors"], json!("#fabd2f #b8bb26"));
         assert_eq!(cfg["hintOpacity"], json!(1));
         assert_eq!(cfg["hintFontSize"], json!(14));
         assert_eq!(cfg["seqTimeout"], json!(1200));

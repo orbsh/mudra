@@ -172,7 +172,7 @@ textarea + `execCommand("copy")`。成功与否都在状态条上落一行字（
 字符都必须能敲进去）、`hintFontSize`、`statusHeight/Font/Fg/Bg`、
 `insertFg/Bg`、`hintFg/Bg`、`hintOpacity`（默认 1——标签是不透明的亮黄小块，忙碌的页面也压得住；调低才透出底下的字）、`statusBlur`（默认 12，只管状态条与命令面板）、`statusOpacity`（默认 0.1）、
 `cmdBg`/`cmdFg`/`cmdOpacity`/`cmdScrollbar`（命令面板的色相、文字色、alpha、候选列表滚动条宽度 px）、
-`progressHeight`（默认 2）/`progressColors`（多段渐变色，空格分隔的多色列表）、
+`progressHeight`（默认 2）/`progressColors`（纯色填充，颜色随进度从首色走到末色，空格分隔；默认 `#fabd2f #b8bb26`，黄→绿）、
 `seqTimeout`（序列等待毫秒数，默认 1200）、
 `keybindings`、`scrollStepLines`（默认 1）、`pageOverlapPercent`（默认 20）。
 
