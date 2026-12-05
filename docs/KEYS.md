@@ -80,7 +80,7 @@ Tab 走选中、Enter 取高亮的那条 URL，
 | key | command | 行为 |
 |---|---|---|
 | `e` / `E` | halfPageUp / pageUp | 向上翻**半**页 / 整页（`<N>` 前缀乘页数） |
-| `d` / `D` | halfPageDown / pageDown | 向下翻**半**页 / 整页（整页保留 `scroll overlapLines` 行，默认 5）；`SPC` 是整页下的第二把键 |
+| `d` / `D` | halfPageDown / pageDown | 向下翻**半**页 / 整页（整页保留 `scroll overlapPercent` 的视口，默认 20%）；`SPC` 是整页下的第二把键 |
 | `s` / `S` | hint / hintNew | 链接 hints：`s`=open（本页），`S`=new（另开窗口） |
 | `w` / `r` | back / forward | 历史后退 / 前进 |
 | `h` `j` `k` `l` | scrollLeft / scrollDown / scrollUp / scrollRight | **单行**移动：一行 = `scrollStepLines`（默认 1），`<N>` 前缀乘行数 |
@@ -89,6 +89,7 @@ Tab 走选中、Enter 取高亮的那条 URL，
 | `g` / `G` | scrollTop / scrollBottom | 顶部 / 底部；`<N>g` 跳页面前 N% |
 | `f` | refresh | 重载 |
 | `t` | tag | 打 tag（弹 tag 输入） |
+| `m` | exportMd | 把当前页导出成 markdown（目录、区域、图片规则见 `docs/EXPORT.md`） |
 | `P` | pages | 切页（mudrad） |
 | `b` | fillPassword | 从 Bitwarden 填密码（见下） |
 | `y` `y` | — | 复制当前页地址到剪贴板 |
@@ -98,7 +99,7 @@ Tab 走选中、Enter 取高亮的那条 URL，
 | `z` | q | 关闭当前页（与 `:q` 同一命令）；**控制台页拒答**——控制台只能由窗口管理器关 |
 | `:` | — | command 模式 |
 
-整页**上**翻是 `E`、**下**翻是 `SPC`（与 vimium 同键，`D` 同义），平键 `e`/`d` 是半页。整页保留上一页的若干行——纯粹整屏替换会让人丢掉"我读到哪"的锚点，而 5 行足够认出上一屏的末尾。翻页后屏幕上会亮一条横带，标出旧视图的边界：硬边 1px，落在原来的边界上；带高一行，渐变朝**新内容来的那一侧**散开——向下翻尾巴朝下、向上翻尾巴朝上，于是这条带是一条彗星尾巴，"从哪儿到哪儿、朝哪边走"一次说完。满色 0.7 秒，再用 0.42 秒淡出后移除：重叠的那几行本身不说明是哪几行，这条带负责说"上一次的屏幕到这儿为止"，然后让开。位置是量出来的（翻之前的 `scrollTop` 与翻之后的差值），所以滚到页尾被 clamp 时它自然落在屏幕外、什么都不画。颜色是 `scroll { markColor "#d79921" }`（默认琥珀；机器层 `local.kdl` 同样生效，`:set pageBreakColor "#83a598"` 当场换、并像其他 `:set` 一样钉在 chrome.storage 里），透明度固定：硬边 0.85、渐隐 0.30——色相是"这个站点的纸是什么颜色"的判断，浓淡与高度是"别挡字"的工程。取舍与前后两版为什么这么改见 `docs/ADR-page-break-marker.md`。行数按字号算（`lineHeight()` 取 `documentElement` 的 font-size），所以 16px 字体的 5 行是 80px。行数在 `scroll { overlapLines N }` 里调（机器层写 `~/.config/mudra/local.kdl` 同样生效，实测 5 → 7 换的是同一个数），临时想换一次就写数字前缀：`8 SPC` 留 8 行。`space` 是配置里写空格的拼法（KDL 的节点名不能是裸空格），面板里显示成 `SPC`——空格本身在键列里是看不见的。别名只影响显示与默认键：`keybindings` 里写一条显式绑定，永远压过默认键和别名。
+整页**上**翻是 `E`、**下**翻是 `SPC`（与 vimium 同键，`D` 同义），平键 `e`/`d` 是半页。整页保留上一屏的 20%——纯粹整屏替换会让人丢掉"我读到哪"的锚点，而五分之一屏足够认出上一屏的末尾。翻页后屏幕上会亮一条横带，标出旧视图的边界：硬边 1px，落在原来的边界上；带高一行，渐变朝**新内容来的那一侧**散开——向下翻尾巴朝下、向上翻尾巴朝上，于是这条带是一条彗星尾巴，"从哪儿到哪儿、朝哪边走"一次说完。满色 0.7 秒，再用 0.42 秒淡出后移除：重叠的那一段本身不说明旧边界在哪一行，这条带负责说"上一次的屏幕到这儿为止"，然后让开。位置是量出来的（翻之前的 `scrollTop` 与翻之后的差值），所以滚到页尾被 clamp 时它自然落在屏幕外、什么都不画。颜色是 `scroll { markColor "#d79921" }`（默认琥珀；机器层 `local.kdl` 同样生效，`:set pageBreakColor "#83a598"` 当场换、并像其他 `:set` 一样钉在 chrome.storage 里），透明度固定：硬边 0.85、渐隐 0.30——色相是"这个站点的纸是什么颜色"的判断，浓淡与高度是"别挡字"的工程。取舍与前后两版为什么这么改见 `docs/ADR-page-break-marker.md`。比例按视口算（`clientHeight`），跟字号与窗口大小无关——同一个 20% 在任何字号、任何窗口上都是同一段锚点。比例在 `scroll { overlapPercent N }` 里调（机器层写 `~/.config/mudra/local.kdl` 同样生效），临时想换一次就写数字前缀：`30 SPC` 留 30%（上限 95%，免得步长归零）。`space` 是配置里写空格的拼法（KDL 的节点名不能是裸空格），面板里显示成 `SPC`——空格本身在键列里是看不见的。别名只影响显示与默认键：`keybindings` 里写一条显式绑定，永远压过默认键和别名。
 
 **机器层可以整套搬走，`none` 用来拔键。** 上表就是**内置默认**：这套布局（esdf cluster、
 平键半页、shift 整页、`w`/`r` 历史、`s`/`S` hints、`f` 重载）写在 `content.js` 的 `COMMANDS` 里，
@@ -169,11 +170,13 @@ textarea + `execCommand("copy")`。成功与否都在状态条上落一行字（
 
 `hintChars`（字符池，顺序即分配顺序；默认 `asdfghjkl;qwertyuiopzxcv`，含 `;`，池里每个
 字符都必须能敲进去）、`hintFontSize`、`statusHeight/Font/Fg/Bg`、
-`insertFg/Bg`、`hintFg/Bg`、`hintOpacity`（默认 0.45——高到能压住页面花纹，低到能透出底下的字）、`statusBlur`（默认 12）、`statusOpacity`（默认 0.1）、
+`insertFg/Bg`、`hintFg/Bg`、`hintOpacity`（默认 1——标签是不透明的亮黄小块，忙碌的页面也压得住；调低才透出底下的字）、`statusBlur`（默认 12，只管状态条与命令面板）、`statusOpacity`（默认 0.1）、
 `cmdBg`/`cmdFg`/`cmdOpacity`/`cmdScrollbar`（命令面板的色相、文字色、alpha、候选列表滚动条宽度 px）、
 `progressHeight`（默认 2）/`progressColors`（多段渐变色，空格分隔的多色列表）、
 `seqTimeout`（序列等待毫秒数，默认 1200）、
-`keybindings`、`scrollStepLines`（默认 1）、`pageOverlapLines`（默认 5）。
+`keybindings`、`scrollStepLines`（默认 1）、`pageOverlapPercent`（默认 20）。
+
+`export` 组不进 `chrome.storage`：导出目录与规则由 mudrad 每次导出时直接读 `config.kdl`，`:set` 改不到它们；用法见 `docs/EXPORT.md`。
 
 **优先级**：`config.kdl`（仓库层 + `~/.config/mudra/config.kdl` 用户层逐键合并）是源——服务
 worker 每次同步都跟上文件，改文件即改外观；`:set` 写过的键会被钉住（storage 的 `setKeys`），
@@ -185,8 +188,7 @@ worker 每次同步都跟上文件，改文件即改外观；`:set` 写过的键
 ctx、数字前缀、模式名、tag 胶囊都不再画：chip 让掉了左半边，模式只从底色色相看出来。
 **颜色**：chip 底色默认半透明（`bg "rgba(0,0,0,.55)"`、insert 模式另用
 `insertBg "rgba(232,232,232,.62)"`、hint 模式的深蓝 `rgba(32,64,128,.62)` 同理），配
-`statusBlur`（毛玻璃/backdrop-filter 半径，`0` = 只留半透明；chip、命令面板、hint 标签
-共用这一个半径）。**条本身的透明度单独一个
+`statusBlur`（毛玻璃/backdrop-filter 半径，`0` = 只留半透明；chip 与命令面板共用这一个半径；hint 标签默认不透明、不模糊）。**条本身的透明度单独一个
 旋钮**：`bar.opacity`（默认 0.1）——色相仍由 `bg` 给，alpha 由它接管。
 **命令模式是另一块面，颜色也是它自己的**：`:` 弹出居中浮动面板（`#mudra-cmdpanel`：上沿
 `100vh / 3`、最大高度同为 `100vh / 3`（到 2/3 处为止）、宽 `50vw`、6px 圆角 + 投影），输入行
@@ -223,7 +225,7 @@ cmd 模式就地修改（写入 storage，立即生效，重启实例保留）�
 
 ```
 :set scrollStepLines 5        # 空格分隔
-:set pageOverlapLines=8       # = 连接等价
+:set pageOverlapPercent=30    # = 连接等价
 :set keybindings.u=pageUp     # 键位覆盖；off/- 解绑
 :set                          # 裸调用：状态栏列出全部配置
 ```

@@ -28,8 +28,10 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 /* surface tabs: a left rail, text rotated counterclockwise (reads upward) */
 /* no horizontal padding and full-bleed children: the active tab's background has
    to reach the column's edge, or the rail leaves a 2px strip of its own colour
-   between the tab and the page it opens (measured before: 2px seam at x=25..27). */
-.side { display: flex; flex-direction: column; align-items: stretch; gap: 1px; padding: 6px 0;
+   between the tab and the page it opens (measured before: 2px seam at x=25..27).
+   No top padding either: the first tab is the panel's top-left corner, so the
+   rail reads as a column of labels rather than a boxed toolbar with a margin. */
+.side { display: flex; flex-direction: column; align-items: stretch; gap: 1px; padding: 0 0 6px;
         background: var(--bg); flex: 0 0 auto; }
 /* the rail is a strip of labels, not a column of buttons: at 4px of side padding
    the rotated text still has room to breathe, and 16px of rail width goes back

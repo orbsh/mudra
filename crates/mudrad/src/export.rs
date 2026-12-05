@@ -1,0 +1,343 @@
+//! Markdown export — rules, host matching and the file on disk.
+//!
+//! The extension does the DOM half (only it can see the page); this side owns
+//! what the page must not decide: where a file lands, what a title becomes, and
+//! the frontmatter that keeps provenance. Rules are read from `config.kdl` per
+//! request (three small files, human-paced), so an edit takes effect on the
+//! next `m` without a daemon restart.
+
+use std::path::PathBuf;
+
+use serde_json::{Value, json};
+
+/// Where exports land when the config says nothing. `~` is expanded against
+/// `HOME`; a relative path is taken as-is (the daemon's cwd).
+pub const DEFAULT_DIR: &str = "~/notes/mudra";
+const DEFAULT_CONTENT: &str = "article, main, [role=main]";
+const DEFAULT_DROP: &str = "nav, aside, footer, header, form, .ad, [aria-hidden=true]";
+/// Long enough for a headline, short enough that a file manager still shows
+/// the end of the name.
+const MAX_TITLE_CHARS: usize = 80;
+const MAX_COLLISIONS: u32 = 999;
+
+/// The rule shape the extension reads. Also the built-in fallback: a config
+/// file that never mentions `export` still exports something reasonable.
+pub fn defaults() -> Value {
+    json!({
+        "content": DEFAULT_CONTENT,
+        "drop": DEFAULT_DROP,
+        "images": "keep",
+        "minWidth": 120,
+        "minHeight": 120,
+        "maxImages": 200,
+    })
+}
+
+/// The rules for one url: defaults, then the global `export` scalars, then
+/// every matching site rule from the broadest suffix to the longest — a rule
+/// on `weixin.qq.com` shapes all its subdomains, and a rule on
+/// `mp.weixin.qq.com` refines just that one. `dir` and `frontmatter` stay
+/// daemon-side — they never travel to the extension.
+pub fn rules_for(cfg: &Value, url: &str) -> Value {
+    let mut out = defaults();
+    let Some(group) = cfg.get("export").and_then(Value::as_object) else {
+        return out;
+    };
+    merge_rule(&mut out, group);
+    let (Some(sites), Some(host)) = (group.get("sites").and_then(Value::as_object), host_of(url))
+    else {
+        return out;
+    };
+    let mut matched: Vec<(usize, &Value)> = sites
+        .iter()
+        .filter_map(|(name, rule)| {
+            let n = name.to_lowercase();
+            let hit = host == n || host.ends_with(&format!(".{n}"));
+            hit.then_some((n.len(), rule))
+        })
+        .collect();
+    matched.sort_by_key(|(len, _)| *len);
+    for (_, rule) in matched {
+        if let Value::Object(rule) = rule {
+            merge_rule(&mut out, rule);
+        }
+    }
+    out
+}
+
+/// Copy only the keys a rule may carry. Absent fields keep the layer below —
+/// a site that changes `images` must not reset the global `drop`.
+fn merge_rule(dst: &mut Value, rule: &serde_json::Map<String, Value>) {
+    let Value::Object(dst) = dst else { return };
+    for key in [
+        "content",
+        "drop",
+        "images",
+        "minWidth",
+        "minHeight",
+        "maxImages",
+    ] {
+        if let Some(v) = rule.get(key) {
+            dst.insert(key.to_string(), v.clone());
+        }
+    }
+}
+
+/// The configured directory: `~` expanded, a relative path resolved against
+/// home (the same rule as the history interchange — the daemon's cwd is
+/// nobody's idea of "here"), defaulted and never empty.
+pub fn dir_of(cfg: &Value) -> PathBuf {
+    let raw = cfg
+        .get("export")
+        .and_then(|e| e.get("dir"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_DIR);
+    crate::interchange::resolve_path(raw).unwrap_or_else(|_| PathBuf::from(raw))
+}
+
+/// Hostname of an http(s) url: scheme and path off, userinfo and port off,
+/// a trailing dot off, case folded. `None` for anything that is not a url —
+/// the caller then falls back to "page" as the base name.
+pub fn host_of(url: &str) -> Option<String> {
+    let rest = url.split("://").nth(1)?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let authority = authority.rsplit('@').next()?;
+    let host = if let Some(inner) = authority.strip_prefix('[') {
+        inner.split(']').next()?
+    } else {
+        authority.split(':').next()?
+    };
+    let host = host.trim_end_matches('.');
+    if host.is_empty() {
+        None
+    } else {
+        Some(host.to_lowercase())
+    }
+}
+
+/// A title turned into a file name: filesystem metacharacters and whitespace
+/// become one dash, runs collapse, the edges lose their dashes and dots, and
+/// the result stops at `MAX_TITLE_CHARS`. Chinese is kept as-is (a title that
+/// is already a name should not be transliterated).
+pub fn slug(title: &str, url: &str) -> String {
+    let trimmed = title.trim();
+    let source = if trimmed.is_empty() {
+        host_of(url).unwrap_or_else(|| "page".into())
+    } else {
+        trimmed.to_string()
+    };
+    let mut out = String::new();
+    let mut last_dash = false;
+    for c in source.chars() {
+        let bad =
+            c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|');
+        let ch = if bad || c.is_whitespace() { '-' } else { c };
+        if ch == '-' {
+            if last_dash {
+                continue;
+            }
+            last_dash = true;
+        } else {
+            last_dash = false;
+        }
+        out.push(ch);
+        if out.chars().count() >= MAX_TITLE_CHARS {
+            break;
+        }
+    }
+    let out = out.trim_matches(|c: char| c == '-' || c == '.').to_string();
+    if out.is_empty() { "page".into() } else { out }
+}
+
+/// Write one page under the configured directory and answer where it landed
+/// (`display` shortens `$HOME` to `~` for the status bar). The file is built
+/// beside the target and renamed, so a reader never sees a half-written page —
+/// the same discipline as the history interchange.
+pub fn write_page(
+    cfg: &Value,
+    url: &str,
+    title: &str,
+    markdown: &str,
+) -> Result<(PathBuf, String), String> {
+    let dir = dir_of(cfg);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let base = slug(title, url);
+    let mut path = dir.join(format!("{base}.md"));
+    let mut n = 2u32;
+    while path.exists() {
+        if n > MAX_COLLISIONS {
+            return Err(format!("{base}: too many files with this name"));
+        }
+        path = dir.join(format!("{base}-{n}.md"));
+        n += 1;
+    }
+    let mut body = String::new();
+    if frontmatter(cfg) {
+        body.push_str("---\n");
+        body.push_str(&format!("title: \"{}\"\n", yaml_title(title)));
+        if !url.trim().is_empty() {
+            body.push_str(&format!("url: {}\n", url.trim()));
+        }
+        body.push_str(&format!(
+            "exported: {}\n",
+            crate::interchange::rfc3339(crate::watch::now_ms())
+        ));
+        body.push_str("---\n\n");
+    }
+    body.push_str(markdown.trim_end());
+    body.push('\n');
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "page.md".into());
+    let tmp = path.with_file_name(format!(".{name}.tmp"));
+    std::fs::write(&tmp, body).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok((path.clone(), crate::interchange::display_path(&path)))
+}
+
+fn frontmatter(cfg: &Value) -> bool {
+    cfg.get("export")
+        .and_then(|e| e.get("frontmatter"))
+        .and_then(Value::as_bool)
+        .unwrap_or(true)
+}
+
+/// A YAML double-quoted scalar: backslashes and quotes escaped, line breaks
+/// collapsed (a title is one line even when the page's is not).
+fn yaml_title(title: &str) -> String {
+    title
+        .trim()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace(['\n', '\r', '\t'], " ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cfg(text: &str) -> Value {
+        crate::config::parse(text).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    #[test]
+    fn defaults_apply_when_the_group_is_absent() {
+        let rules = rules_for(&json!({}), "https://example.com/x");
+        assert_eq!(rules["content"], json!(DEFAULT_CONTENT));
+        assert_eq!(rules["images"], json!("keep"));
+        assert_eq!(rules["minWidth"], json!(120));
+    }
+
+    #[test]
+    fn a_site_rule_overrides_only_the_fields_it_names() {
+        let c = cfg(r##"export {
+                content "main"
+                images "keep"
+                "mp.weixin.qq.com" { content "#js_content"; images "drop" }
+            }"##);
+        let rules = rules_for(&c, "https://mp.weixin.qq.com/s/abc");
+        assert_eq!(rules["content"], json!("#js_content"));
+        assert_eq!(rules["images"], json!("drop"));
+        // untouched fields keep the global value
+        assert_eq!(rules["minWidth"], json!(120));
+        assert_eq!(rules["drop"], json!(DEFAULT_DROP));
+    }
+
+    #[test]
+    fn site_rules_stack_from_broad_to_specific() {
+        let c = cfg(r##"export {
+                "weixin.qq.com" { images "drop" }
+                "mp.weixin.qq.com" { content "#js_content" }
+            }"##);
+        let rules = rules_for(&c, "https://mp.weixin.qq.com/s/abc");
+        assert_eq!(rules["content"], json!("#js_content"));
+        // the shorter rule still applies for the field the longer one omits
+        assert_eq!(rules["images"], json!("drop"));
+        // and a sibling host only gets the shorter one
+        let other = rules_for(&c, "https://open.weixin.qq.com/x");
+        assert_eq!(other["images"], json!("drop"));
+        assert_eq!(other["content"], json!(DEFAULT_CONTENT));
+    }
+
+    #[test]
+    fn non_matching_hosts_and_bare_urls_fall_back_to_defaults() {
+        let c = cfg(r#"export { "example.com" { images "drop" } }"#);
+        assert_eq!(
+            rules_for(&c, "https://notexample.com/x")["images"],
+            json!("keep")
+        );
+        assert_eq!(rules_for(&c, "not a url")["images"], json!("keep"));
+    }
+
+    #[test]
+    fn host_parsing_strips_scheme_userinfo_port_and_a_trailing_dot() {
+        assert_eq!(
+            host_of("https://user:pw@EXAMPLE.com.:8443/a?b#c").as_deref(),
+            Some("example.com")
+        );
+        assert_eq!(host_of("http://[::1]:8899/x").as_deref(), Some("::1"));
+        assert_eq!(host_of("about:blank"), None);
+    }
+
+    #[test]
+    fn titles_become_safe_bounded_names() {
+        assert_eq!(
+            slug("Hello / world: a*test?", "https://x/"),
+            "Hello-world-a-test"
+        );
+        assert_eq!(
+            slug("   ", "https://news.ycombinator.com/item"),
+            "news.ycombinator.com"
+        );
+        assert_eq!(slug("..--", "https://x/"), "page");
+        let long = "字".repeat(200);
+        assert_eq!(slug(&long, "https://x/").chars().count(), MAX_TITLE_CHARS);
+    }
+
+    #[test]
+    fn write_page_creates_the_dir_adds_frontmatter_and_avoids_collisions() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let target = dir.path().join("notes");
+        let c = json!({"export": {"dir": target.to_string_lossy()}});
+        let (first, _) = write_page(&c, "https://example.com/a", "A page", "body\n")
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            first
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .as_deref(),
+            Some("A-page.md")
+        );
+        let text = std::fs::read_to_string(&first).unwrap_or_else(|e| panic!("{e}"));
+        assert!(text.starts_with("---\ntitle: \"A page\"\nurl: https://example.com/a\nexported: "));
+        assert!(text.ends_with("---\n\nbody\n"));
+        let (second, _) = write_page(&c, "https://example.com/a", "A page", "more\n")
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            second
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .as_deref(),
+            Some("A-page-2.md")
+        );
+    }
+
+    #[test]
+    fn frontmatter_can_be_switched_off() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let c = json!({"export": {"dir": dir.path().to_string_lossy(), "frontmatter": false}});
+        let (path, _) = write_page(&c, "https://example.com/a", "Plain", "body")
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(std::fs::read_to_string(path).unwrap_or_default(), "body\n");
+    }
+
+    #[test]
+    fn tilde_expands_against_home() {
+        let home = std::env::var("HOME").unwrap_or_default();
+        let p = dir_of(&json!({"export": {"dir": "~/notes/x"}}));
+        assert!(p.starts_with(&home), "{p:?} not under {home}");
+    }
+}

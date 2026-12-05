@@ -13,8 +13,8 @@ const MudraConfig = {
     insertFg: "auto",
     insertBg: "rgba(232,232,232,.62)",
     hintFg: "auto",
-    hintBg: "#fbf1c7",               // gruvbox light yellow (the hue; the alpha is hintOpacity)
-    hintOpacity: 0.45,               // hint label alpha — low enough that the page's own text shows through the tint
+    hintBg: "#fabd2f",               // gruvbox bright yellow — opaque by default: the label must be the first thing that reads on a busy page
+    hintOpacity: 1,                  // hint label alpha; 1 = solid. Lower it to let the page show through, at the cost of the label's lead
     statusBlur: 12,                  // px of frosted glass; 0 = translucency only
     statusOpacity: 0.1,              // the strip's own alpha (the tint still comes from statusBg)
     cmdBg: "#fbf1c7",                // command panel hue: same gruvbox light yellow
@@ -26,7 +26,7 @@ const MudraConfig = {
     keybindings: null,               // {key: command}; null = use COMMANDS defaultKey
     seqTimeout: 1200,                // ms a key waits for its sequence partner (y → yy / yt)
     scrollStepLines: 1,              // lines per scroll key (h/j/k/l)
-    pageOverlapLines: 5,             // lines kept when paging with pageDown/pageUp (overlap)
+    pageOverlapPercent: 20,          // share of the viewport kept as the transition area when paging (20% = 80% step)
     pageBreakColor: "#d79921",       // the paging marker's hue: gruvbox amber — a pale paper tint vanishes on warm pages
     // What `:open <text>` / `:new <text>` does when the text is not an address.
     // `{q}` is the URL-encoded query; the rule for "is this an address" is not

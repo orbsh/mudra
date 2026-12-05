@@ -508,6 +508,215 @@
     flashBar(`filled ${answer.name || answer.user || "password"}${extra}`);
   }
 
+  // ---- markdown export (`m`) ------------------------------------------------
+  // The DOM only exists here, so the page does the conversion; mudrad owns the
+  // directory, the filename and the frontmatter and never parses HTML. Rules
+  // arrive per page from config.kdl (`export_rules`): a content selector
+  // chain, a drop list, and the image policy.
+  const MD_SKIP = new Set(["SCRIPT","STYLE","NOSCRIPT","TEMPLATE","IFRAME","SVG","CANVAS","OBJECT","EMBED","INPUT","BUTTON","SELECT","TEXTAREA","AUDIO","VIDEO"]);
+  const MD_BLOCK = new Set(["P","DIV","SECTION","ARTICLE","MAIN","HEADER","FOOTER","ASIDE","FIGURE","FIGCAPTION","H1","H2","H3","H4","H5","H6","UL","OL","LI","BLOCKQUOTE","PRE","TABLE","THEAD","TBODY","TR","TD","TH","HR","DL","DT","DD","ADDRESS","DETAILS","SUMMARY","FIELDSET","FORM"]);
+
+  const mdStyle = (el) => { try { return getComputedStyle(el); } catch { return null; } };
+  const mdShown = (el) => {
+    if (el.hasAttribute("hidden") || el.getAttribute("aria-hidden") === "true") return false;
+    const st = mdStyle(el);
+    return !st || (st.display !== "none" && st.visibility !== "hidden");
+  };
+  const mdEsc = (s) => s.replace(/\\/g, "\\\\").replace(/`/g, "\\`").replace(/\[/g, "\\[").replace(/\]/g, "\\]");
+  const mdSpace = (s) => s.replace(/\s+/g, " ");
+
+  function mdUrl(raw) {
+    const s = String(raw || "").trim();
+    if (!s || /^(javascript|data|blob):/i.test(s)) return null;
+    try { return new URL(s, document.baseURI).href; } catch { return null; }
+  }
+
+  function mdImage(el, st) {
+    const cap = Number(st.rules.maxImages);
+    if (st.rules.images === "drop" || (Number.isFinite(cap) && st.images >= cap)) return "";
+    let raw = el.currentSrc || el.getAttribute("src") || "";
+    // lazy-loaded pages park the real address in data-*; the src is a spacer
+    if (!raw || /^(data|blob):/i.test(raw)) {
+      raw = el.getAttribute("data-src") || el.getAttribute("data-original") || el.getAttribute("data-lazy-src") || "";
+    }
+    const src = mdUrl(raw);
+    if (!src || !/^https?:/i.test(src)) return "";
+    const nw = el.naturalWidth || 0;
+    const nh = el.naturalHeight || 0;
+    // an image that has not painted has no natural size — keep it rather than
+    // guess; the size rules are for icons and tracking pixels, which do have one
+    if ((nw && nw < Number(st.rules.minWidth || 0)) || (nh && nh < Number(st.rules.minHeight || 0))) return "";
+    if (st.seen.has(src)) return "";
+    st.seen.add(src);
+    st.images += 1;
+    const alt = mdSpace(el.getAttribute("alt") || "").replace(/[\[\]]/g, "");
+    return `![${alt}](${src})`;
+  }
+
+  function mdInlineNode(el, st) {
+    const tag = el.tagName;
+    if (MD_SKIP.has(tag) || st.skip.has(el) || !mdShown(el)) return "";
+    if (tag === "BR") return "  \n";
+    if (tag === "IMG") return mdImage(el, st);
+    if (tag === "UL" || tag === "OL") return ""; // lists belong to the block walker
+    if (tag === "A") {
+      const raw = el.getAttribute("href") || "";
+      const text = mdInline(el, st).trim();
+      if (!raw || raw.startsWith("#")) return text;
+      const href = mdUrl(raw);
+      return href && /^(https?:|mailto:)/i.test(href) ? (text ? `[${text}](${href})` : "") : text;
+    }
+    if (tag === "CODE") return "`" + mdSpace(el.textContent).replace(/`/g, "'") + "`";
+    if (tag === "STRONG" || tag === "B") {
+      const t = mdInline(el, st).trim();
+      return t ? `**${t}**` : "";
+    }
+    if (tag === "EM" || tag === "I") {
+      const t = mdInline(el, st).trim();
+      return t ? `*${t}*` : "";
+    }
+    if (tag === "DEL" || tag === "S") {
+      const t = mdInline(el, st).trim();
+      return t ? `~~${t}~~` : "";
+    }
+    // anything else (span, div inside a paragraph, p inside an li) flattens
+    return mdInline(el, st);
+  }
+
+  function mdInline(node, st) {
+    let out = "";
+    for (const child of node.childNodes) {
+      if (child.nodeType === Node.TEXT_NODE) out += mdEsc(mdSpace(child.nodeValue));
+      else if (child.nodeType === Node.ELEMENT_NODE) out += mdInlineNode(child, st);
+    }
+    return out;
+  }
+
+  function mdList(el, st, depth) {
+    const ordered = el.tagName === "OL";
+    let n = parseInt(el.getAttribute("start") || "1", 10);
+    if (!Number.isFinite(n)) n = 1;
+    const lines = [];
+    for (const li of el.children) {
+      if (li.tagName !== "LI" || st.skip.has(li) || !mdShown(li)) continue;
+      const text = mdInline(li, st).trim();
+      const subs = [...li.children].filter((c) => c.tagName === "UL" || c.tagName === "OL");
+      if (text) lines.push("  ".repeat(depth) + (ordered ? `${n++}. ` : "- ") + text);
+      for (const sub of subs) {
+        if (st.skip.has(sub) || !mdShown(sub)) continue;
+        lines.push(mdList(sub, st, text ? depth + 1 : depth));
+      }
+    }
+    return lines.join("\n");
+  }
+
+  function mdTable(el, st) {
+    const rows = [...el.querySelectorAll("tr")].filter((r) => mdShown(r) && !st.skip.has(r));
+    if (!rows.length) return "";
+    const cells = (r) => [...r.children]
+      .filter((c) => c.tagName === "TD" || c.tagName === "TH")
+      .map((c) => mdSpace(mdInline(c, st)).trim().replace(/\|/g, "\\|"));
+    const head = cells(rows[0]);
+    if (!head.length) return "";
+    const lines = [`| ${head.join(" | ")} |`, `| ${head.map(() => "---").join(" | ")} |`];
+    for (const r of rows.slice(1)) lines.push(`| ${cells(r).join(" | ")} |`);
+    return lines.join("\n");
+  }
+
+  function mdBlocks(node, st) {
+    const out = [];
+    let buf = "";
+    const flush = () => { const t = buf.trim(); if (t) out.push(t); buf = ""; };
+    function walk(parent) {
+      for (const child of parent.childNodes) {
+        if (child.nodeType === Node.TEXT_NODE) { buf += mdEsc(mdSpace(child.nodeValue)); continue; }
+        if (child.nodeType !== Node.ELEMENT_NODE) continue;
+        const tag = child.tagName;
+        if (MD_SKIP.has(tag) || st.skip.has(child) || !mdShown(child)) continue;
+        if (tag === "BR") { flush(); continue; }
+        if (tag === "IMG") { buf += mdImage(child, st); continue; }
+        if (tag === "HR") { flush(); out.push("---"); continue; }
+        if (/^H[1-6]$/.test(tag)) {
+          flush();
+          const t = mdInline(child, st).trim();
+          if (t) out.push("#".repeat(Number(tag[1])) + " " + t);
+          continue;
+        }
+        if (tag === "P") {
+          flush();
+          const t = mdInline(child, st).trim();
+          if (t) out.push(t);
+          continue;
+        }
+        if (tag === "UL" || tag === "OL") {
+          flush();
+          const t = mdList(child, st, 0);
+          if (t) out.push(t);
+          continue;
+        }
+        if (tag === "BLOCKQUOTE") {
+          flush();
+          const inner = mdBlocks(child, st).join("\n\n");
+          if (inner) out.push(inner.split("\n").map((l) => "> " + l).join("\n"));
+          continue;
+        }
+        if (tag === "PRE") {
+          flush();
+          const code = child.textContent.replace(/\n$/, "");
+          if (!code.trim()) continue;
+          const codeEl = child.querySelector("code");
+          const cls = String((codeEl || child).className || "");
+          const lang = (cls.match(/language-([\w-]+)/) || [])[1] || "";
+          const fence = code.includes("```") ? "````" : "```";
+          out.push(`${fence}${lang}\n${code}\n${fence}`);
+          continue;
+        }
+        if (tag === "TABLE") {
+          flush();
+          const t = mdTable(child, st);
+          if (t) out.push(t);
+          continue;
+        }
+        if (MD_BLOCK.has(tag)) {
+          flush();
+          walk(child);
+          continue;
+        }
+        buf += mdInlineNode(child, st);
+      }
+      flush();
+    }
+    walk(node);
+    return out;
+  }
+
+  function pageAsMarkdown(rules) {
+    const st = { rules: rules || {}, skip: new Set(), seen: new Set(), images: 0 };
+    const chain = String(st.rules.content || "article, main, [role=main]");
+    let root = null;
+    for (const sel of chain.split(",").map((s) => s.trim()).filter(Boolean)) {
+      try { const el = document.querySelector(sel); if (el) { root = el; break; } } catch { /* one bad selector does not stop the chain */ }
+    }
+    if (!root) root = document.querySelector("article, main, [role=main]") || document.body;
+    for (const sel of String(st.rules.drop || "").split(",").map((s) => s.trim()).filter(Boolean)) {
+      try { root.querySelectorAll(sel).forEach((el) => st.skip.add(el)); } catch { /* same */ }
+    }
+    return mdBlocks(root, st).join("\n\n").replace(/\n{3,}/g, "\n\n").trim() + "\n";
+  }
+
+  async function exportMarkdown() {
+    // the console is the UI, not a document; exporting it would save the panel
+    if (isConsolePage()) return flashBar("the console page is not exported");
+    const url = location.href;
+    const r = await send({ type: "export_rules", url });
+    if (r && r.ok === false) return flashBar(r.err || "export rules failed");
+    const markdown = pageAsMarkdown((r && r.rules) || {});
+    if (!markdown.trim()) return flashBar("nothing to export");
+    const out = await send({ type: "export_md", url, title: document.title || location.hostname, markdown });
+    if (out && out.ok === false) return flashBar(out.err || "export failed");
+    return flashBar(`saved → ${(out && (out.display || out.path)) || "?"}`);
+  }
+
   // ---- key sequences ---------------------------------------------------------
   // A key that starts a sequence does nothing on its own: it opens a menu above
   // the status bar and waits seqTimeout ms for the second key. The menu is the
@@ -545,10 +754,11 @@
     halfPageUp:  { defaultKey: "e", group: "move", desc: "up half a page", run: (_a, o) => scrollHalfPage(-1, o) },
     pageUp:      { defaultKey: "E", group: "move", desc: "up a whole page", run: (_a, o) => scrollPage(-1, o) },
     halfPageDown:{ defaultKey: "d", group: "move", desc: "down half a page", run: (_a, o) => scrollHalfPage(1, o) },
-    // A whole page keeps N lines of the previous one (`scroll overlapLines`), so
-    // paging never replaces all the context at once; the count override is the
-    // overlap itself (`7 SPC` keeps seven lines). `SPC` stays the whole-page key
-    // it has always been — vimium's, and the one a thumb reaches for.
+    // A whole page keeps a share of the previous one (`scroll overlapPercent`,
+    // default 20%), so paging never replaces all the context at once; the count
+    // override is that share for one turn (`30 SPC` keeps 30%). `SPC` stays the
+    // whole-page key it has always been — vimium's, and the one a thumb reaches
+    // for.
     pageDown:    { defaultKey: " ", aliases: ["D"], group: "move", desc: "down a whole page (keeps the overlap)", run: (_a, o) => scrollPage(1, o) },
     back:        { defaultKey: "w", group: "move", desc: "history back", run: () => history.go(-1) },
     forward:     { defaultKey: "r", group: "move", desc: "history forward", run: () => history.go(1) },
@@ -569,6 +779,9 @@
     tag:     { defaultKey: "t", group: "page", desc: "tag this page", run: () => showTagPrompt() },
     pages:   { defaultKey: "P", group: "page", desc: "switch page (mudrad)", run: () => showPages() },
     fillPassword: { defaultKey: "b", group: "page", desc: "fill a password (bitwarden guest)", run: () => fillPassword() },
+    // `m` is free (no other single key uses it); the command name is exportMd
+    // because `mudra export` is already the history interchange.
+    exportMd: { defaultKey: "m", group: "page", desc: "export this page as markdown", run: () => exportMarkdown() },
     // the tab cluster: x/c walk the ring `P` lists, z closes. Close used to be
     // `x`; it moved off the walk because the walk is the thing done repeatedly,
     // and the destructor is the one that should cost a deliberate reach.
@@ -724,8 +937,9 @@
     t.scrollLeft += dir * (o.count || cfg.scrollStepLines) * lineHeight();
     await refreshBar();
   }
-  // Half a viewport, and no overlap: `pageOverlapLines` exists so a full page
-  // does not replace all the context at once; half a page already leaves half.
+  // Half a viewport, so the transition area is exactly half by construction:
+  // `pageOverlapPercent` exists to keep a whole-page turn from replacing all
+  // the context at once, and moving half already leaves half behind.
   // A count multiplies halves (`3e` = one and a half screens).
   async function scrollHalfPage(dir, o) {
     const t = scrollTarget();
@@ -737,15 +951,22 @@
   async function scrollPage(dir, o) {
     const cfg = await MudraConfig.all();
     const t = scrollTarget();
-    const overlap = (o.count != null ? o.count : cfg.pageOverlapLines) * lineHeight();
+    const h = t.clientHeight || innerHeight;
+    // The transition area is a share of the viewport, not a line count: a fixed
+    // line count is a different fraction at every type size and window size,
+    // while the share is the one quantity that means the same thing everywhere.
+    // The count prefix overrides the share for one turn (`30 SPC` keeps 30%);
+    // 0 is a plain screenful, and the clamp keeps a step from collapsing.
+    const pct = o.count != null ? o.count : cfg.pageOverlapPercent;
+    const overlap = Math.max(0, Math.min(95, pct)) / 100;
     const before = t.scrollTop;
-    t.scrollTop += dir * ((t.clientHeight || innerHeight) - overlap);
+    t.scrollTop += dir * h * (1 - overlap);
     markBoundary(dir, t, before);
     await refreshBar();
   }
 
   // ---- the page break -------------------------------------------------------
-  // Paging deliberately keeps `overlapLines` of the previous screen, which puts
+  // Paging deliberately keeps a share of the previous screen, which puts
   // the old view's edge INSIDE the new one — and nothing on screen says where it
   // is, so the eye cannot tell "this much is new" from "nothing moved". A band
   // says it: one hard edge at the old boundary, a gradient falling away on the
@@ -1025,11 +1246,15 @@
         `left:${Math.max(0, r.left + r.width / 2)}px`, `top:${Math.max(0, r.top + r.height / 2)}px`,
         "transform:translate(-50%,-50%)",
         `font:${c.hintFontSize}px monospace`,
-        // frost + the hint alpha: the label sits on page text, so it blurs what
-        // is under it instead of painting an opaque block over it
+        // An opaque chip by default: the label has to win against whatever is
+        // under it, and a busy page swallows a thin tint. The hue is
+        // `bar hintBg`, the alpha `hint.opacity` (1 = solid; lower it to let the
+        // page show through), and `hintFg`/auto keeps the text readable against
+        // whatever hue is configured. No backdrop blur: at full alpha there is
+        // nothing to blur, and a translucent tint only wants the page's own
+        // pixels, not a frozen copy of them.
         `color:${MudraConfig.fgFor(c.hintBg, c.hintFg)}`,
         `background:${MudraConfig.withAlpha(c.hintBg, c.hintOpacity)}`,
-        ...MudraConfig.frost(c.statusBlur),
         "padding:0 2px", "border-radius:2px", "white-space:pre",
       ].join(";");
       overlay.appendChild(d);
@@ -1206,7 +1431,6 @@
         `font:${c.hintFontSize}px monospace`,
         `color:${MudraConfig.fgFor(c.hintBg, c.hintFg)}`,
         `background:${MudraConfig.withAlpha(c.hintBg, c.hintOpacity)}`,
-        ...MudraConfig.frost(c.statusBlur),
         "padding:0 2px", "border-radius:2px", "white-space:pre",
       ].join(";");
       overlay.appendChild(d);

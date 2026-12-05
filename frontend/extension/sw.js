@@ -127,6 +127,14 @@ async function handle(msg, tabId) {
       await chrome.tabs.remove(tabId);
       return { ok: true };
     }
+    case "export_rules": {
+      // `m`: the export group from config.kdl, resolved for this page's url
+      return post("/export_rules", { url: msg.url });
+    }
+    case "export_md": {
+      // the page sends its markdown; mudrad owns the directory and the file
+      return post("/export_md", { url: msg.url, title: msg.title, markdown: msg.markdown });
+    }
     default:
       return { ok: false, err: `unknown type ${msg.type}` };
   }

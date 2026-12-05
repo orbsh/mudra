@@ -28,16 +28,16 @@ bar {
     bg "rgba(0,0,0,.55)"       // normal mode: translucent, frosted by blur
     insertFg "auto"
     insertBg "rgba(232,232,232,.62)"
-    hintFg "auto"              // hint labels: "auto" = black/white by hintBg; frosted, see hintOpacity
-    hintBg "#fbf1c7"           // gruvbox light yellow
-    blur 12                    // frosted-glass radius px (bar, command panel, hint labels); 0 = off
+    hintFg "auto"              // hint labels: "auto" = black/white by hintBg
+    hintBg "#fabd2f"           // gruvbox bright yellow — an opaque chip reads first on a busy page
+    blur 12                    // frosted-glass radius px (bar and command panel); 0 = off
     opacity 0.1                // the strip's own alpha; the tint comes from bg
 }
 
 hint {
     chars "asdfghjkl;qwertyuiopzxcv" // character pool; assignment follows this order
     fontSize 14                // hint label font size px — read at a glance over page text
-    opacity 0.45               // hint label alpha; low enough to read the page through the tint
+    opacity 1                  // hint label alpha; 1 = solid (the label must read first); lower = see the page through it
 }
 
 command {
@@ -58,8 +58,29 @@ sequence {
 
 scroll {
     stepLines 1                 // lines per scroll key (h/j/k/l)
-    overlapLines 5              // lines kept when paging a whole page (SPC/pageUp); 5-8 is the useful range
+    overlapPercent 20           // share of the viewport kept when paging a whole page (SPC/pageUp): 20% = 80% step; half-page is 50% by construction
     markColor "#d79921"         // the page-break marker's hue (amber: a pale tint disappears on warm pages); alpha is fixed
+}
+
+// Markdown export (`m` on a page, or `:exportMd`). The rules are applied in
+// the page; the daemon owns the directory, the file name and the frontmatter.
+// A child node with a block is a per-host rule: its name is the host (or a
+// host suffix, longest match wins), and only the fields it names override the
+// globals below — a site that sets `images` keeps the global `drop`.
+export {
+    dir "~/notes/mudra"                     // ~ and relative paths resolve against HOME
+    frontmatter true                        // title/url/exported block at the top of each file
+    content "article, main, [role=main]"    // where the article starts; first match wins, body is the floor
+    drop "nav, aside, footer, header, form, .ad, [aria-hidden=true]" // removed inside that region
+    images "keep"                           // keep (remote image links) | drop
+    minWidth 120                            // px, natural size; smaller images are dropped (0 = no floor)
+    minHeight 120
+    maxImages 200
+    // "mp.weixin.qq.com" {
+    //     content "#js_content"
+    //     drop ".qr_code_pc, .rich_media_tool"
+    //     images "drop"
+    // }
 }
 
 extensions {

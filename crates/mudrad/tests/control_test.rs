@@ -185,6 +185,13 @@ impl Harness {
     fn new() -> Harness {
         let dir = tempfile::TempDir::new().unwrap();
         let store = MudraStore::open(dir.path()).unwrap();
+        // the daemon layer the export verbs read: a global rule and one site
+        // rule, so both resolution and the write path have something to prove
+        let cfg = format!(
+            "export {{\n    dir \"{}\"\n    \"mp.weixin.qq.com\" {{ images \"drop\" }}\n}}\n",
+            dir.path().join("out").display()
+        );
+        std::fs::write(dir.path().join("config.kdl"), cfg).unwrap();
         Harness { _dir: dir, store, rt: Fake::new(), vault_dir: None }
     }
 
@@ -192,6 +199,7 @@ impl Harness {
     /// built per call.
     fn verb(&mut self, path: &str, body: Value) -> Result<Value, String> {
         let Harness { store, rt, vault_dir, .. } = self;
+        let config = self._dir.path().join("config.kdl");
         let mut pending = Vec::new();
         let mut c = Controller {
             store,
@@ -199,6 +207,9 @@ impl Harness {
             pending: &mut pending,
             vault_dir: vault_dir.clone(),
             proxy: None,
+            config_default: &config,
+            config_user: std::path::Path::new("/nonexistent-user.kdl"),
+            config_local: std::path::Path::new("/nonexistent-local.kdl"),
         };
         c.handle(path, &body)
     }
@@ -341,12 +352,16 @@ fn launch_takes_the_proxy_from_the_controller_not_the_row() {
     seeded(&mut h);
     h.store.put_state_text(state::CURRENT_CONTEXT, "work").unwrap();
     let mut pending = Vec::new();
+    let config = h._dir.path().join("config.kdl");
     let mut c = Controller {
         store: &mut h.store,
         rt: &mut h.rt,
         pending: &mut pending,
         vault_dir: h.vault_dir.clone(),
         proxy: Some("127.0.0.1:7890".into()),
+        config_default: &config,
+        config_user: std::path::Path::new("/nonexistent-user.kdl"),
+        config_local: std::path::Path::new("/nonexistent-local.kdl"),
     };
     c.handle("/add", &json!({"url": "https://x.test", "ctx": "work"})).unwrap();
     let r = c.handle("/open", &json!({"url": "https://y.test", "ctx": "inbox"})).unwrap();
@@ -1131,6 +1146,58 @@ fn panel_focus_raises_the_existing_window_instead_of_spawning() {
         calls,
         vec![Call::Wm("focus 42".into())]
     );
+}
+
+// ================= markdown export =================
+
+#[test]
+fn export_verbs_resolve_rules_and_write_the_file() {
+    // The controller owns the split: rules come back per url (site rule over
+    // global), the markdown goes out to the configured directory, and the
+    // response names the file without leaking the daemon's cwd assumptions.
+    let mut h = Harness::new();
+    let site = h
+        .verb(
+            "/export_rules",
+            json!({"url": "https://mp.weixin.qq.com/s/x"}),
+        )
+        .unwrap();
+    assert_eq!(site["rules"]["images"], json!("drop"));
+    let plain = h
+        .verb("/export_rules", json!({"url": "https://example.com/a"}))
+        .unwrap();
+    assert_eq!(plain["rules"]["images"], json!("keep"), "global rule applies");
+    assert_eq!(plain["rules"]["minWidth"], json!(120));
+    assert!(h.verb("/export_rules", json!({})).is_err(), "url required");
+
+    let out = h
+        .verb(
+            "/export_md",
+            json!({
+                "url": "https://mp.weixin.qq.com/s/x",
+                "title": "标题 / 带*号",
+                "markdown": "# hi\n\nbody\n",
+            }),
+        )
+        .unwrap();
+    let path = out["path"].as_str().unwrap_or_default();
+    assert!(path.ends_with("标题-带-号.md"), "{path}");
+    let text = std::fs::read_to_string(path).unwrap();
+    assert!(text.contains("url: https://mp.weixin.qq.com/s/x"), "{text}");
+    assert!(text.ends_with("---\n\n# hi\n\nbody\n"), "{text}");
+    let shown = out["display"].as_str().unwrap_or_default();
+    assert!(
+        shown.starts_with("~/") || shown == path,
+        "display shortens HOME, else stays absolute: {shown}"
+    );
+
+    // an empty body is refused instead of writing a frontmatter-only file
+    assert!(h
+        .verb(
+            "/export_md",
+            json!({"url": "https://x.test", "title": "t", "markdown": "  \n"})
+        )
+        .is_err());
 }
 
 // ================= history =================

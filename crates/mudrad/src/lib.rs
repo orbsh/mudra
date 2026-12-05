@@ -40,6 +40,7 @@ pub mod wm;
 pub mod config;
 pub mod control;
 pub mod daemon;
+pub mod export;
 pub mod host;
 pub mod interchange;
 pub mod runtime;

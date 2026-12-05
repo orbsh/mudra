@@ -43,6 +43,13 @@ pub struct Controller<'a, R: Runtime> {
     /// sing-box's job, and a second rule system here could not be constrained
     /// from outside (see SCHEMA's Instance note). `None` = direct.
     pub proxy: Option<String>,
+    /// The repo/default `config.kdl`: the export verbs read the three config
+    /// layers per request, so a rules edit needs no daemon restart. The user
+    /// and machine layers travel with it for the same reason `/config` folds
+    /// them — and so a test can point all three at a temp tree.
+    pub config_default: &'a std::path::Path,
+    pub config_user: &'a std::path::Path,
+    pub config_local: &'a std::path::Path,
 }
 
 impl<'a, R: Runtime> Controller<'a, R> {
@@ -105,6 +112,11 @@ impl<'a, R: Runtime> Controller<'a, R> {
             // palette verbs — the daemon owns the store and the filesystem).
             "/export" => self.export_history(body),
             "/import" => self.import_history(body),
+            // markdown export: rules come from config.kdl per request, the
+            // file is written here (the extension cannot touch disks). Kept
+            // apart from `/export`, which is the history interchange.
+            "/export_rules" => self.export_rules(body),
+            "/export_md" => self.export_md(body),
             other => Err(format!("unknown endpoint {other}")),
         }
     }
@@ -389,6 +401,44 @@ impl<'a, R: Runtime> Controller<'a, R> {
             "updated": r.updated,
             "invalid": r.invalid,
         }))
+    }
+
+    /// POST /export_rules {url} — the per-page rules the extension applies
+    /// before converting the DOM: built-in defaults, the `export` group's
+    /// scalars, then the longest matching per-host rule. `dir` and
+    /// `frontmatter` stay daemon-side and never travel.
+    pub fn export_rules(&mut self, body: &Value) -> Result<Value, String> {
+        let url = body.get("url").and_then(Value::as_str).unwrap_or_default();
+        if !url.contains("://") {
+            return Err("export: url required".into());
+        }
+        let cfg = self.export_config()?;
+        Ok(json!({ "rules": crate::export::rules_for(&cfg, url) }))
+    }
+
+    /// POST /export_md {url, title, markdown} — write one page under the
+    /// configured directory. `display` is the path with `$HOME` shortened for
+    /// the status bar; `path` is absolute.
+    pub fn export_md(&mut self, body: &Value) -> Result<Value, String> {
+        let url = body.get("url").and_then(Value::as_str).unwrap_or_default();
+        let title = body.get("title").and_then(Value::as_str).unwrap_or_default();
+        let markdown = body.get("markdown").and_then(Value::as_str).unwrap_or_default();
+        if markdown.trim().is_empty() {
+            return Err("export: empty markdown".into());
+        }
+        // A page's text is kilobytes; anything past this is a bug or an abuse.
+        if markdown.len() > 16 * 1024 * 1024 {
+            return Err("export: markdown too large".into());
+        }
+        let cfg = self.export_config()?;
+        let (path, display) = crate::export::write_page(&cfg, url, title, markdown)?;
+        Ok(json!({ "path": path.display().to_string(), "display": display }))
+    }
+
+    /// The three config layers, folded. The export group is read per request:
+    /// a rules edit needs no daemon restart, same rule as `/config`.
+    fn export_config(&self) -> Result<Value, String> {
+        crate::config::load(self.config_default, self.config_user, self.config_local)
     }
 
     /// POST /history {query?, limit?} — address-bar candidates: the store's

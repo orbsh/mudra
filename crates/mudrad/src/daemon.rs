@@ -282,6 +282,12 @@ pub(crate) async fn run_verb(d: &Arc<Daemon>, path: &str, req: Value) -> Result<
         // `<data>/extensions/<name>` is where extensions mudra ships are copied
         // to; resolved per verb so installing one needs no restart.
         let vault_dir = rt.profiles_dir.parent().and_then(first_extension_dir);
+        // The two config layers beside the repo default: export rules fold all
+        // three, the same way `/config` does.
+        let user = crate::config::user_config_path()
+            .unwrap_or_else(|| std::path::PathBuf::from("/nonexistent"));
+        let local = crate::config::local_config_path()
+            .unwrap_or_else(|| std::path::PathBuf::from("/nonexistent"));
         // store derefs by coercion (concrete field type); rt is generic,
         // so the explicit deref is required there.
         let mut c = Controller {
@@ -290,6 +296,9 @@ pub(crate) async fn run_verb(d: &Arc<Daemon>, path: &str, req: Value) -> Result<
             pending: &mut pending,
             vault_dir,
             proxy,
+            config_default: &d.config_default,
+            config_user: &user,
+            config_local: &local,
         };
         c.handle(path, &req)
     };

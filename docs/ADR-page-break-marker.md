@@ -7,17 +7,17 @@ Date: 2026-12-04  Status: **accepted, implemented** (frontend only:
 
 ## Problem
 
-Whole-page paging is defined as `viewport - overlapLines` (default 5 lines of
-16px = 80px on a 1091px viewport): the two screens deliberately share their
-edge, so the old screen's boundary sits **inside** the new one. Two things
-follow, and the second is the problem:
+Whole-page paging is defined as `viewport × (1 − overlapPercent)` (default 20%:
+on a 1091px viewport the step is 873px and the transition area 218px): the two
+screens deliberately share their edge, so the old screen's boundary sits
+**inside** the new one. Two things follow, and the second is the problem:
 
 1. The overlap is what keeps the reader oriented — pure replacement loses "where
    was I reading".
 2. Nothing on screen says *which* lines are the old ones, or even that anything
-   moved. At 80px of shared text the eye cannot tell "five lines of overlap"
-   from "a page that scrolled a little", and after a fast `D` it cannot tell
-   what direction it went.
+   moved. In a fifth of a screen of shared text the eye cannot tell "the
+   overlap" from "a page that scrolled a little", and after a fast `D` it cannot
+   tell what direction it went.
 
 A marker has to answer two questions in the time it takes the eye to land: *did
 this move*, and *which way*. Everything else about it — size, colour, lifetime —
@@ -32,7 +32,7 @@ things directly.
   records `scrollTop` before the move and reads it after; the old edge is
   `before + clientHeight - after` (down) or `before - after` (up). If that falls
   outside the viewport — the scroll was clamped at an end — nothing is drawn. A
-  marker computed from `overlapLines` alone would claim a boundary that the
+  marker computed from the overlap setting alone would claim a boundary that the
   clamping already pushed off screen.
 - **The hard edge is at the boundary, one line tall, no more.** 1px of near-full
   colour (`0.85`) marks the exact line where the old screen stopped; the band is

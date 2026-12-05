@@ -46,7 +46,7 @@ const GROUP_TABLES: &[(&str, &[(&str, &str)])] = &[
         "scroll",
         &[
             ("stepLines", "scrollStepLines"),
-            ("overlapLines", "pageOverlapLines"),
+            ("overlapPercent", "pageOverlapPercent"),
             // the page-break marker's colour: paper yellow unless the page needs
             // something else, in which case it is the one line you tune
             ("markColor", "pageBreakColor"),
@@ -74,11 +74,28 @@ const INT_KEYS: &[&str] = &[
     "statusBlur",
     "hintFontSize",
     "scrollStepLines",
-    "pageOverlapLines",
+    "pageOverlapPercent",
     "cmdScrollbar",
     "progressHeight",
     "seqTimeout",
 ];
+
+/// `export` group: child spelling -> JSON key. Scalar children are the
+/// global rule; a child with its own block is a per-host rule keyed by the
+/// node name (a host or host suffix) and its children use this same table.
+/// `dir` is the one key the extension never sees: only the daemon writes.
+const EXPORT_KEYS: &[(&str, &str)] = &[
+    ("dir", "dir"),
+    ("frontmatter", "frontmatter"),
+    ("content", "content"),
+    ("drop", "drop"),
+    ("images", "images"),
+    ("minWidth", "minWidth"),
+    ("minHeight", "minHeight"),
+    ("maxImages", "maxImages"),
+];
+
+const EXPORT_INT_KEYS: &[&str] = &["minWidth", "minHeight", "maxImages"];
 
 /// Render a KDL value as JSON. `wants_int`: integer-valued setting —
 /// a whole-number float is admitted and narrowed to i64 (mirrors the
@@ -190,6 +207,51 @@ pub fn parse(text: &str) -> Result<Value, String> {
                     kb.insert(child.name().value().to_string(), to_json(value, false));
                 }
             }
+        } else if gname == "export" {
+            // Structured (ADR-export): scalar children are the global rule;
+            // a child node with a block is a per-host rule whose node name
+            // is the host (or a host suffix). Repeated node names would fold
+            // into one key, which is why sites are keyed by name instead of
+            // listed.
+            let ex = out
+                .entry("export")
+                .or_insert_with(|| Value::Object(serde_json::Map::new()));
+            // just created/kept as an object: the arm is the only reachable one
+            let Some(ex) = ex.as_object_mut() else { continue };
+            for child in children(group) {
+                let cname = child.name().value();
+                if let Some(value) = first_arg(child) {
+                    let Some(key) = EXPORT_KEYS
+                        .iter()
+                        .find(|(c, _)| *c == cname)
+                        .map(|(_, k)| *k)
+                    else {
+                        continue;
+                    };
+                    ex.insert(key.to_string(), to_json(value, EXPORT_INT_KEYS.contains(&key)));
+                    continue;
+                }
+                // a site rule: children use the same spelling table
+                let mut rule = serde_json::Map::new();
+                for opt in children(child) {
+                    let Some(arg) = first_arg(opt) else { continue };
+                    let oname = opt.name().value();
+                    let Some(key) = EXPORT_KEYS
+                        .iter()
+                        .find(|(c, _)| *c == oname)
+                        .map(|(_, k)| *k)
+                    else {
+                        continue;
+                    };
+                    rule.insert(key.to_string(), to_json(arg, EXPORT_INT_KEYS.contains(&key)));
+                }
+                let sites = ex
+                    .entry("sites")
+                    .or_insert_with(|| Value::Object(serde_json::Map::new()));
+                if let Some(sites) = sites.as_object_mut() {
+                    sites.insert(cname.to_string(), Value::Object(rule));
+                }
+            }
         }
         // `server` and unknown groups: structure only, not consumed
     }
@@ -203,7 +265,7 @@ pub fn parse(text: &str) -> Result<Value, String> {
 fn apply_layer(base: &mut serde_json::Map<String, Value>, parsed: Value) {
     let Value::Object(mut parsed) = parsed else { return };
     let mut mergeable: Vec<(&str, serde_json::Map<String, Value>)> = Vec::new();
-    for key in ["keybindings", "extensions"] {
+    for key in ["keybindings", "extensions", "export"] {
         if let Some(Value::Object(group)) = parsed.remove(key)
             && !group.is_empty()
         {
@@ -398,12 +460,12 @@ scroll { stepLines 3 }
         let default = write(
             dir.path(),
             "default.kdl",
-            "scroll {\n    overlapLines 5\n    markColor \"#fbf1c7\"\n}\n",
+            "scroll {\n    overlapPercent 20\n    markColor \"#fbf1c7\"\n}\n",
         );
         let user = write(dir.path(), "user.kdl", "scroll { markColor \"#83a598\" }\n");
         let cfg = load(&default, &user, &no_local()).unwrap();
         assert_eq!(cfg["pageBreakColor"], json!("#83a598"));
-        assert_eq!(cfg["pageOverlapLines"], json!(5), "the sibling key still parses");
+        assert_eq!(cfg["pageOverlapPercent"], json!(20), "the sibling key still parses");
     }
 
     #[test]
@@ -550,10 +612,16 @@ scroll { stepLines 4 }
         assert_eq!(cfg["cmdScrollbar"], json!(2));
         assert_eq!(cfg["progressHeight"], json!(2));
         assert_eq!(cfg["progressColors"], json!("#fb4934 #fe8019 #fabd2f #b8bb26 #83a598 #d3869b"));
-        assert_eq!(cfg["hintOpacity"], json!(0.45));
+        assert_eq!(cfg["hintOpacity"], json!(1));
         assert_eq!(cfg["hintFontSize"], json!(14));
         assert_eq!(cfg["seqTimeout"], json!(1200));
         assert_eq!(cfg["thumbnails"], json!(false));
+        // the export group is structured: scalars, typed ints, and a `sites`
+        // map for per-host rules (keyed by node name — repeated KDL nodes fold)
+        assert_eq!(cfg["export"]["dir"], json!("~/notes/mudra"));
+        assert_eq!(cfg["export"]["frontmatter"], json!(true));
+        assert_eq!(cfg["export"]["minWidth"], json!(120));
+        assert_eq!(cfg["export"]["maxImages"], json!(200));
         // em, and a float must stay a float (the panel multiplies it as one)
         assert_eq!(cfg["indent"], json!(1.4));
         // the shipped file carries no key overrides on purpose: the layout lives in

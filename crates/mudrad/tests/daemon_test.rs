@@ -112,7 +112,7 @@ fn config_endpoint_exposes_grouped_keys_the_extension_reads() {
         mudrad::daemon::config_response(&repo, std::path::Path::new("/nonexistent-user.kdl"), std::path::Path::new("/nonexistent-local.kdl"));
     assert_eq!(status, 200);
     let v: serde_json::Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(v["config"]["hintOpacity"], serde_json::json!(0.45));
+    assert_eq!(v["config"]["hintOpacity"], serde_json::json!(1));
     assert_eq!(v["config"]["hintFontSize"], serde_json::json!(14));
     assert_eq!(v["config"]["seqTimeout"], serde_json::json!(1200));
 }
