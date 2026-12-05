@@ -773,36 +773,23 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
     let page = (*p).clone();
     let node_cls = if closed { "node closed" } else { "node" };
 
-    // ⨯/↻ — window state toggle from this row's snapshot (the re-pull
-    // rebuilds the row when `closed` flips)
-    let toggle = view! {
+    // one glyph for the row's state: ⨯ closes the live window, and the same
+    // slot becomes 🗑 once the row is closed — that click is the only delete
+    // path from this list (the old pair kept them side by side, which read as
+    // two independent verbs for one state machine)
+    let state_path = if closed { "/delete" } else { "/close" };
+    let state = view! {
         <button class="act"
-            title={if closed { "Open" } else { "Close window" }}
+            title={if closed { "Delete from the list" } else { "Close window" }}
             on:click={move |e: leptos::ev::MouseEvent| {
                 e.stop_propagation();
-                let path = if closed { "/reopen" } else { "/close" };
+                let path = state_path;
                 let body = serde_json::json!({"page_id": page_id});
                 spawn_local(async move {
                     let _ = http::verb(path, body).await;
                 });
             }}
-        >{if closed { "↻" } else { "⨯" }}</button>
-    };
-    // 🗑 — grey placeholder while open (JS disabled rule)
-    let del = view! {
-        <button class="act del"
-            title="Delete (only while closed)"
-            disabled=!closed
-            on:click={move |e: leptos::ev::MouseEvent| {
-                e.stop_propagation();
-                if closed {
-                    let body = serde_json::json!({"page_id": page_id});
-                    spawn_local(async move {
-                        let _ = http::verb("/delete", body).await;
-                    });
-                }
-            }}
-        >"🗑"</button>
+        >{if closed { "🗑" } else { "⨯" }}</button>
     };
     // ▾/▸ collapse twisty (local UI state: persisted to localStorage,
     // never to the store — the node owns business data, the panel owns
@@ -828,19 +815,22 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
         }
     };
     let twbtn = view! { <button class="tw" on:click=on_tw>{tw}</button> };
-    // title link: focus verb + hover-shot wiring (JS onMouseMove/Leave)
+    // title link: the row's whole action — focus a live window, reopen a
+    // closed one (a closed row has no CDP target left, and /focus_page
+    // refuses it; reopening is the only way the link can "activate" it).
     let title = p.title.clone();
     let hover_cb = Arc::clone(&cx.hover);
     let thumbs = cx.thumbnails;
     let shot_sig = cx.shot;
     let url = p.url.clone();
+    let open_path = if closed { "/reopen" } else { "/focus_page" };
     let link = view! {
         <a class="link" href=url
             on:click={move |e: leptos::ev::MouseEvent| {
                 e.prevent_default();
                 let body = serde_json::json!({"page_id": page_id});
                 spawn_local(async move {
-                    let _ = http::verb("/focus_page", body).await;
+                    let _ = http::verb(open_path, body).await;
                 });
             }}
             on:mousemove={move |e: leptos::ev::MouseEvent| {
@@ -1019,7 +1009,7 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
                 <div class="ncard">
                 // the page's tags live on the link's own line: a page is one
                 // line (its `＋` under the title read as a second page)
-                <div class="row1">{toggle}{del}{twbtn}{link}{meta}{row2}</div>
+                <div class="row1">{twbtn}{state}{link}{meta}{row2}</div>
             </div>
             <div class="kids">
                 <For

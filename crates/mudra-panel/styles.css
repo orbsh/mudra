@@ -98,8 +98,12 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 .act:hover { color: var(--fg, #3c3836); }
 .act.del:disabled { opacity: 0.25; cursor: default; }
 .act.del:disabled:hover { color: var(--muted); }
+/* the row's one state glyph sits 1em from the title: the `+` selector skips
+   the twisty slot, and the row gap already pays 6px of it — 1em is the
+   title's 13px here, which is why the margin, not the gap, carries the rule */
+.row1 > .act + .link { margin-left: calc(1em - 6px); }
 /* a closed page is dimmed, not struck through: the strike read as "deleted",
-   and these rows are history you reopen, not corpses (the ↻ button says so) */
+   and these rows are history you reopen from the title, not corpses */
 .node.closed .link { color: var(--muted); }
 /* tags stay on the link's line; more capsules than fit scroll sideways */
 .tags { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }

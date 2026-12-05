@@ -124,8 +124,8 @@ pub struct Forest {
     pub current: String,
 }
 
-/// One /ctx_pages row (open AND closed-undeleted pages; `closed` drives
-/// the strikethrough and the ↻/🗑 affordances).
+/// One /ctx_pages row (open AND closed-undeleted pages; `closed` dims the
+/// title and picks the row's single glyph — ⨯ while live, 🗑 once closed).
 #[derive(serde::Deserialize, Clone, Debug, PartialEq)]
 pub struct PageInfo {
     pub id: u64,
