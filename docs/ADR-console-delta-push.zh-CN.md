@@ -1,8 +1,8 @@
 # ADR: 控制台吃的是增量推送，不是一个"去重拉"的提示
 
-> **Languages:** [English](ADR-console-delta-push.md)（主文档） · 中文
+> **Languages:** [English](ADR-console-delta-push.md) · 中文（主文档）
 
-日期：2026-12-05　状态：**Accepted，已实现**（守护进程 + 面板；CLI 与扩展继续用它们已经在用的 HTTP 动词表）
+日期：2026-12-05　状态：**Accepted，已实现**；其中**传输**那一半在次日被推翻——动词现在走 socket（`ADR-console-ws-rpc.md`）。这里成立的是推送形状：行，不是失效提示。
 
 ## 问题
 
@@ -30,7 +30,7 @@
 
 **一张命令表，一个携带变更的推送。**
 
-1. `/verb` + JSON args 经 `Controller::handle` 仍是唯一的命令面（:8899）。CLI 是它的薄转发（`mudra-cli/src/main.rs:2`），面板与扩展提交同一批动词。不引入第二套传输。
+1. `/verb` + JSON args 经 `Controller::handle` 仍是唯一的命令面。CLI、面板、扩展都调它。传输不属于这个决策：写这份 ADR 时是 HTTP，现在是 socket（`ADR-console-ws-rpc.md`），处理函数与载荷不变。
 2. 每次 store 写都记录它碰到的 page / tag id（`MudraStore::take_touched`）。每个写突发结束后，守护进程把这些行 shape 出来——与 `/ctx_pages`、`/forest` 提供的是同一种形状——广播**一帧**：`{"epoch":E, "pages":[…], "gone":[…], "roots":[…]}`。
 3. 面板按 id 应用：换一行、插一行、删一行，或以根 id 替换整棵子树。只有三种情况它拉 `/forest` + `/ctx_pages`：启动、重连、以及服务端说这次变更没能 shape（`{"resync":true}`，广播落后时发）。
 4. shape 留在节点上。面板应用的是守护进程算好的行，它不为了自己推导而去重写任何 store 规则。

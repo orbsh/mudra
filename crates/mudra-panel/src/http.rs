@@ -1,45 +1,17 @@
-//! The panel's control-plane bridge: mudrad's verbs on :8899.
+//! The panel's verb bridge: one function per verb, all of them on the page's
+//! WebSocket (ADR-console-ws-rpc). The payload types below are the contract;
+//! the transport is `remote::call`, so a verb's answer shape is the same one
+//! the HTTP surface writes for the CLI and the extension.
 //!
-//! Division of labor (R2 方案 A): the WS frame channel is the read-only
-//! KV data plane plus epoch hints; every write and every server-shaped
-//! read (/forest, /ctx_pages, /shot) rides plain HTTP POST to the single
-//! control point — a frame PUT would bypass the Collection's index and
-//! epoch maintenance, and a bespoke WS op channel was retired once and
-//! must not be revived (PLAN §11).
-//!
-//! The daemon answers every response with `Access-Control-Allow-Origin: *`
-//! (same as the old intercept server), so a panel page on :9299 posting
-//! to :8899 needs no proxy.
+//! `ok`/`err` are handled once, in `remote::call`: a verb's own failure reads
+//! as `"/verb: message"`, the same line the old HTTP bridge produced.
 
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-/// mudrad `CONTROL_PORT` — the one control point (the same constant the
-/// extension's SW bridge uses; hardcoded like Python's, by design).
-pub const CONTROL_PORT: u16 = 8899;
-
-fn url(path: &str) -> String {
-    format!("http://127.0.0.1:{CONTROL_PORT}{path}")
-}
-
 async fn call_json<T: DeserializeOwned>(path: &str, body: Value) -> Result<T, String> {
-    let resp = gloo_net::http::Request::post(&url(path))
-        .json(&body)
-        .map_err(|e| format!("{path}: encode: {e}"))?
-        .send()
-        .await
-        .map_err(|e| format!("{path}: {e}"))?;
-    if !resp.ok() {
-        // the daemon's error branch carries {ok:false, err:"..."} — pass
-        // it through verbatim (the error passthrough rule)
-        let text = resp.text().await.unwrap_or_default();
-        let err = serde_json::from_str::<Value>(&text)
-            .ok()
-            .and_then(|v| v.get("err").and_then(Value::as_str).map(str::to_string))
-            .unwrap_or(text);
-        return Err(format!("{path}: {err}"));
-    }
-    resp.json::<T>().await.map_err(|e| format!("{path}: decode: {e}"))
+    let v = crate::remote::call(path, body).await?;
+    serde_json::from_value::<T>(v).map_err(|e| format!("{path}: decode: {e}"))
 }
 
 /// One verb, discarding the response payload (writes: the epoch hint
@@ -80,14 +52,10 @@ pub async fn ui() -> Ui {
     struct Wrap {
         config: Cfg,
     }
-    let Ok(resp) = gloo_net::http::Request::get(&url("/config")).send().await else {
+    let Ok(v) = crate::remote::call("/config", Value::Null).await else {
         return Ui::default();
     };
-    if !resp.ok() {
-        return Ui::default();
-    }
-    resp.json::<Wrap>()
-        .await
+    serde_json::from_value::<Wrap>(v)
         .map(|w| Ui { thumbnails: w.config.thumbnails, indent: w.config.indent })
         .unwrap_or_default()
 }

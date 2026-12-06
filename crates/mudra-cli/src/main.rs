@@ -1,7 +1,12 @@
 //! `mudra` — the thin CLI (Rust rewrite of mudra.py). Iron rule: the CLI
-//! only parses args, POSTs to mudrad's :8899 control point, and prints.
-//! Zero DB access, zero process operations: every state transition runs
-//! backend-side (the single-control-point decision).
+//! only parses args, asks mudrad for one verb, and prints. Zero DB access,
+//! zero process operations: every state transition runs backend-side (the
+//! single-control-point decision).
+//!
+//! The verb travels on the daemon's WebSocket (:9300), the same socket the
+//! panel keeps open — one table, one transport, one answer shape
+//! (ADR-console-ws-rpc). A call is one connection: connect, drain the hello,
+//! send the request, read the paired answer, exit.
 //!
 //! Output wording mirrors the Python CLI exactly (`repr`-style quotes,
 //! column widths, error lines) so muscle memory and scripts survive the
@@ -9,41 +14,66 @@
 //! else has a 1:1 command.
 
 use std::process::exit;
+use std::time::Duration;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use serde_json::{Value, json};
 
-const CONTROL: &str = "http://127.0.0.1:8899";
+/// mudrad's frame endpoint (`WS_PORT` in mudrad; hardcoded like the panel's).
+const WS: &str = "127.0.0.1:9300";
 
 /// Python f"{s!r}" for plain strings: single quotes.
 fn repr(s: &str) -> String {
     format!("'{s}'")
 }
 
-/// One POST to the control point: daemon-down and backend-error are both
-/// loud exits (Python's `_ctl` SystemExit parity).
+/// One verb over the daemon's socket. Errors carry the line to print:
+/// `mudrad not running (start: mudrad run)` for a refused connect (Python's
+/// wording), `mudrad: …` for a broken exchange.
+fn request(path: &str, body: Value) -> Result<Value, String> {
+    use std::net::{SocketAddr, TcpStream};
+    let Ok(addr) = WS.parse::<SocketAddr>() else {
+        return Err(format!("mudra: bad endpoint {WS}"));
+    };
+    let tcp = TcpStream::connect_timeout(&addr, Duration::from_secs(2))
+        .map_err(|_| "mudrad not running (start: mudrad run)".to_string())?;
+    let _ = tcp.set_read_timeout(Some(Duration::from_secs(20)));
+    let _ = tcp.set_write_timeout(Some(Duration::from_secs(20)));
+    let url = format!("ws://{WS}/");
+    let (mut ws, _) = tungstenite::client::client(url.as_str(), tcp)
+        .map_err(|e| format!("mudrad: connect: {e}"))?;
+    // the hello: a one-shot call orders nothing against it, but reading it
+    // keeps the answer unambiguous (an unsolicited text frame cannot precede)
+    let _ = ws.read();
+    let frame = json!({ "id": 1, "verb": path, "args": body });
+    ws.send(tungstenite::Message::Text(frame.to_string().into()))
+        .map_err(|e| format!("mudrad: send: {e}"))?;
+    loop {
+        match ws.read() {
+            Ok(tungstenite::Message::Text(t)) => {
+                let Ok(v) = serde_json::from_str::<Value>(&t) else {
+                    continue; // a delta or hello mid-call: not the answer
+                };
+                if v.get("id").and_then(Value::as_u64) == Some(1) {
+                    return Ok(v);
+                }
+            }
+            Ok(tungstenite::Message::Close(_)) => {
+                return Err("mudrad: closed before the answer".to_string());
+            }
+            Ok(_) => {}
+            Err(e) => return Err(format!("mudrad: {e}")),
+        }
+    }
+}
+
+/// One verb; a backend error is a loud exit (Python's `_ctl` SystemExit
+/// parity).
 fn ctl(path: &str, body: Value) -> Value {
-    let client = match reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(20))
-        .build()
-    {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("mudra: client: {e}");
-            exit(1);
-        }
-    };
-    let resp = match client.post(format!("{CONTROL}{path}")).json(&body).send() {
-        Ok(r) => r,
-        Err(_) => {
-            eprintln!("mudrad not running (start: mudrad run)");
-            exit(1);
-        }
-    };
-    let v: Value = match resp.json() {
+    let v = match request(path, body) {
         Ok(v) => v,
         Err(e) => {
-            eprintln!("mudrad: bad response: {e}");
+            eprintln!("{e}");
             exit(1);
         }
     };
@@ -58,18 +88,8 @@ fn ctl(path: &str, body: Value) -> Value {
 /// Same but the error line is the bare message (focus prints errors on
 /// stdout like Python's `print(e)` inside the command, not via _ctl).
 fn ctl_soft(path: &str, body: Value) -> Result<Value, String> {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(20))
-        .build()
-        .map_err(|e| e.to_string())?;
-    let resp = client
-        .post(format!("{CONTROL}{path}"))
-        .json(&body)
-        .send()
-        .map_err(|_| "mudrad not running (start: mudrad run)".to_string())?;
-    let status = resp.status();
-    let v: Value = resp.json().map_err(|e| e.to_string())?;
-    if status.is_success() && v["ok"].as_bool() == Some(true) {
+    let v = request(path, body)?;
+    if v["ok"].as_bool() == Some(true) {
         return Ok(v);
     }
     Err(v["err"].as_str().unwrap_or("unknown").to_string())

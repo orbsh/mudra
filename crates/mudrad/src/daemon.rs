@@ -568,6 +568,58 @@ pub async fn serve_panel_ws(d: Arc<Daemon>) -> std::io::Result<()> {
     }
 }
 
+/// One text frame in, one JSON out: `{"id":N,"verb":"/x","args":{…}}` is a
+/// verb request, and the answer is the very payload the HTTP surface would
+/// have written (plus `id`), so both transports share one shape and the
+/// panel's decoders never learn which one answered.
+///
+/// `None` = not a request (no `id`): the frame is ignored, which keeps a
+/// future non-request text frame from being mistaken for a verb.
+async fn ws_answer(d: &Arc<Daemon>, text: &str) -> Option<String> {
+    let req: Value = serde_json::from_str(text).ok()?;
+    let id = req.get("id").and_then(Value::as_u64)?;
+    let verb = req.get("verb").and_then(Value::as_str).unwrap_or_default();
+    let args = req.get("args").cloned().unwrap_or(Value::Null);
+    let mut body = if verb == "/config" {
+        // a plain read beside the verb table (it takes no store lock): answered
+        // here so a panel never needs a second transport for its two ui keys
+        let user = crate::config::user_config_path()
+            .unwrap_or_else(|| std::path::PathBuf::from("/nonexistent"));
+        let local = crate::config::local_config_path()
+            .unwrap_or_else(|| std::path::PathBuf::from("/nonexistent"));
+        let (status, payload) = config_response(&d.config_default, &user, &local);
+        serde_json::from_str::<Value>(&payload)
+            .unwrap_or_else(|_| json!({ "ok": status == 200 }))
+    } else {
+        // the intercept plane runs here too: a host rule that blocks a verb
+        // must block it whichever transport asked
+        let (args, blocked) = crate::host::intercept(d, verb, args).await;
+        match blocked {
+            Some(reply) => reply,
+            None => match run_verb(d, verb, args).await {
+                Ok(mut out) => {
+                    if let Some(obj) = out.as_object_mut() {
+                        obj.insert("ok".into(), json!(true));
+                    }
+                    out
+                }
+                Err(err) => {
+                    eprintln!("[mudrad] ws err: {err}");
+                    json!({ "ok": false, "err": err })
+                }
+            },
+        }
+    };
+    match body.as_object_mut() {
+        Some(obj) => {
+            obj.insert("id".into(), json!(id));
+            Some(body.to_string())
+        }
+        // a verb that answers a bare array still pairs its request
+        None => Some(json!({ "id": id, "ok": true, "result": body }).to_string()),
+    }
+}
+
 async fn handle_ws_conn(sock: TcpStream, d: Arc<Daemon>) {
     let Ok(ws) = tokio_tungstenite::accept_async(sock).await else { return };
     let (mut sink, mut stream) = ws.split();
@@ -600,8 +652,15 @@ async fn handle_ws_conn(sock: TcpStream, d: Arc<Daemon>) {
                         }
                     }
                     Message::Close(_) => break,
-                    // text in is not this socket's contract: commands ride the
-                    // 8899 verb table (ADR-console-delta-push)
+                    // A text frame in is a verb request (ADR-console-ws-rpc):
+                    // same table, same payloads as HTTP, one socket.
+                    Message::Text(t) => {
+                        if let Some(answer) = ws_answer(&d, &t).await
+                            && sink.send(Message::Text(answer.into())).await.is_err()
+                        {
+                            break;
+                        }
+                    }
                     _ => {}
                 }
             }

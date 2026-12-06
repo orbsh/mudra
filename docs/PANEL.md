@@ -31,22 +31,24 @@ launcher 只保留 `p`（Page 热路径单动作）。面板成为 tag-forest �
 - **端口**：HTTP `:9299`（静态根=panel dist，flat 路由）、WS `:9300`、控制动词 `:8899`。
   前端按 `location.port + 1` 连 WS 并**自动重连**（800ms backoff）。
 
-### 数据面（两通道分工）
+### 数据面（一条通道）
 
-- **WS `:9300`** = 增量推送：每个写突发一帧，携带这一批碰到的行
-  （`{"epoch":E,"pages":[…],"gone":[…],"roots":[…]}`，帧契约见 `docs/WS-SYNC.md`）。
-  面板按 id 打补丁——换行、插行、删行、换一棵根子树——不再重拉列表；只有启动、重连、
-  以及广播落后时的 `resync` 才拉全量。hello 帧（`{"epoch":E}`）只用来定序；只改了
-  面板不可见区域（头部的当前 context）的写发一个不带行的 epoch，面板对它只拉
-  `/forest`。15s keepalive ping 不变。写操作**不走 WS**——裸帧直写引擎会绕过 okm 的
-  索引/epoch 维护（命令若走 WS 的取舍见 `ADR-console-delta-push.md` 的 Why not）。
-  slice 1 的 okm 裸帧 KV 查询面在 slice 2b 撤除；浏览器内 KV 消费方的起点是 okm 的
-  `WireClient`（ADR-0028），不是这条 socket。
-- **HTTP `:8899`** = 一切写 + shaped reads（面板契约动词）：`/forest`、`/ctx_pages`、
+- **WS `:9300`** = 面板的全部往来（`ADR-console-ws-rpc.md`，帧契约见 `docs/WS-SYNC.md`）：
+  - 下行推送：每个写突发一帧，携带这一批碰到的行
+    （`{"epoch":E,"pages":[…],"gone":[…],"roots":[…]}`）。面板按 id 打补丁——换行、插行、
+    删行、换一棵根子树——不再重拉列表；只有启动、重连、以及广播落后时的 `resync` 才拉全量。
+    hello 帧（`{"epoch":E}`）只用来定序；只改了面板不可见区域（头部的当前 context）的写发一个
+    不带行的 epoch，面板对它只拉 `/forest`。15s keepalive ping 不变。
+  - 上行动词：`{"id":N,"verb":"/x","args":{…}}` → `{"id":N,"ok":true,…}`（错误
+    `{"ok":false,"err":…}`），与 HTTP 面同一份载荷。启动的拉取排在 `OPEN` 之后。
+  - 二进制帧仍是 okm `NestStorage` 的入口（`Batch` 走引擎，不绕索引/epoch）；slice 1 的裸帧
+    KV 查询面在 slice 2b 撤除，浏览器内 KV 消费方的起点是 okm 的 `WireClient`（ADR-0028）。
+- **HTTP `:8899`** = 扩展 service worker 与 `curl` 的入口，动词表不变：`/forest`、`/ctx_pages`、
   `/set_tags {page_id, tag_ids[]}`、`/create_tag {name, parent_id?}`、`/close {page_id}`、
   `/reopen {page_id}`、`/delete {page_id}`、`/shot {page_id}`、`/ctx`、`/focus {page_id}`、
   `/events {tail}`（事件日志，见下）、`/hook_list` `/hook_set` `/hook_delete`（钩子面，见下）、
   `/config`（`ui.thumbnails` 开关）。响应均带 `Access-Control-Allow-Origin: *`。
+  同一个 `run_verb`、同一份载荷——两条传输不是两套动词。
 - **扩展的地址栏不直连 `:8899`**：https 页上浏览器禁止页面自身访问 127.0.0.1（mixed content /
   private network：实测 fetch 直接 TypeError、ws 2ms 内报错），而 MV3 也不再给 content
   script 跨域权限 —— 扩展自己的 context 是唯一豁免者。所以每个动词都是一条
@@ -80,7 +82,7 @@ launcher 只保留 `p`（Page 热路径单动作）。面板成为 tag-forest �
 - **hooks**（`crates/mudra-panel/src/hooks.rs`，读写）：每钩子一行（启用开关 / name / matches
   （空显示 `*`）/ 相对时间 / code 首行），行内可开关与删除（删除二次确认），新建与编辑走
   name + matches + code 表单——name 是幂等 upsert 身份，编辑既有条目时只读；保存不显式传
-  `enabled`，故编辑不会顺带翻开关。全部写走上面那三个 8899 动词（不开第二通道），写完自持重拉
+  `enabled`，故编辑不会顺带翻开关。全部写走上面那三个动词（面板自带那条 socket，扩展走 8899；不开第二通道），写完自持重拉
   （hook 写不 bump epoch）。表单是非受控的（初值 + 提交时读 draft），不把输入写回 signal，
   以免 textarea 每次按键重置光标。
 - **边界照文档写**：disable / delete 只影响未来文档；活页上已跑的代码要 reload 才按当前集合重新

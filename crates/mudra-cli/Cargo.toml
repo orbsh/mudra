@@ -10,7 +10,10 @@ path = "src/main.rs"
 
 [dependencies]
 clap.workspace = true
+# @require inlining fetches an external URL — not the control plane
 reqwest.workspace = true
+# the control plane itself: the daemon's socket, same one the panel holds
+tungstenite.workspace = true
 serde_json.workspace = true
 
 [lints]

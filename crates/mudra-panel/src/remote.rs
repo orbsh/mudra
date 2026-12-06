@@ -1,8 +1,6 @@
-//! The panel's push link: one WebSocket to mudrad's frame endpoint, used for
-//! the ONLY push — a delta frame carrying the rows a write moved
-//! (ADR-console-delta-push). Reads and writes ride the :8899 verb table; this
-//! socket never answers a command, and it never carries a query either (the
-//! slice-1 bare KV plane was retired in slice 2b).
+//! The panel's one link to mudrad: a WebSocket that carries both the push
+//! (a delta frame with the rows a write moved) and the verbs the panel
+//! issues — `/forest`, `/ctx_pages`, `/set_tags`, … (ADR-console-ws-rpc).
 //!
 //! Frames, all text JSON:
 //!
@@ -13,12 +11,16 @@
 //!   insert or replace by `id`, ids to drop, root subtrees to replace.
 //! - `{"epoch":E,"resync":true}` — the connection lagged and frames were
 //!   dropped: pull both shaped reads.
+//! - `{"id":N,"verb":"/set_tags","args":{…}}` — a verb request (out).
+//! - `{"id":N,"ok":true,…payload}` — its answer (in), the same payload the
+//!   HTTP surface writes, so one JSON shape serves both transports.
 //!
 //! What stays here is everything JS-lifecycle: socket construction, the
 //! 800 ms reconnect backoff, and the epoch dedupe. What went away is the
 //! assumption that a number is all a push can say.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use wasm_bindgen::JsCast;
@@ -55,6 +57,16 @@ pub struct WsLink {
     /// first frame instead of acting on it (the page's own pull covers it).
     primed: Cell<bool>,
     url: String,
+    /// The live socket, so verbs can be sent on the same connection the push
+    /// arrives on. None between a close and the reconnect.
+    sock: RefCell<Option<WebSocket>>,
+    /// Verb requests in flight, by id. A close drops the senders, which is how
+    /// an awaiting caller learns the link died mid-call.
+    pending: RefCell<HashMap<u64, futures_channel::oneshot::Sender<serde_json::Value>>>,
+    /// Callers waiting for a socket that can send. The page's startup pulls
+    /// race the handshake; a verb queued behind CONNECTING must not fail.
+    open_waiters: RefCell<Vec<futures_channel::oneshot::Sender<()>>>,
+    next_id: Cell<u64>,
 }
 
 impl WsLink {
@@ -67,6 +79,10 @@ impl WsLink {
             last_epoch: RefCell::new(0),
             primed: Cell::new(false),
             url: url.to_string(),
+            sock: RefCell::new(None),
+            pending: RefCell::new(HashMap::new()),
+            open_waiters: RefCell::new(Vec::new()),
+            next_id: Cell::new(0),
         });
         link.open();
         link
@@ -111,6 +127,9 @@ impl WsLink {
                 // a new connection starts unprimed: its first frame is the
                 // server's hello; the caller decides what a reconnect owes
                 s.primed.set(false);
+                for tx in s.open_waiters.borrow_mut().drain(..) {
+                    let _ = tx.send(());
+                }
                 for l in s.open_listeners.borrow().iter() {
                     l();
                 }
@@ -118,6 +137,7 @@ impl WsLink {
         })
         .into_js_value();
         sock.set_onopen(Some(on_open.unchecked_ref()));
+        *self.sock.borrow_mut() = Some(sock.clone());
         let weak = Rc::downgrade(self);
         let on_message = Closure::<dyn Fn(MessageEvent)>::new(move |ev: MessageEvent| {
             if let Some(s) = weak.upgrade() {
@@ -131,6 +151,11 @@ impl WsLink {
             // an error is always followed by a close event on the JS
             // side — this arm owns the retry; no onerror handler needed
             if let Some(s) = weak.upgrade() {
+                // a caller waiting on this socket must not wait forever: drop
+                // the senders and the receivers resolve with an error
+                s.pending.borrow_mut().clear();
+                s.open_waiters.borrow_mut().clear();
+                *s.sock.borrow_mut() = None;
                 s.schedule_reconnect();
             }
         })
@@ -168,6 +193,14 @@ impl WsLink {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(&t) else {
             return;
         };
+        // an answer pairs with the request that carried its id; the push never
+        // has one, so this branch cannot swallow a delta
+        if let Some(id) = v.get("id").and_then(|x| x.as_u64()) {
+            if let Some(tx) = self.pending.borrow_mut().remove(&id) {
+                let _ = tx.send(v);
+            }
+            return;
+        }
         let epoch = v.get("epoch").and_then(|x| x.as_u64()).unwrap_or(0);
         // the first frame of a connection is the hello: it anchors ordering
         // and asserts nothing changed
@@ -236,4 +269,74 @@ impl WsLink {
     pub fn on_open(&self, f: impl Fn() + 'static) {
         self.open_listeners.borrow_mut().push(Box::new(f));
     }
+
+    /// One verb request on the open socket. Errors say which verb and why, the
+    /// same text the HTTP bridge produced, so callers' messages do not change.
+    pub async fn request(self: &Rc<Self>, verb: &str, args: serde_json::Value) -> Result<serde_json::Value, String> {
+        // A verb issued at startup races the handshake (the socket object
+        // exists before it is OPEN, and sending then throws).
+        let open = self
+            .sock
+            .borrow()
+            .as_ref()
+            .is_some_and(|s| s.ready_state() == WebSocket::OPEN);
+        if !open {
+            let (tx, rx) = futures_channel::oneshot::channel();
+            self.open_waiters.borrow_mut().push(tx);
+            rx.await.map_err(|_| format!("{verb}: link closed"))?;
+        }
+        let frame = {
+            let sock = self.sock.borrow();
+            let Some(sock) = sock.as_ref() else {
+                return Err(format!("{verb}: socket down"));
+            };
+            let id = self.next_id.get().wrapping_add(1);
+            self.next_id.set(id);
+            let (tx, rx) = futures_channel::oneshot::channel();
+            self.pending.borrow_mut().insert(id, tx);
+            let body = serde_json::json!({ "id": id, "verb": verb, "args": args });
+            if let Err(e) = sock.send_with_str(&body.to_string()) {
+                self.pending.borrow_mut().remove(&id);
+                return Err(format!("{verb}: send: {}", js_err(&e)));
+            }
+            rx
+        };
+        frame.await.map_err(|_| format!("{verb}: link closed"))
+    }
+}
+
+// The one socket the page keeps: a `thread_local` because wasm is
+// single-threaded and every module that issues a verb wants it without
+// threading an `Rc` through the view tree.
+thread_local! {
+    static LINK: RefCell<Option<Rc<WsLink>>> = const { RefCell::new(None) };
+}
+
+/// Register the page's link (once, at startup).
+pub fn set_link(link: Rc<WsLink>) {
+    LINK.with(|c| *c.borrow_mut() = Some(link));
+}
+
+/// A verb, sent over the page's socket. `Err` carries the verb's own error
+/// text — `{"ok":false,"err":…}` is not a transport failure and must read like
+/// the failure the CLI prints.
+pub async fn call(verb: &str, args: serde_json::Value) -> Result<serde_json::Value, String> {
+    let Some(link) = LINK.with(|c| c.borrow().clone()) else {
+        return Err(format!("{verb}: socket down"));
+    };
+    let v = link.request(verb, args).await?;
+    if v.get("ok").and_then(|x| x.as_bool()) == Some(true) {
+        return Ok(v);
+    }
+    let err = v
+        .get("err")
+        .and_then(|x| x.as_str())
+        .unwrap_or("unknown")
+        .to_string();
+    Err(format!("{verb}: {err}"))
+}
+
+/// A JS error as text (no Display on the web-sys error types).
+fn js_err(e: &JsValue) -> String {
+    e.as_string().unwrap_or_else(|| format!("{e:?}"))
 }

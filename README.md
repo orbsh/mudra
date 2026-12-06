@@ -47,8 +47,10 @@ mudra ls                          # per-context page counts
 mudra ui                          # the web console
 ```
 
-Every verb is a thin HTTP client of `http://127.0.0.1:8899`; the daemon is the only
-process that spawns/kills windows and writes the store.
+Every verb is one request on the daemon's WebSocket (`ws://127.0.0.1:9300`) — the same
+socket the console keeps open; the daemon is the only process that spawns/kills windows
+and writes the store. `http://127.0.0.1:8899` stays for the extension's service worker
+and for `curl`.
 
 ## Commands
 

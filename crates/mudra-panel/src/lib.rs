@@ -166,6 +166,8 @@ struct RowCtx {
 #[component]
 pub fn App() -> impl IntoView {
     let link = WsLink::from_location();
+    // every verb this page issues goes out on this socket (ADR-console-ws-rpc)
+    remote::set_link(Rc::clone(&link));
     // panel-local UI state on localStorage (ADR-0028 consumer half):
     // loads seed the signals, every write site persists its new value.
     // Stateless when the store is unavailable — same parity as the

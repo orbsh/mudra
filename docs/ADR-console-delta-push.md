@@ -2,7 +2,7 @@
 
 > **Languages:** English (primary) · [中文](ADR-console-delta-push.zh-CN.md)
 
-Date: 2026-12-05  Status: **accepted, implemented** (daemon + panel; the CLI and the extension keep the HTTP verb table they already use)
+Date: 2026-12-05  Status: **accepted, implemented**; the *transport* half of this decision was reversed the next day — verbs now ride the socket (`ADR-console-ws-rpc.md`). What stands here is the push shape: rows, not a refresh hint.
 
 ## Problem
 
@@ -30,7 +30,7 @@ The tick this ADR fixes is worth stating plainly: the write path was never the c
 
 **One command table, and a push that carries the change.**
 
-1. `/verb` + JSON args through `Controller::handle` stays the only command surface (:8899). The CLI is a thin forwarder over it (`mudra-cli/src/main.rs:2`), the panel and the extension post the same verbs. No second transport is introduced.
+1. `/verb` + JSON args through `Controller::handle` stays the only command surface. The CLI, the panel and the extension all call it. The transport is not part of this decision: it was HTTP when this was written and is the socket now (`ADR-console-ws-rpc.md`), with the same handler and the same payloads.
 2. Every store write records the page and tag ids it touched (`MudraStore::take_touched`). After each write burst the daemon shapes those rows — the same shapes `/ctx_pages` and `/forest` serve — and broadcasts **one frame**: `{"epoch":E, "pages":[…], "gone":[…], "roots":[…]}`.
 3. The panel applies by id: replace a row, insert one, remove one, or replace a whole root subtree by root id. It pulls `/forest` + `/ctx_pages` only on start, on reconnect, and when the server says it could not shape the change (`{"resync":true}`, sent when the broadcast lagged).
 4. Shape stays on the node. The panel applies rows the daemon computed; it never re-implements a store rule to derive them.
