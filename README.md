@@ -114,9 +114,11 @@ acceptance criteria: **`docs/SCHEMA.md`** (Chinese twin: `docs/SCHEMA.zh-CN.md`)
   Wayland env.
 - Spawned instances carry `PDEATHSIG`: a dead daemon does not leave orphan browsers.
 - Panel data comes from shaped reads on the same API (`/forest`, `/ctx_pages`, `/events`,
-  `/hook_list`); the WebSocket carries only epoch invalidation frames, never data.
+  `/hook_list`); the WebSocket carries a **delta** per write burst — the rows that moved —
+  and the panel patches them in by id (`docs/WS-SYNC.md`, `docs/ADR-console-delta-push.md`).
+  A full pull happens on start, on reconnect, and when the broadcast lagged.
 - **Epoch discipline**: a write reports whether anything actually changed, and only then
-  does the epoch bump. The panel never polls — it hears the epoch number and re-pulls.
+  does the epoch bump. The epoch orders the frames; it no longer says "go re-read".
 - Spawn flags: `chromium --app=<url> --remote-debugging-port=<dyn>
   --user-data-dir=<profile> --no-first-run`, plus `--proxy-server=<url>` when
   config.kdl declares `browser { proxy … }` (one value for every context —

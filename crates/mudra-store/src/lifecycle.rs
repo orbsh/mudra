@@ -263,6 +263,7 @@ impl MudraStore {
             if p.closed_at == 0 {
                 p.closed_at = ts;
                 self.pages.put(&pk, &p)?;
+                self.touch_page(pk.id);
                 // an instance dying closes its pages — the log must not
                 // lose that observation (the watcher will never deliver a
                 // destroyed event for a corpse).
@@ -347,6 +348,7 @@ impl MudraStore {
                         row.url = info.url.clone();
                         row.title = info.title.clone();
                         self.pages.put(k, &row)?;
+                        self.touch_page(k.id);
                         changed = true;
                     }
                 }
@@ -375,6 +377,7 @@ impl MudraStore {
             }
             p.closed_at = ts;
             self.pages.put(&k, &p)?;
+            self.touch_page(k.id);
             any = true;
         }
         if any {
@@ -408,6 +411,7 @@ impl MudraStore {
             row.title = info.title.clone();
             row.closed_at = 0;
             self.pages.put(&k, &row)?;
+            self.touch_page(k.id);
             // in-window navigation IS a page_open observation (the --app
             // link-click path changes url on the same target); a
             // title-only change is metadata, not an event.
@@ -430,6 +434,7 @@ impl MudraStore {
             row.closed_at = 0;
             row.opened_at = ts;
             self.pages.put(&k, &row)?;
+            self.touch_page(k.id);
             if observe {
                 self.emit_page_event("mudra:page_open", instance_id, k.id, &info.url, &info.title, ts)?;
             }
@@ -456,6 +461,7 @@ impl MudraStore {
                 ..Default::default()
             },
         )?;
+        self.touch_page(k.id);
         if observe {
             self.emit_page_event("mudra:page_open", instance_id, k.id, &info.url, &info.title, ts)?;
         }
@@ -474,6 +480,7 @@ impl MudraStore {
             Some((k, mut p)) => {
                 p.closed_at = ts;
                 self.pages.put(&k, &p)?;
+                self.touch_page(k.id);
                 self.emit_page_event("mudra:page_close", instance_id, k.id, &p.url, &p.title, ts)?;
                 Ok(Some(self.bump_epoch()?))
             }
@@ -489,6 +496,7 @@ impl MudraStore {
             Some(mut p) if p.parent_id == 0 => {
                 p.parent_id = parent.id;
                 self.pages.put(child, &p)?;
+                self.touch_page(child.id);
                 Ok(true)
             }
             _ => Ok(false),
@@ -511,6 +519,7 @@ impl MudraStore {
             Some(mut p) => {
                 p.deleted_at = ts;
                 self.pages.put(page, &p)?;
+                self.touch_page(page.id);
                 Ok(self.bump_epoch()?)
             }
         }
@@ -578,6 +587,7 @@ impl MudraStore {
                 ..Default::default()
             },
         )?;
+        self.touch_tag(k.id);
         self.bump_epoch()?;
         Ok((k, true))
     }
@@ -597,6 +607,7 @@ impl MudraStore {
         let mut p = p;
         p.closed_at = ts;
         self.pages.put(page, &p)?;
+        self.touch_page(page.id);
         self.emit_page_event("mudra:page_close", p.instance_id, page.id, &p.url, &p.title, ts)?;
         Ok(Some((p.target_id, self.bump_epoch()?)))
     }

@@ -1,13 +1,12 @@
 //! mudra-panel — the console UI as leptos CSR wasm (R2 slice 2).
 //!
-//! Two channels, one daemon: the bare `NestStorage` frame WS (:9300) is
-//! the epoch bus — the ONLY push; a changed number re-pulls the shaped
-//! reads. Every read that needs server-side tree shaping (/forest,
-//! /ctx_pages, /shot) and every write rides mudrad's control HTTP
-//! (:8899, `http` module). The frame channel stays a read-only KV data
-//! plane by design (方案 A): a PUT frame would bypass the Collection's
-//! index/epoch maintenance, and the retired bespoke WS op set must not
-//! be revived (PLAN §11).
+//! Two channels, one daemon: the WS (:9300) is the delta push — the only
+//! push, and it carries the rows a write moved (`remote.rs`,
+//! ADR-console-delta-push), so the panel patches its signals by id instead of
+//! re-reading. Every read that needs server-side tree shaping (/forest,
+//! /ctx_pages, /shot) and every write rides mudrad's control HTTP (:8899,
+//! `http` module). A full pull happens on start, on reconnect, and when the
+//! server says frames were missed.
 //!
 //! Behavior spec: `frontend/ui/src/app.js` (the zero-build Solid panel)
 //! at the retired Python tree's last commit (history). Local view
@@ -40,6 +39,7 @@ pub mod remote;
 pub mod schema;
 pub mod uistate;
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -85,6 +85,48 @@ struct Axis {
     alias: String,
     glyph: &'static str,
     children: Arc<Vec<(i32, u32)>>,
+}
+
+/// The derived indexes of the tag forest (JS `indexTagTree`'s byId / allLeaves
+/// / rankRoots triple), rebuilt from one root list.
+///
+/// `/forest` and a delta's root subtree both land here, so a patched tree and a
+/// pulled one index the same — the panel never re-derives a tree shape.
+type ForestIndex = (HashMap<u32, Arc<TagNode>>, Vec<(u32, String)>, Vec<Axis>);
+
+fn index_forest(roots: &[TagNode]) -> ForestIndex {
+    fn walk(n: &TagNode, map: &mut HashMap<u32, Arc<TagNode>>, plain: &mut Vec<(u32, String)>) {
+        map.insert(n.id, Arc::new(n.clone()));
+        if !n.root
+            && n.rank.is_none()
+            && n.children.is_empty()
+            // The path is read only when it exists: matching the Option keeps
+            // the check and the push one step.
+            && let Some(path) = &n.path
+        {
+            plain.push((n.id, path.clone()));
+        }
+        for c in &n.children {
+            walk(c, map, plain);
+        }
+    }
+    let mut map: HashMap<u32, Arc<TagNode>> = HashMap::new();
+    let mut plain: Vec<(u32, String)> = Vec::new();
+    let mut axes: Vec<Axis> = Vec::new();
+    for r in roots {
+        walk(r, &mut map, &mut plain);
+        if let Some(g) = r.rank_axis.as_deref().and_then(tag_forest::root_axis) {
+            let children: Vec<(i32, u32)> =
+                r.children.iter().filter_map(|c| c.rank.map(|k| (k, c.id))).collect();
+            axes.push(Axis {
+                name: r.name.clone(),
+                alias: r.alias.clone(),
+                glyph: g,
+                children: Arc::new(children),
+            });
+        }
+    }
+    (map, plain, axes)
 }
 
 /// Capsule/popup menu payload. `title` is the heading (the add picker says
@@ -171,47 +213,7 @@ pub fn App() -> impl IntoView {
                 match http::forest().await {
                     Ok(f) => {
                         set_roots.set(Arc::new(f.forest.clone()));
-                        let mut map: HashMap<u32, Arc<TagNode>> = HashMap::new();
-                        let mut plain: Vec<(u32, String)> = Vec::new();
-                        fn walk(
-                            n: &TagNode,
-                            map: &mut HashMap<u32, Arc<TagNode>>,
-                            plain: &mut Vec<(u32, String)>,
-                        ) {
-                            map.insert(n.id, Arc::new(n.clone()));
-                            if !n.root
-                                && n.rank.is_none()
-                                && n.children.is_empty()
-                            {
-                                // The path is read only when it exists: matching
-                                // the Option keeps the check and the push one step.
-                                if let Some(path) = &n.path {
-                                    plain.push((n.id, path.clone()));
-                                }
-                            }
-                            for c in &n.children {
-                                walk(c, map, plain);
-                            }
-                        }
-                        let mut axs: Vec<Axis> = Vec::new();
-                        for r in &f.forest {
-                            walk(r, &mut map, &mut plain);
-                            if let Some(g) =
-                                r.rank_axis.as_deref().and_then(tag_forest::root_axis)
-                            {
-                                let children: Vec<(i32, u32)> = r
-                                    .children
-                                    .iter()
-                                    .filter_map(|c| c.rank.map(|k| (k, c.id)))
-                                    .collect();
-                                axs.push(Axis {
-                                    name: r.name.clone(),
-                                    alias: r.alias.clone(),
-                                    glyph: g,
-                                    children: Arc::new(children),
-                                });
-                            }
-                        }
+                        let (map, plain, axs) = index_forest(&f.forest);
                         set_by_id.update(|m| *m = Arc::new(map));
                         set_leaves.update(|l| *l = Arc::new(plain));
                         set_axes.update(|a| *a = Arc::new(axs));
@@ -248,17 +250,75 @@ pub fn App() -> impl IntoView {
         });
     }
 
-    // the epoch hint is the ONLY push: re-pull both shaped reads (the
-    // JS re-fetched forest on connect and pages on `pages_changed`;
-    // one hint covers the pair now, and /ctx round trips come back
-    // through it too)
-    link.on_epoch({
-        move |_: u64| {
-            do_forest(());
-            do_pages();
-            // the log and hook views read the hint as a counter (their
-            // collections never bump the epoch themselves)
-            set_tick.update(|t| *t += 1);
+    // ---- the push: apply by id, never re-pull a list ----
+    // A delta carries every row its burst moved, so a click settles in one
+    // frame. The only unshaped change left is the header's `current` context,
+    // and that one costs a /forest pull — never a page pull.
+    let patch_pages = move |rows: Vec<PageInfo>, gone: Vec<u64>| {
+        let mut list: Vec<Arc<PageInfo>> = (*pages.get_untracked()).clone();
+        for row in rows {
+            match list.iter_mut().find(|p| p.id == row.id) {
+                Some(slot) => *slot = Arc::new(row),
+                None => list.push(Arc::new(row)),
+            }
+        }
+        if !gone.is_empty() {
+            list.retain(|p| !gone.contains(&p.id));
+        }
+        set_pages.set(Arc::new(list));
+    };
+    let patch_roots = move |roots_delta: Vec<TagNode>| {
+        let mut rs: Vec<TagNode> = (*roots.get_untracked()).clone();
+        for root in roots_delta {
+            match rs.iter_mut().find(|r| r.id == root.id) {
+                Some(slot) => *slot = root,
+                None => rs.push(root),
+            }
+        }
+        // forest order is the server's: id ascending
+        rs.sort_by_key(|r| r.id);
+        let (map, plain, axs) = index_forest(&rs);
+        set_roots.set(Arc::new(rs));
+        set_by_id.update(|m| *m = Arc::new(map));
+        set_leaves.update(|l| *l = Arc::new(plain));
+        set_axes.update(|a| *a = Arc::new(axs));
+    };
+    link.on_delta(move |d: remote::Delta| {
+        if !d.pages.is_empty() || !d.gone.is_empty() {
+            // a committed query narrows the list server-side (the store's
+            // recall); patching around it would add rows the query excluded,
+            // so that mode re-reads — the one case where a pull is honest
+            if qrun.get_untracked().is_empty() {
+                patch_pages(d.pages, d.gone);
+            } else {
+                do_pages();
+            }
+        }
+        if !d.roots.is_empty() {
+            patch_roots(d.roots);
+        }
+        // the log and hook views read the push as a counter (their
+        // collections never bump the epoch themselves)
+        set_tick.update(|t| *t += 1);
+    });
+    let forest_only = do_forest;
+    link.on_stale(move |_| forest_only(()));
+    let (resync_f, resync_p) = (do_forest, do_pages);
+    link.on_resync(move |_| {
+        resync_f(());
+        resync_p();
+        set_tick.update(|t| *t += 1);
+    });
+    // a reconnect owes a full pull: whatever the deltas said while the socket
+    // was down was never delivered
+    let connects = Rc::new(Cell::new(0u32));
+    let (open_f, open_p) = (do_forest, do_pages);
+    link.on_open(move || {
+        let n = connects.get();
+        connects.set(n + 1);
+        if n > 0 {
+            open_f(());
+            open_p();
         }
     });
     // keep the link's Rc alive for the page's lifetime. Every WS closure

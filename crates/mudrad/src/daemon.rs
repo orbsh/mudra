@@ -1,7 +1,7 @@
 //! The daemon assembly — port of `mudrad.py main()` + `_start_services`:
 //! the flock singleton lock, the control HTTP server, the panel static
-//! server, the WS frame endpoint (bare `NestStorage` receiver + epoch
-//! hint frames), and the instance-watcher scheduler.
+//! server, the WS endpoint (bare `NestStorage` intake + the delta push the
+//! panel applies), and the instance-watcher scheduler.
 //!
 //! Lock discipline (the async+lock rule that shaped WatchSession): the
 //! store mutex is held only for synchronous write bursts, never across
@@ -27,7 +27,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{watch as tokio_watch, Mutex};
+use tokio::sync::{broadcast, Mutex};
 use tokio_tungstenite::tungstenite::Message;
 
 use mudra_store::{MudraStore, TargetInfo};
@@ -75,7 +75,16 @@ pub const INJECT_JS: &str = r#"(() => {
 pub struct Daemon {
     pub store: Arc<Mutex<MudraStore>>,
     pub rt: Arc<Mutex<crate::runtime::Real>>,
-    pub epoch_tx: tokio_watch::Sender<u64>,
+    /// One delta per write burst (ADR-console-delta-push). `broadcast`, not
+    /// `watch`: a watch channel would coalesce two bursts and the second frame
+    /// would drop the first burst's rows; a slow subscriber is told to resync.
+    pub delta_tx: broadcast::Sender<crate::delta::Delta>,
+    /// Last published epoch: a fresh socket reads it for its hello frame, and
+    /// publish suppresses a burst that did not move the number (a read).
+    pub last_epoch: std::sync::atomic::AtomicU64,
+    /// `pages.exclude` resolved at startup: the delta filters the same list
+    /// `/ctx_pages` does, so a pushed row is a row a pull would have shown.
+    pub excluded: Vec<String>,
     /// instance_id -> watcher task's abort handle: never two watchers
     /// over one instance; a finished handle frees the slot for a retry.
     pub watched: Arc<Mutex<HashMap<u32, tokio::task::AbortHandle>>>,
@@ -101,8 +110,25 @@ pub struct Daemon {
 }
 
 impl Daemon {
-    pub(crate) fn publish_epoch(&self, epoch: u64) {
-        let _ = self.epoch_tx.send(epoch);
+    /// Shape and push what one write burst touched. Called by the sites that
+    /// hold the store guard — once per burst, never per read: an unchanged
+    /// epoch means nothing happened, so nothing is said.
+    pub(crate) fn publish_store(&self, store: &mut MudraStore) {
+        let Ok(epoch) = store.epoch() else { return };
+        if self
+            .last_epoch
+            .swap(epoch, std::sync::atomic::Ordering::Relaxed)
+            == epoch
+        {
+            return;
+        }
+        match crate::delta::build(store, &self.excluded) {
+            Ok(d) => {
+                // no subscribers is not an error: the panel may be closed
+                let _ = self.delta_tx.send(d);
+            }
+            Err(e) => eprintln!("[mudrad] delta build failed: {e}"),
+        }
     }
 }
 
@@ -303,10 +329,10 @@ pub(crate) async fn run_verb(d: &Arc<Daemon>, path: &str, req: Value) -> Result<
         c.handle(path, &req)
     };
     if out.is_ok() {
-        // the store is the epoch authority: publish whatever the verb
-        // (or its runtime side effects) may have bumped — an unreadable
-        // epoch is an error, not a stale number
-        d.publish_epoch(store.epoch().map_err(|e| e.to_string())?);
+        // the store is the epoch authority: publish whatever the verb (or its
+        // runtime side effects) may have bumped. A read moves no epoch, so
+        // this says nothing — no frame for a pull.
+        d.publish_store(&mut store);
     }
     out
 }
@@ -519,7 +545,13 @@ async fn handle_ws_conn(sock: TcpStream, d: Arc<Daemon>) {
     // dead peers get reaped instead of piling CLOSE-WAIT
     let mut ping = tokio::time::interval(std::time::Duration::from_secs(15));
     ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut epoch_rx = d.epoch_tx.subscribe();
+    // Subscribe BEFORE the hello so no burst can fall between the two: a
+    // panel that has the hello epoch and a later frame can order them.
+    let mut delta_rx = d.delta_tx.subscribe();
+    let hello = json!({"epoch": d.last_epoch.load(std::sync::atomic::Ordering::Relaxed)});
+    if sink.send(Message::Text(hello.to_string().into())).await.is_err() {
+        return;
+    }
     loop {
         tokio::select! {
             msg = stream.next() => {
@@ -538,7 +570,9 @@ async fn handle_ws_conn(sock: TcpStream, d: Arc<Daemon>) {
                         }
                     }
                     Message::Close(_) => break,
-                    _ => {} // pings/pongs handled inside tungstenite
+                    // text in is not this socket's contract: commands ride the
+                    // 8899 verb table (ADR-console-delta-push)
+                    _ => {}
                 }
             }
             _ = ping.tick() => {
@@ -546,11 +580,23 @@ async fn handle_ws_conn(sock: TcpStream, d: Arc<Daemon>) {
                     break; // dead peer
                 }
             }
-            changed = epoch_rx.changed() => {
-                if changed.is_err() { break; }
-                let hint = json!({"epoch": *epoch_rx.borrow()}).to_string();
-                if sink.send(Message::Text(hint.into())).await.is_err() {
-                    break;
+            frame = delta_rx.recv() => {
+                match frame {
+                    Ok(delta) => {
+                        if sink.send(Message::Text(delta.to_json().to_string().into())).await.is_err() {
+                            break;
+                        }
+                    }
+                    // A slow consumer missed frames it can never reconstruct:
+                    // say so, and the panel re-pulls both shaped reads.
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        let epoch = d.last_epoch.load(std::sync::atomic::Ordering::Relaxed);
+                        let frame = json!({"epoch": epoch, "resync": true});
+                        if sink.send(Message::Text(frame.to_string().into())).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Closed) => break,
                 }
             }
         }
@@ -609,8 +655,8 @@ pub async fn watch_instance(d: Arc<Daemon>, instance_id: u32, port: u16, ctx: St
         let mut bumped: Option<u64> = None;
         let mut noop = |_p: u16, _t: &str, _c: &str| {}; // pages injected above
         let out = session.apply_baseline(&mut store, &infos, &mut noop, &mut |e| bumped = Some(e));
-        if let Some(e) = bumped {
-            d.publish_epoch(e);
+        if bumped.is_some() {
+            d.publish_store(&mut store);
         }
         out
     };
@@ -655,8 +701,8 @@ pub async fn watch_instance(d: Arc<Daemon>, instance_id: u32, port: u16, ctx: St
             let mut bumped: Option<u64> = None;
             let mut inject = |_p: u16, t: &str, _c: &str| injected.push(t.to_string());
             let step = session.on_event(&mut store, &ev, &mut inject, &mut |e| bumped = Some(e));
-            if let Some(e) = bumped {
-                d.publish_epoch(e);
+            if bumped.is_some() {
+                d.publish_store(&mut store);
             }
             (injected, step)
         };
@@ -713,11 +759,7 @@ async fn refresh_titles(d: &Daemon, instance_id: u32, port: u16, ctx: &str, hide
     }
     let mut store = d.store.lock().await;
     match store.refresh_targets(instance_id, &infos, crate::watch::now_ms()) {
-        Ok(true) => {
-            if let Ok(e) = store.epoch() {
-                d.publish_epoch(e);
-            }
-        }
+        Ok(true) => d.publish_store(&mut store),
         Ok(false) => {}
         Err(e) => eprintln!("[watcher] {ctx}: title poll failed: {e}"),
     }
@@ -732,8 +774,8 @@ async fn teardown(d: &Daemon, instance_id: u32) {
         // scheduler round re-reads it. Logged, never hidden.
         eprintln!("[mudrad] teardown write for instance {instance_id} failed: {e}");
     }
-    if let Some(e) = bumped {
-        d.publish_epoch(e);
+    if bumped.is_some() {
+        d.publish_store(&mut store);
     }
     d.watched.lock().await.remove(&instance_id);
 }
@@ -1045,7 +1087,7 @@ pub async fn scheduler(d: Arc<Daemon>) {
     let mut ticker = tokio::time::interval(std::time::Duration::from_secs(2));
     loop {
         ticker.tick().await;
-        let mut retired: Vec<u64> = Vec::new();
+        let mut retired = false;
         let candidates: Vec<(u32, u16, String)> = {
             let mut store = d.store.lock().await;
             let mut out = Vec::new();
@@ -1064,7 +1106,7 @@ pub async fn scheduler(d: Arc<Daemon>) {
                             // through) — and nothing else closes it, because
                             // there is no watcher session to tear down.
                             Ok(_) => match store.close_pages_of_instance(k.id, crate::watch::now_ms()) {
-                                Ok(Some(e)) => retired.push(e),
+                                Ok(Some(_)) => retired = true,
                                 Ok(None) => {}
                                 Err(e) => eprintln!(
                                     "[mudrad] scheduler could not retire instance {}'s pages: {e}",
@@ -1082,11 +1124,11 @@ pub async fn scheduler(d: Arc<Daemon>) {
                 }
                 Err(e) => eprintln!("[mudrad] scheduler instance scan failed: {e}"),
             }
+            if retired {
+                d.publish_store(&mut store);
+            }
             out
         };
-        for e in retired {
-            d.publish_epoch(e);
-        }
         let mut watched = d.watched.lock().await;
         watched.retain(|_, h| !h.is_finished());
         for (id, port, ctx) in candidates {
@@ -1148,11 +1190,14 @@ pub async fn run() -> Result<(), String> {
     // by construction (okm WS-CHANNEL), so the ws tasks share it directly.
     let nest = host.serve();
 
-    let (epoch_tx, _) = tokio_watch::channel(current_epoch);
+    let (delta_tx, _) = broadcast::channel(256);
+    let excluded = crate::pages::exclusions_from(&config_default);
     let d = Arc::new(Daemon {
         store: Arc::new(Mutex::new(store)),
         rt: Arc::new(Mutex::new(real)),
-        epoch_tx,
+        delta_tx,
+        last_epoch: std::sync::atomic::AtomicU64::new(current_epoch),
+        excluded,
         watched: Arc::new(Mutex::new(HashMap::new())),
         host: Arc::new(crate::host::Registry::default()),
         frontend_dir: frontend,

@@ -25,6 +25,8 @@
 //!   typed int reads (port of mudralib/config.py)
 //! - `daemon`   — assembly: flock singleton, env gate, control/static/WS
 //!   servers, watcher scheduler, capsule SSR passthrough
+//! - `delta`    — the panel push: what a write burst touched, shaped into the
+//!   rows `/forest` and `/ctx_pages` serve (ADR-console-delta-push)
 //! - `host`     — extension host: induction sessions over stdio (ADR-
 //!   extension-protocol): spawn+PDEATHSIG, initialize/hello, event-log
 //!   fan-out on epoch changes, host:invoke frames routed to run_verb
@@ -39,6 +41,7 @@ pub mod os;
 pub mod wm;
 pub mod config;
 pub mod control;
+pub mod delta;
 pub mod daemon;
 pub mod export;
 pub mod host;

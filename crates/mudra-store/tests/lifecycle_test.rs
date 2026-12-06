@@ -451,3 +451,51 @@ fn close_pages_of_instance_retires_the_rows_a_dead_browser_left_open() {
     // another instance keeps its own open page
     assert_eq!(s.page_by_target("T9").unwrap().unwrap().1.closed_at, 0);
 }
+
+// ================= the touched journal (the delta push's input) =================
+
+#[test]
+fn every_page_and_tag_write_records_the_ids_it_touched() {
+    // Contract (ADR-console-delta-push): the store reports which rows moved and
+    // the daemon shapes the delta from that alone. A write path that forgets to
+    // touch is a panel that stays stale with nothing to show for it, so each
+    // path is asserted rather than trusted.
+    let (_d, mut s) = open_tmp();
+
+    let batch = vec![info("T1", "https://a.test", "A", "")];
+    s.sync_targets(7, &batch, 1000, true).unwrap();
+    let touched = s.take_touched();
+    assert_eq!(touched.pages.len(), 1, "an insert touches its page");
+
+    let pages = s.pages_of_instance(7, false).unwrap();
+    let pk = pages[0].0.clone();
+    assert!(s.take_touched().is_empty(), "reads touch nothing");
+
+    let (root, _) = s.create_tag(-1, "probe-root").unwrap();
+    assert_eq!(
+        s.take_touched().tags.iter().copied().collect::<Vec<_>>(),
+        vec![root.id],
+        "a created tag is a tag touch"
+    );
+    let (child, _) = s.create_tag(root.id as i32, "child").unwrap();
+    assert_eq!(
+        s.take_touched().tags.iter().copied().collect::<Vec<_>>(),
+        vec![child.id]
+    );
+
+    s.page_tag_replace(&pk, &[child.id], 2000).unwrap();
+    assert_eq!(
+        s.take_touched().pages.iter().copied().collect::<Vec<_>>(),
+        vec![pk.id],
+        "a tag edge is part of the page's row"
+    );
+
+    s.close_page(&pk, 3000).unwrap();
+    assert!(s.take_touched().pages.contains(&pk.id), "close touches");
+    s.delete_page(&pk, 4000).unwrap();
+    assert!(s.take_touched().pages.contains(&pk.id), "delete touches");
+
+    // a no-op write touches nothing, so the daemon says nothing
+    assert!(s.close_page(&pk, 5000).unwrap().is_none());
+    assert!(s.take_touched().is_empty());
+}

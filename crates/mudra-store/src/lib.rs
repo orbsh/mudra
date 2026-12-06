@@ -1120,6 +1120,25 @@ where
 
 // ================= store assembly =================
 
+/// The row ids one write burst touched, drained by the caller that owns the
+/// guard (the daemon) to shape its delta frame (ADR-console-delta-push).
+///
+/// The store deliberately stops here: it says *which rows moved*, never what a
+/// client should render for them. A page's tag edges ride its page id — the
+/// panel draws them as part of the row — so `tags` only carries tag rows.
+#[derive(Default, Debug, Clone, PartialEq, Eq)]
+pub struct Touched {
+    pub pages: std::collections::BTreeSet<u64>,
+    pub tags: std::collections::BTreeSet<u32>,
+}
+
+impl Touched {
+    /// Nothing moved (a write that only advanced the epoch).
+    pub fn is_empty(&self) -> bool {
+        self.pages.is_empty() && self.tags.is_empty()
+    }
+}
+
 /// One fjall `Database`, every collection handle cloned from it. `put`
 /// takes `&mut Collection`; mudrad is the single writer.
 #[cfg(feature = "engine")]
@@ -1135,6 +1154,10 @@ pub struct MudraStore {
     pub hooks: Collection<FjallStore, HookKey, Hook>,
     pub ad_rules: Collection<FjallStore, AdRuleKey, AdRule>,
     db: FjallStore,
+    /// Ids the writes since the last drain touched — the daemon shapes its
+    /// delta from this (ADR-console-delta-push). The store never learns the
+    /// wire shape; it only says which rows moved.
+    pub(crate) touched: Touched,
     /// The bar's resident corpus, built on first read and kept in step by the
     /// two history write paths (see [`HistoryIndex`]). Interior mutability
     /// because a read populates it: the store lives behind one mutex and has
@@ -1163,6 +1186,7 @@ impl MudraStore {
             hooks: Collection::open(store.clone())?,
             ad_rules: Collection::open(store.clone())?,
             db: store,
+            touched: Touched::default(),
             history_index: std::cell::RefCell::new(HistoryIndex::default()),
             history_index_built: std::cell::Cell::new(false),
         })
@@ -1186,6 +1210,24 @@ impl MudraStore {
 
 #[cfg(feature = "engine")]
 impl MudraStore {
+    /// Record a page row as touched (inserted, refreshed, closed, deleted, or
+    /// given a different tag set — the panel renders `tag_ids` with the row).
+    pub(crate) fn touch_page(&mut self, id: u64) {
+        self.touched.pages.insert(id);
+    }
+
+    /// Record a tag row as touched (created). A tag edge does NOT touch its
+    /// tag: the edge is part of the page's row.
+    pub(crate) fn touch_tag(&mut self, id: u32) {
+        self.touched.tags.insert(id);
+    }
+
+    /// Drain the touched set. Every call is a hand-off: the caller shapes the
+    /// delta and the store starts collecting the next burst.
+    pub fn take_touched(&mut self) -> Touched {
+        std::mem::take(&mut self.touched)
+    }
+
     fn state_u64(&self, slot: u8) -> StoreResult<u64> {
         // `0` is the absent sentinel for every counter/setting slot, so a
         // missing row is absence — a failed read is the `?`.
@@ -1294,6 +1336,36 @@ impl MudraStore {
                     .map(|p| (pk.decoded, p))
             })
             .collect())
+    }
+
+    /// Every live page row, in one scan; the caller groups by instance.
+    ///
+    /// A per-instance index probe costs O(keyspace) per call (the LSM has to
+    /// build its iterator regardless of how many rows match — measured ~2 ms
+    /// warm, 67 ms cold on a 67k-key store), so thirteen instances made
+    /// `/ctx_pages` pay thirteen times for a list it needs once.
+    pub fn live_pages(&self) -> StoreResult<Vec<(PageKey, Page)>> {
+        let mut out = Vec::new();
+        for k in all_keys(&self.pages)? {
+            if let Some(p) = self.pages.get_row(&k)?
+                && p.deleted_at == 0
+            {
+                out.push((k, p));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Every page's tag ids in one scan: `page_tag` holds one row per edge, so
+    /// one pass answers the whole list. The per-page `tags_of_page` probe has
+    /// the same O(keyspace) setup cost, which is what made `/ctx_pages`
+    /// quadratic in the archive (measured: 125 rows → 125 probes ≈ 250 ms).
+    pub fn tags_of_all_pages(&self) -> StoreResult<std::collections::HashMap<u64, Vec<u32>>> {
+        let mut out: std::collections::HashMap<u64, Vec<u32>> = std::collections::HashMap::new();
+        for k in all_keys(&self.page_tags)? {
+            out.entry(k.page).or_default().push(k.tag);
+        }
+        Ok(out)
     }
 
     /// Subtree of pages opened by `parent` (CDP openerId sorting).
@@ -1852,6 +1924,8 @@ impl MudraStore {
             },
             &PageTag {},
         )?;
+        // the row renders its tag ids, so an edge change is a page-row change
+        self.touch_page(page.id);
         Ok(())
     }
 
@@ -1860,6 +1934,7 @@ impl MudraStore {
             page: page.id,
             tag: tag.id,
         })?;
+        self.touch_page(page.id);
         Ok(())
     }
 }

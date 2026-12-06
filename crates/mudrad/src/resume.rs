@@ -69,7 +69,7 @@ async fn take_session(
         return Ok(Vec::new());
     }
     store.persist().map_err(|e| e.to_string())?;
-    d.publish_epoch(store.epoch().map_err(|e| e.to_string())?);
+    d.publish_store(&mut store);
     drop(store);
     Ok(group(open))
 }

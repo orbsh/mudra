@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tokio::sync::{Mutex, watch};
+use tokio::sync::Mutex;
 
 use mudra_store::MudraStore;
 
@@ -43,11 +43,13 @@ async fn test_daemon(home: &std::path::Path) -> Arc<mudrad::daemon::Daemon> {
     // is short-lived either way)
     std::mem::forget(nest_handle);
 
-    let (epoch_tx, _) = watch::channel(0u64);
+    let (delta_tx, _) = tokio::sync::broadcast::channel(8);
     Arc::new(mudrad::daemon::Daemon {
         store: Arc::new(Mutex::new(store)),
         rt: Arc::new(Mutex::new(real)),
-        epoch_tx,
+        delta_tx,
+        last_epoch: std::sync::atomic::AtomicU64::new(0),
+        excluded: Vec::new(),
         watched: Arc::new(Mutex::new(std::collections::HashMap::new())),
         host: Arc::new(mudrad::host::Registry::default()),
         frontend_dir: home.join("frontend"),
@@ -179,7 +181,14 @@ async fn a_real_extension_handshakes_receives_fanout_and_invokes_a_verb() {
         )
         .expect("event appended");
     }
-    d.epoch_tx.send(1).expect("epoch receiver alive");
+    // the wake the daemon would publish after a page write: the fan-out only
+    // needs the signal, its own pull is cursor-based
+    let _ = d.delta_tx.send(mudrad::delta::Delta {
+        epoch: 1,
+        pages: Vec::new(),
+        gone: Vec::new(),
+        roots: Vec::new(),
+    });
 
     // the guest saw EXACTLY the live event: fan-out works, and the
     // pre-head event did not replay into the session

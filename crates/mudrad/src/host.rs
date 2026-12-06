@@ -507,7 +507,7 @@ impl HostOps for VerbOps<'_> {
 /// anyone watching.
 pub async fn session(d: &std::sync::Arc<Daemon>, decl: Decl) {
     let name = decl.name.clone();
-    let mut rx = d.epoch_tx.subscribe();
+    let mut rx = d.delta_tx.subscribe();
     let spec = Spec::executable(&name, decl.exec().to_string_lossy().to_string());
     let mut process: Process = match spawn(&spec) {
         Ok(p) => p,
@@ -581,8 +581,10 @@ pub async fn session(d: &std::sync::Arc<Daemon>, decl: Decl) {
 
     loop {
         tokio::select! {
-            changed = rx.changed() => {
-                if changed.is_err() {
+            // any frame wakes the fan-out: a log pull is a cursor read, so a
+            // lagged receiver just reads further behind (never a lost row)
+            frame = rx.recv() => {
+                if matches!(frame, Err(tokio::sync::broadcast::error::RecvError::Closed)) {
                     break; // daemon shutting down
                 }
                 // short store lock: pull the window, then release before
@@ -814,9 +816,9 @@ pub async fn ask(
             .map_err(|e| e.to_string())?;
         // the fan-out wakes on the epoch; a log-only write moves nothing, so a
         // standalone event bumps it (the panel re-scans once, harmlessly)
-        let epoch = store.bump_epoch().map_err(|e| e.to_string())?;
+        store.bump_epoch().map_err(|e| e.to_string())?;
+        d.publish_store(&mut store);
         drop(store);
-        d.publish_epoch(epoch);
         id
     };
     match d.host.answer_for(id) {

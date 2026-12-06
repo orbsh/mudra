@@ -80,8 +80,8 @@ mudra ui                          # web 控制台
 - `mudrad` 为每个运行中的实例持一条 CDP WebSocket，订阅 Target 事件、写存储、转发控制命令、拉起与停掉实例。单例（flock）。
 - systemd user 服务挂在 `graphical-session.target`，启动脚本带 Wayland env 闸门。
 - 拉起的实例带 `PDEATHSIG`：daemon 死掉不会留下孤儿浏览器。
-- 控制台的数据来自同一 API 的 shaped reads（`/forest`、`/ctx_pages`、`/events`、`/hook_list`）；WebSocket 只承载 epoch 失效帧，从不承载数据。
-- **epoch 纪律**：写操作报告"是否有实际变化"，只有变了才 bump epoch。控制台从不轮询——听到 epoch 数字后重拉。
+- 控制台的数据来自同一 API 的 shaped reads（`/forest`、`/ctx_pages`、`/events`、`/hook_list`）；WebSocket 每个写突发推一帧**增量**——这一批碰到的行——面板按 id 打补丁（`docs/WS-SYNC.md`、`docs/ADR-console-delta-push.md`）。全量拉只发生在启动、重连、以及广播落后时。
+- **epoch 纪律**：写操作报告"是否有实际变化"，只有变了才 bump epoch。epoch 只给帧定序，不再表示"去重读"。
 - 拉起参数：`chromium --app=<url> --remote-debugging-port=<动态端口> --user-data-dir=<profile> --no-first-run`，外加 config.kdl 声明 `browser { proxy … }` 时的 `--proxy-server=<url>`（所有上下文共用一个值——选哪条后端是 sing-box 的事，不在这里再长一套规则）与实例行里的 `--load-extension=<dir1>,<dir2>`。默认扩展是仓内 `frontend/`。同一组基础参数里还有 `--disable-features=Translate,TranslateUI`：翻译提示是浏览器对页面语言的自作主张，它正好落在"读者决定要读"的那一刻、压在正文上方，而页面自己没有关掉它的手段。
 
 ## 页面、窗口与 CDP

@@ -120,8 +120,11 @@ pub trait Runtime {
     /// the seam sync under the same store-lock discipline as screenshot.
     fn page_command(&mut self, port: u16, target_id: &str, method: &str,
                     params: serde_json::Value) -> Result<Option<serde_json::Value>, String>;
-    /// Push an epoch invalidation hint (the daemon wires the panel's
-    /// live ws; a no-op when no panel is connected).
+    /// "This verb wrote" — the control layer's report, which the fake
+    /// records and tests assert. The panel push does NOT ride it: the daemon
+    /// publishes one delta per write burst from the site holding the store
+    /// guard (ADR-console-delta-push), so the real runtime has nothing to do
+    /// here.
     fn notify(&mut self, epoch: u64);
     /// Live page targets of an instance (CDP /json, type=page rows).
     fn list_targets(&mut self, port: u16) -> Result<Vec<serde_json::Value>, String>;

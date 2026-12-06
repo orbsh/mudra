@@ -441,14 +441,13 @@ impl<'a, R: Runtime> Controller<'a, R> {
         crate::config::load(self.config_default, self.config_user, self.config_local)
     }
 
-    /// Is this url one of the surfaces that never becomes a page row?
-    /// Built-ins always are (`pages.rs`); `pages.exclude` adds prefixes. A
-    /// config read that fails falls back to the built-ins: a broken file must
-    /// not un-hide Chromium's own windows.
-    fn url_hidden(&self, url: &str) -> bool {
+    /// The exclusion list resolved once per request: built-ins plus
+    /// `pages.exclude`. A config read that fails falls back to the built-ins —
+    /// a broken file must not un-hide Chromium's own windows.
+    fn exclusions(&self) -> Vec<String> {
         match self.export_config() {
-            Ok(cfg) => crate::pages::is_hidden(&cfg, url),
-            Err(_) => crate::pages::is_builtin(url),
+            Ok(cfg) => crate::pages::exclusions(&cfg),
+            Err(_) => crate::pages::BUILTINS.iter().map(|s| (*s).to_string()).collect(),
         }
     }
 
@@ -653,15 +652,23 @@ impl<'a, R: Runtime> Controller<'a, R> {
     /// POST /pages {ctx?} — open-page list (across contexts).
     pub fn pages(&mut self, body: &Value) -> Result<Value, String> {
         let ctx = body.get("ctx").and_then(Value::as_str).filter(|c| !c.is_empty());
+        let exclude = self.exclusions();
+        let running: std::collections::HashMap<u32, String> = self
+            .running_instances()?
+            .into_iter()
+            .map(|(k, i)| (k.id, i.profile))
+            .collect();
+        // one scan for every row (see the note in /ctx_pages)
         let mut out = Vec::new();
-        for (k, inst) in self.running_instances()? {
-            if ctx.is_some_and(|c| c != inst.profile) {
+        for (pk, p) in self.store.live_pages().map_err(serr)? {
+            let Some(profile) = running.get(&p.instance_id) else {
+                continue;
+            };
+            if ctx.is_some_and(|c| c != profile.as_str()) {
                 continue;
             }
-            for (pk, p) in self.store.pages_of_instance(k.id, false).map_err(serr)? {
-                if p.closed_at == 0 && !self.url_hidden(&p.url) {
-                    out.push(json!({"id": pk.id, "title": p.title, "url": p.url, "ctx": inst.profile}));
-                }
+            if p.closed_at == 0 && !crate::pages::hidden_in(&exclude, &p.url) {
+                out.push(json!({"id": pk.id, "title": p.title, "url": p.url, "ctx": profile}));
             }
         }
         Ok(json!({"pages": out}))
@@ -808,82 +815,23 @@ impl<'a, R: Runtime> Controller<'a, R> {
     /// because the panel discriminates plain tags by `rank === null` and
     /// selects rank nodes by `rank === k`; the okm row has no null.
     pub fn forest(&self) -> Result<Value, String> {
-        /// One live non-root tag row, flattened for tree assembly:
-        /// (id, name, alias, rank, isolated, required).
-        type Kid = (u32, String, String, i32, u8, u8);
-        type KidMap = std::collections::HashMap<i64, Vec<Kid>>;
-
-        // all live rows, id-ordered (Python's ORDER BY id: children keep
-        // insertion order, not rank order — the rank sort is the panel's)
-        let mut rows: Vec<(mudra_store::TagKey, mudra_store::Tag)> = Vec::new();
-        for k in all_keys(&self.store.tags).map_err(serr)? {
-            if let Some(t) = self.store.tags.get_row(&k).map_err(serr)?
-                && t.deleted == 0
-            {
-                rows.push((k, t));
-            }
-        }
-        rows.sort_by_key(|(k, _)| k.id);
-
-        let mut by_parent: KidMap = std::collections::HashMap::new();
-        let mut roots: Vec<Value> = Vec::new();
-        for (k, t) in &rows {
-            if t.parent_id == -1 {
-                roots.push(json!({
-                    "id": k.id, "name": t.name, "alias": t.alias,
-                    "root": true, "rank_axis": tag_forest::root_axis(&t.name),
-                    "children": [],
-                }));
-            } else {
-                by_parent.entry(t.parent_id as i64).or_default().push((
-                    k.id, t.name.clone(), t.alias.clone(), t.rank, t.isolated, t.required,
-                ));
-            }
-        }
-        fn build(kid: Kid, prefix: &str, by_parent: &KidMap) -> Value {
-            let (id, name, alias, rank, isolated, required) = kid;
-            let path = format!("{prefix}::{name}");
-            let children: Vec<Value> = by_parent
-                .get(&(id as i64))
-                .map(|kids| kids.iter().cloned().map(|k| build(k, &path, by_parent)).collect())
-                .unwrap_or_default();
-            json!({
-                "id": id, "name": name, "alias": alias, "path": path,
-                "rank": if rank == 0 { Value::Null } else { json!(rank) },
-                "isolated": isolated == 1, "required": required == 1,
-                "children": children,
-            })
-        }
-        for root in &mut roots {
-            let rid = root["id"].as_u64().unwrap_or(0) as i64;
-            let rname = root["name"].as_str().unwrap_or_default().to_string();
-            if let Some(kids) = by_parent.get(&rid) {
-                let built: Vec<Value> =
-                    kids.iter().cloned().map(|k| build(k, &rname, &by_parent)).collect();
-                root["children"] = json!(built);
-            }
-        }
+        let (rows, by_parent) = forest_rows(self.store)?;
+        let roots: Vec<Value> = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, t))| t.parent_id == -1)
+            .map(|(i, _)| build_root(&rows, &by_parent, i))
+            .collect();
         // situation leaves in id order (Python `_contexts` ORDER BY t.id);
         // the current context resolves exactly like the panel's `load()`
         // default so one round trip carries the full header state.
-        let contexts: Vec<String> = {
-            let sit_root = rows
-                .iter()
-                .find(|(_, t)| t.parent_id == -1 && t.name == "situation")
-                .map(|(k, _)| k.id as i64);
-            match sit_root {
-                Some(rid) => by_parent
-                    .get(&rid)
-                    .map(|kids| {
-                        let mut names: Vec<(u32, String)> =
-                            kids.iter().map(|(id, n, ..)| (*id, n.clone())).collect();
-                        names.sort_by_key(|(id, _)| *id);
-                        names.into_iter().map(|(_, n)| n).collect()
-                    })
-                    .unwrap_or_default(),
-                None => Vec::new(),
-            }
-        };
+        let contexts: Vec<String> = rows
+            .iter()
+            .position(|(_, t)| t.parent_id == -1 && t.name == "situation")
+            .and_then(|i| by_parent.get(&(rows[i].0.id as i64)).map(|kids| {
+                kids.iter().map(|&k| rows[k].1.name.clone()).collect()
+            }))
+            .unwrap_or_default();
         Ok(json!({
             "forest": roots,
             "contexts": contexts,
@@ -929,38 +877,31 @@ impl<'a, R: Runtime> Controller<'a, R> {
             Some(c) => self.store.instance_by_profile(c).map_err(serr)?,
             None => self.all_instances()?,
         };
+        // Resolved ONCE per call. Per row it was the read's whole cost: a
+        // 2.1 ms/page config parse (measured, ADR-console-delta-push).
+        let exclude = self.exclusions();
+        // Both joins run once per request, not per row: every index probe pays
+        // the engine's iterator setup (O(keyspace)) whatever it returns, so a
+        // probe per page turned this read quadratic in the archive.
+        let mut by_inst: std::collections::HashMap<u32, Vec<(mudra_store::PageKey, mudra_store::Page)>> =
+            std::collections::HashMap::new();
+        for (k, p) in self.store.live_pages().map_err(serr)? {
+            by_inst.entry(p.instance_id).or_default().push((k, p));
+        }
+        let tags = self.store.tags_of_all_pages().map_err(serr)?;
         let mut out = Vec::new();
         for (ik, inst) in insts {
-            let mut pages: Vec<(mudra_store::PageKey, mudra_store::Page)> =
-                self.store.pages_of_instance(ik.id, false).map_err(serr)?;
+            let mut pages = by_inst.remove(&ik.id).unwrap_or_default();
             pages.sort_by_key(|(_, p)| p.position);
             // rows written before the filter existed (or by an older daemon)
             // are hidden here rather than deleted: the list is a view
-            pages.retain(|(_, p)| !self.url_hidden(&p.url));
+            pages.retain(|(_, p)| !crate::pages::hidden_in(&exclude, &p.url));
             for (pk, p) in pages {
                 if keep.as_ref().is_some_and(|k| !k.contains(&pk.id)) {
                     continue;
                 }
-                let tag_ids: Vec<u32> = self
-                    .store
-                    .tags_of_page(&pk)
-                    .map_err(serr)?
-                    .into_iter()
-                    .map(|tk| tk.id)
-                    .collect();
-                out.push(json!({
-                    "id": pk.id,
-                    "url": p.url,
-                    "title": if p.title.is_empty() { p.url.clone() } else { p.title.clone() },
-                    "position": p.position,
-                    "tag_ids": tag_ids,
-                    "target_id": p.target_id,
-                    "parent_id": p.parent_id,
-                    "opened_at": p.opened_at,
-                    "closed": p.closed_at != 0,
-                    "port": inst.port,
-                    "ctx": inst.profile,
-                }));
+                let tag_ids = tags.get(&pk.id).cloned().unwrap_or_default();
+                out.push(page_row(pk, &p, &inst, tag_ids));
             }
         }
         Ok(json!({"pages": out}))
@@ -1853,6 +1794,147 @@ impl<'a, R: Runtime> Controller<'a, R> {
             other => Err(format!("unknown panel action {other:?}")),
         }
     }
+}
+
+// ================= the shape reads and deltas share =================
+
+/// One live tag row per tag, in id order, plus parent -> row indexes.
+///
+/// `/forest` and the delta's root subtree share this so a patched root and a
+/// pulled one cannot drift. Rows are id-ordered (Python's `ORDER BY id`);
+/// `tag_children` sorts by rank and is deliberately not used here.
+type ForestRows = Vec<(mudra_store::TagKey, mudra_store::Tag)>;
+type KidMap = std::collections::HashMap<i64, Vec<usize>>;
+
+fn forest_rows(store: &mudra_store::MudraStore) -> Result<(ForestRows, KidMap), String> {
+    let mut rows: ForestRows = Vec::new();
+    for k in all_keys(&store.tags).map_err(serr)? {
+        if let Some(t) = store.tags.get_row(&k).map_err(serr)?
+            && t.deleted == 0
+        {
+            rows.push((k, t));
+        }
+    }
+    rows.sort_by_key(|(k, _)| k.id);
+    let mut by_parent: KidMap = std::collections::HashMap::new();
+    for (i, (_, t)) in rows.iter().enumerate() {
+        if t.parent_id != -1 {
+            by_parent.entry(t.parent_id as i64).or_default().push(i);
+        }
+    }
+    Ok((rows, by_parent))
+}
+
+/// One non-root node: `path` is `prefix::name`, and `rank` 0 marshals as null
+/// (the panel discriminates plain tags on exactly that).
+fn build_kid(rows: &ForestRows, by_parent: &KidMap, i: usize, prefix: &str) -> Value {
+    let (k, t) = &rows[i];
+    let path = format!("{prefix}::{}", t.name);
+    let children: Vec<Value> = by_parent
+        .get(&(k.id as i64))
+        .map(|kids| kids.iter().map(|&c| build_kid(rows, by_parent, c, &path)).collect())
+        .unwrap_or_default();
+    json!({
+        "id": k.id, "name": t.name, "alias": t.alias, "path": path,
+        "rank": if t.rank == 0 { Value::Null } else { json!(t.rank) },
+        "isolated": t.isolated == 1, "required": t.required == 1,
+        "children": children,
+    })
+}
+
+/// One root node — the same wrapper `/forest` lists. A delta sends this whole
+/// subtree, so the panel replaces a root instead of re-deriving a tree.
+fn build_root(rows: &ForestRows, by_parent: &KidMap, i: usize) -> Value {
+    let (k, t) = &rows[i];
+    let children: Vec<Value> = by_parent
+        .get(&(k.id as i64))
+        .map(|kids| kids.iter().map(|&c| build_kid(rows, by_parent, c, &t.name)).collect())
+        .unwrap_or_default();
+    json!({
+        "id": k.id, "name": t.name, "alias": t.alias, "root": true,
+        "rank_axis": tag_forest::root_axis(&t.name),
+        "children": children,
+    })
+}
+
+/// The root a tag lives under (a root returns itself). `None` when the chain
+/// is broken or the row is gone: the delta then says nothing about it and the
+/// panel keeps what it has.
+pub(crate) fn root_of(store: &mudra_store::MudraStore, tag_id: u32) -> Result<Option<u32>, String> {
+    let mut id = tag_id;
+    // a cycle is a broken tree, not an answer
+    for _ in 0..64 {
+        let Some(t) = store.tags.get_row(&mudra_store::TagKey { id }).map_err(serr)? else {
+            return Ok(None);
+        };
+        if t.deleted != 0 {
+            return Ok(None);
+        }
+        if t.parent_id == -1 {
+            return Ok(Some(id));
+        }
+        id = t.parent_id as u32;
+    }
+    Ok(None)
+}
+
+/// The root subtree a delta carries: `Some` when `root_id` names a live root
+/// (the panel replaces the node with this id, or inserts it).
+pub(crate) fn root_subtree(store: &mudra_store::MudraStore, root_id: u32) -> Result<Option<Value>, String> {
+    let (rows, by_parent) = forest_rows(store)?;
+    Ok(rows
+        .iter()
+        .position(|(k, t)| k.id == root_id && t.parent_id == -1)
+        .map(|i| build_root(&rows, &by_parent, i)))
+}
+
+/// One page row — the shape `/ctx_pages` serves and the delta pushes. `inst`
+/// carries the row's context: the panel shows every context at once, so this
+/// is the only place a row says where it came from.
+pub(crate) fn page_row(
+    pk: mudra_store::PageKey,
+    p: &mudra_store::Page,
+    inst: &mudra_store::Instance,
+    tag_ids: Vec<u32>,
+) -> Value {
+    json!({
+        "id": pk.id,
+        "url": p.url,
+        "title": if p.title.is_empty() { p.url.clone() } else { p.title.clone() },
+        "position": p.position,
+        "tag_ids": tag_ids,
+        "target_id": p.target_id,
+        "parent_id": p.parent_id,
+        "opened_at": p.opened_at,
+        "closed": p.closed_at != 0,
+        "port": inst.port,
+        "ctx": inst.profile,
+    })
+}
+
+/// The shaped row for one id, or `None` when the row is gone: deleted, absent,
+/// or orphaned from its instance (which `/ctx_pages` would never list either).
+/// The caller decides how "gone" reads on the wire.
+pub(crate) fn row_for_page(
+    store: &mudra_store::MudraStore,
+    id: u64,
+    tags: &std::collections::HashMap<u64, Vec<u32>>,
+) -> Result<Option<Value>, String> {
+    let pk = mudra_store::PageKey { id };
+    let Some(p) = store.pages.get_row(&pk).map_err(serr)? else {
+        return Ok(None);
+    };
+    if p.deleted_at != 0 {
+        return Ok(None);
+    }
+    let Some(inst) = store
+        .instances
+        .get_row(&mudra_store::InstanceKey { id: p.instance_id })
+        .map_err(serr)?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(page_row(pk, &p, &inst, tags.get(&id).cloned().unwrap_or_default())))
 }
 
 /// Column-width snap bands (niri preset-column-widths gradient; the

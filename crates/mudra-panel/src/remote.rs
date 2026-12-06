@@ -1,45 +1,71 @@
-//! The panel's epoch bus: one WebSocket to mudrad's frame endpoint,
-//! used for its ONLY remaining push — the `{"epoch":N}` text hint that
-//! says "a shaped read may be stale; re-pull it" (PLAN §11's two-channel
-//! division: WS = invalidation hints, HTTP :8899 = every read and write).
+//! The panel's push link: one WebSocket to mudrad's frame endpoint, used for
+//! the ONLY push — a delta frame carrying the rows a write moved
+//! (ADR-console-delta-push). Reads and writes ride the :8899 verb table; this
+//! socket never answers a command, and it never carries a query either (the
+//! slice-1 bare KV plane was retired in slice 2b).
 //!
-//! The KV query plane that used to ride this socket (slice 1's bare
-//! `OpFrame` get/scan over FIFO pairing) is retired: slice 2b moved all
-//! shaped reads to the control verbs and all writes ride them too, so
-//! the socket never carries a binary frame anymore. The correlation
-//! machinery the panel originally hand-rolled lives on in okm as
-//! `WireClient` (ADR-0028) with its own test baseline — a future
-//! in-browser KV consumer starts from the crate, not from here.
+//! Frames, all text JSON:
 //!
-//! What stays is everything JS-lifecycle: socket construction, the
-//! 800ms reconnect backoff (mirroring the retired JS client), and the
-//! text-frame dedupe against the last seen number. No connection-state
-//! surface is exported: nothing in the panel branches on it — the socket
-//! simply is, reconnects, and dedupes.
+//! - `{"epoch":E}` — the hello of a fresh connection, or a change the push
+//!   cannot shape (the header's current context). The panel pulls `/forest`
+//!   for the second case; the hello only anchors ordering.
+//! - `{"epoch":E,"pages":[…],"gone":[…],"roots":[…]}` — a delta: rows to
+//!   insert or replace by `id`, ids to drop, root subtrees to replace.
+//! - `{"epoch":E,"resync":true}` — the connection lagged and frames were
+//!   dropped: pull both shaped reads.
+//!
+//! What stays here is everything JS-lifecycle: socket construction, the
+//! 800 ms reconnect backoff, and the epoch dedupe. What went away is the
+//! assumption that a number is all a push can say.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
+use wasm_bindgen::prelude::*;
 use web_sys::{CloseEvent, MessageEvent, WebSocket};
 
-/// Push-list callback bag (epoch hints).
+use crate::http::{PageInfo, TagNode};
+
+/// One push frame's content: the rows the daemon shaped for this burst.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Delta {
+    /// Orders this frame against what the panel has applied.
+    pub epoch: u64,
+    /// Page rows to insert or replace, keyed by `id`.
+    pub pages: Vec<PageInfo>,
+    /// Page ids that left the list.
+    pub gone: Vec<u64>,
+    /// Root subtrees to replace (or insert) by `id`.
+    pub roots: Vec<TagNode>,
+}
+
+/// Push-list callback bags.
 type Listeners<T> = RefCell<Vec<Box<dyn Fn(T)>>>;
 
-/// Connection lifecycle + the epoch bus. Rc/RefCell by construction:
-/// wasm is main-thread only, no atomics.
+/// Connection lifecycle + the push frames. Rc/RefCell by construction: wasm is
+/// main-thread only, no atomics.
 pub struct WsLink {
-    epoch_listeners: Listeners<u64>,
+    delta_listeners: Listeners<Delta>,
+    stale_listeners: Listeners<u64>,
+    resync_listeners: Listeners<u64>,
+    open_listeners: RefCell<Vec<Box<dyn Fn()>>>,
     last_epoch: RefCell<u64>,
+    /// False until the connection's hello lands: an unprimed link orders the
+    /// first frame instead of acting on it (the page's own pull covers it).
+    primed: Cell<bool>,
     url: String,
 }
 
 impl WsLink {
     pub fn connect(url: &str) -> Rc<Self> {
         let link = Rc::new(Self {
-            epoch_listeners: RefCell::new(Vec::new()),
+            delta_listeners: RefCell::new(Vec::new()),
+            stale_listeners: RefCell::new(Vec::new()),
+            resync_listeners: RefCell::new(Vec::new()),
+            open_listeners: RefCell::new(Vec::new()),
             last_epoch: RefCell::new(0),
+            primed: Cell::new(false),
             url: url.to_string(),
         });
         link.open();
@@ -56,7 +82,11 @@ impl WsLink {
         #[allow(clippy::expect_used)]
         let win = web_sys::window().expect("no window");
         let loc = win.location();
-        let proto = if loc.protocol().unwrap_or_default() == "https:" { "wss" } else { "ws" };
+        let proto = if loc.protocol().unwrap_or_default() == "https:" {
+            "wss"
+        } else {
+            "ws"
+        };
         let host = loc.hostname().unwrap_or_else(|_| "127.0.0.1".into());
         let port: u16 = loc
             .port()
@@ -73,15 +103,25 @@ impl WsLink {
             return;
         };
         // Closures live as long as the page: the panel is one long-lived
-        // connection; reconnects are rare and each leaks one 3-closure
-        // set (documented, not unbounded — the epoch rescan path is).
+        // connection; reconnects are rare and each leaks one 4-closure set
+        // (documented, not unbounded).
+        let weak = Rc::downgrade(self);
+        let on_open = Closure::<dyn Fn()>::new(move || {
+            if let Some(s) = weak.upgrade() {
+                // a new connection starts unprimed: its first frame is the
+                // server's hello; the caller decides what a reconnect owes
+                s.primed.set(false);
+                for l in s.open_listeners.borrow().iter() {
+                    l();
+                }
+            }
+        })
+        .into_js_value();
+        sock.set_onopen(Some(on_open.unchecked_ref()));
         let weak = Rc::downgrade(self);
         let on_message = Closure::<dyn Fn(MessageEvent)>::new(move |ev: MessageEvent| {
-            // the only inbound shape today is the epoch hint; any
-            // other frame (including binary) is not this socket's
-            // contract anymore — ignore rather than half-parse
             if let Some(s) = weak.upgrade() {
-                s.on_epoch_text(&ev);
+                s.on_frame(&ev);
             }
         })
         .into_js_value();
@@ -118,25 +158,82 @@ impl WsLink {
         }
     }
 
-    /// `{"epoch":N}` deduped against the last seen number.
-    fn on_epoch_text(&self, ev: &MessageEvent) {
-        let Some(t) = ev.data().as_string() else { return };
+    /// Decode one frame and fan it out. Epochs only move forward: a frame the
+    /// panel has already applied is a no-op, which is what makes a reconnect
+    /// (hello + a pull) safe to repeat.
+    fn on_frame(&self, ev: &MessageEvent) {
+        let Some(t) = ev.data().as_string() else {
+            return;
+        };
         let Ok(v) = serde_json::from_str::<serde_json::Value>(&t) else {
             return;
         };
-        let Some(e) = v.get("epoch").and_then(|x| x.as_u64()) else {
-            return;
-        };
-        if e == *self.last_epoch.borrow() {
+        let epoch = v.get("epoch").and_then(|x| x.as_u64()).unwrap_or(0);
+        // the first frame of a connection is the hello: it anchors ordering
+        // and asserts nothing changed
+        if !self.primed.replace(true) {
+            *self.last_epoch.borrow_mut() = epoch;
             return;
         }
-        *self.last_epoch.borrow_mut() = e;
-        for l in self.epoch_listeners.borrow().iter() {
-            l(e);
+        if v.get("resync").and_then(|x| x.as_bool()).unwrap_or(false) {
+            *self.last_epoch.borrow_mut() = epoch;
+            for l in self.resync_listeners.borrow().iter() {
+                l(epoch);
+            }
+            return;
+        }
+        if epoch <= *self.last_epoch.borrow() {
+            return;
+        }
+        *self.last_epoch.borrow_mut() = epoch;
+        let pages = v
+            .get("pages")
+            .and_then(|p| serde_json::from_value::<Vec<PageInfo>>(p.clone()).ok())
+            .unwrap_or_default();
+        let gone = v
+            .get("gone")
+            .and_then(|g| serde_json::from_value::<Vec<u64>>(g.clone()).ok())
+            .unwrap_or_default();
+        let roots = v
+            .get("roots")
+            .and_then(|r| serde_json::from_value::<Vec<TagNode>>(r.clone()).ok())
+            .unwrap_or_default();
+        if pages.is_empty() && gone.is_empty() && roots.is_empty() {
+            // a change the push cannot shape: the header's current context is
+            // the one that exists today, and it lives in /forest
+            for l in self.stale_listeners.borrow().iter() {
+                l(epoch);
+            }
+            return;
+        }
+        let delta = Delta {
+            epoch,
+            pages,
+            gone,
+            roots,
+        };
+        for l in self.delta_listeners.borrow().iter() {
+            l(delta.clone());
         }
     }
 
-    pub fn on_epoch(&self, f: impl Fn(u64) + 'static) {
-        self.epoch_listeners.borrow_mut().push(Box::new(f));
+    pub fn on_delta(&self, f: impl Fn(Delta) + 'static) {
+        self.delta_listeners.borrow_mut().push(Box::new(f));
+    }
+
+    /// An epoch with no rows: pull `/forest` (never the pages).
+    pub fn on_stale(&self, f: impl Fn(u64) + 'static) {
+        self.stale_listeners.borrow_mut().push(Box::new(f));
+    }
+
+    /// Missed frames: pull both shaped reads.
+    pub fn on_resync(&self, f: impl Fn(u64) + 'static) {
+        self.resync_listeners.borrow_mut().push(Box::new(f));
+    }
+
+    /// Every connection, including the first (which follows the page's own
+    /// startup pull and owes nothing).
+    pub fn on_open(&self, f: impl Fn() + 'static) {
+        self.open_listeners.borrow_mut().push(Box::new(f));
     }
 }
