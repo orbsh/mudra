@@ -50,6 +50,10 @@ pub struct Controller<'a, R: Runtime> {
     pub config_default: &'a std::path::Path,
     pub config_user: &'a std::path::Path,
     pub config_local: &'a std::path::Path,
+    /// The exclusion list, resolved by the caller once per config state
+    /// (parsing the three KDL layers costs ~12 ms — far more than the read it
+    /// feeds).
+    pub excluded: Vec<String>,
 }
 
 impl<'a, R: Runtime> Controller<'a, R> {
@@ -441,14 +445,11 @@ impl<'a, R: Runtime> Controller<'a, R> {
         crate::config::load(self.config_default, self.config_user, self.config_local)
     }
 
-    /// The exclusion list resolved once per request: built-ins plus
-    /// `pages.exclude`. A config read that fails falls back to the built-ins —
-    /// a broken file must not un-hide Chromium's own windows.
-    fn exclusions(&self) -> Vec<String> {
-        match self.export_config() {
-            Ok(cfg) => crate::pages::exclusions(&cfg),
-            Err(_) => crate::pages::BUILTINS.iter().map(|s| (*s).to_string()).collect(),
-        }
+    /// Built-ins only. The caller's list is preferred; this is the fallback a
+    /// test or a failed config read gets, and it keeps Chromium's own windows
+    /// hidden rather than showing them.
+    fn builtin_exclusions() -> Vec<String> {
+        crate::pages::BUILTINS.iter().map(|s| (*s).to_string()).collect()
     }
 
     /// POST /history {query?, limit?} — address-bar candidates: the store's
@@ -652,7 +653,11 @@ impl<'a, R: Runtime> Controller<'a, R> {
     /// POST /pages {ctx?} — open-page list (across contexts).
     pub fn pages(&mut self, body: &Value) -> Result<Value, String> {
         let ctx = body.get("ctx").and_then(Value::as_str).filter(|c| !c.is_empty());
-        let exclude = self.exclusions();
+        let exclude = if self.excluded.is_empty() {
+            Self::builtin_exclusions()
+        } else {
+            self.excluded.clone()
+        };
         let running: std::collections::HashMap<u32, String> = self
             .running_instances()?
             .into_iter()
@@ -879,7 +884,11 @@ impl<'a, R: Runtime> Controller<'a, R> {
         };
         // Resolved ONCE per call. Per row it was the read's whole cost: a
         // 2.1 ms/page config parse (measured, ADR-console-delta-push).
-        let exclude = self.exclusions();
+        let exclude = if self.excluded.is_empty() {
+            Self::builtin_exclusions()
+        } else {
+            self.excluded.clone()
+        };
         // Both joins run once per request, not per row: every index probe pays
         // the engine's iterator setup (O(keyspace)) whatever it returns, so a
         // probe per page turned this read quadratic in the archive.

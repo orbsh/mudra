@@ -82,9 +82,11 @@ pub struct Daemon {
     /// Last published epoch: a fresh socket reads it for its hello frame, and
     /// publish suppresses a burst that did not move the number (a read).
     pub last_epoch: std::sync::atomic::AtomicU64,
-    /// `pages.exclude` resolved at startup: the delta filters the same list
-    /// `/ctx_pages` does, so a pushed row is a row a pull would have shown.
-    pub excluded: Vec<String>,
+    /// `pages.exclude`, resolved on demand and kept while the three config
+    /// files are untouched: parsing them costs ~12 ms (measured), and every
+    /// /ctx_pages and every delta asks. The key is the files' mtimes, so an
+    /// edit lands on the next read without a restart.
+    pub exclusion_cache: std::sync::Mutex<(Vec<Option<std::time::SystemTime>>, Vec<String>)>,
     /// instance_id -> watcher task's abort handle: never two watchers
     /// over one instance; a finished handle frees the slot for a retry.
     pub watched: Arc<Mutex<HashMap<u32, tokio::task::AbortHandle>>>,
@@ -110,6 +112,31 @@ pub struct Daemon {
 }
 
 impl Daemon {
+    /// The URL exclusion list (`pages.rs`), parsed once per config state.
+    /// A stat per layer decides whether the cached list still holds.
+    pub(crate) fn exclusions(&self) -> Vec<String> {
+        fn stamp(p: &std::path::Path) -> Option<std::time::SystemTime> {
+            std::fs::metadata(p).and_then(|m| m.modified()).ok()
+        }
+        let user = crate::config::user_config_path();
+        let local = crate::config::local_config_path();
+        let stamps: Vec<Option<std::time::SystemTime>> = vec![
+            stamp(&self.config_default),
+            user.as_deref().and_then(stamp),
+            local.as_deref().and_then(stamp),
+        ];
+        let mut cache = self
+            .exclusion_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if cache.0 == stamps {
+            return cache.1.clone();
+        }
+        let list = crate::pages::exclusions_from(&self.config_default);
+        *cache = (stamps, list.clone());
+        list
+    }
+
     /// Shape and push what one write burst touched. Called by the sites that
     /// hold the store guard — once per burst, never per read: an unchanged
     /// epoch means nothing happened, so nothing is said.
@@ -122,7 +149,7 @@ impl Daemon {
         {
             return;
         }
-        match crate::delta::build(store, &self.excluded) {
+        match crate::delta::build(store, &self.exclusions()) {
             Ok(d) => {
                 // no subscribers is not an error: the panel may be closed
                 let _ = self.delta_tx.send(d);
@@ -308,6 +335,8 @@ pub(crate) async fn run_verb(d: &Arc<Daemon>, path: &str, req: Value) -> Result<
         // `<data>/extensions/<name>` is where extensions mudra ships are copied
         // to; resolved per verb so installing one needs no restart.
         let vault_dir = rt.profiles_dir.parent().and_then(first_extension_dir);
+        // resolved once per config state, not per row and not per read
+        let excluded = d.exclusions();
         // The two config layers beside the repo default: export rules fold all
         // three, the same way `/config` does.
         let user = crate::config::user_config_path()
@@ -325,6 +354,7 @@ pub(crate) async fn run_verb(d: &Arc<Daemon>, path: &str, req: Value) -> Result<
             config_default: &d.config_default,
             config_user: &user,
             config_local: &local,
+            excluded,
         };
         c.handle(path, &req)
     };
@@ -1191,13 +1221,12 @@ pub async fn run() -> Result<(), String> {
     let nest = host.serve();
 
     let (delta_tx, _) = broadcast::channel(256);
-    let excluded = crate::pages::exclusions_from(&config_default);
     let d = Arc::new(Daemon {
         store: Arc::new(Mutex::new(store)),
         rt: Arc::new(Mutex::new(real)),
         delta_tx,
         last_epoch: std::sync::atomic::AtomicU64::new(current_epoch),
-        excluded,
+        exclusion_cache: std::sync::Mutex::new((Vec::new(), Vec::new())),
         watched: Arc::new(Mutex::new(HashMap::new())),
         host: Arc::new(crate::host::Registry::default()),
         frontend_dir: frontend,

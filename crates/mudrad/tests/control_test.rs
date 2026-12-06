@@ -210,6 +210,7 @@ impl Harness {
             config_default: &config,
             config_user: std::path::Path::new("/nonexistent-user.kdl"),
             config_local: std::path::Path::new("/nonexistent-local.kdl"),
+            excluded: Vec::new(),
         };
         c.handle(path, &body)
     }
@@ -362,6 +363,7 @@ fn launch_takes_the_proxy_from_the_controller_not_the_row() {
         config_default: &config,
         config_user: std::path::Path::new("/nonexistent-user.kdl"),
         config_local: std::path::Path::new("/nonexistent-local.kdl"),
+        excluded: Vec::new(),
     };
     c.handle("/add", &json!({"url": "https://x.test", "ctx": "work"})).unwrap();
     let r = c.handle("/open", &json!({"url": "https://y.test", "ctx": "inbox"})).unwrap();

@@ -49,7 +49,7 @@ async fn test_daemon(home: &std::path::Path) -> Arc<mudrad::daemon::Daemon> {
         rt: Arc::new(Mutex::new(real)),
         delta_tx,
         last_epoch: std::sync::atomic::AtomicU64::new(0),
-        excluded: Vec::new(),
+        exclusion_cache: std::sync::Mutex::new((Vec::new(), Vec::new())),
         watched: Arc::new(Mutex::new(std::collections::HashMap::new())),
         host: Arc::new(mudrad::host::Registry::default()),
         frontend_dir: home.join("frontend"),
