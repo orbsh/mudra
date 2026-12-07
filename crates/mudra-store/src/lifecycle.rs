@@ -164,23 +164,16 @@ impl MudraStore {
             )?;
             Ok(true)
         };
+        // importance / urgency / rating are page FIELDS (ns 11), not tag trees:
+        // a ☆ ladder is a number that had to be looked up, ordered and
+        // reassigned through the tag graph to say "3".
         let (sit, c1) = root(self, "situation")?;
-        let (importance, c2) = root(self, "importance")?;
-        let (urgency, c3) = root(self, "urgency")?;
-        let (quality, c4) = root(self, "quality")?;
         let (state_root, c5) = root(self, "state")?;
         let (_topic, c6) = root(self, "topic")?;
         let c7 = child(self, sit, "inbox", "pending", 1, 1, 0)?;
         let c8 = child(self, sit, "work", "work context", 1, 0, 0)?;
         let c9 = child(self, sit, "personal", "life", 1, 0, 0)?;
         let c10 = child(self, sit, "privacy", "isolated", 1, 0, 0)?;
-        let mut rating = [false; 15];
-        for i in 1i32..=5 {
-            let star = "\u{2606}".repeat(i as usize); // ☆ x i (Python's rank glyphs)
-            rating[(i - 1) as usize] = child(self, importance, &star, "", 0, 0, i)?;
-            rating[5 + (i - 1) as usize] = child(self, urgency, &star, "", 0, 0, i)?;
-            rating[10 + (i - 1) as usize] = child(self, quality, &star, "", 0, 0, i)?;
-        }
         let mut pipeline = [false; 4];
         for (j, (name, alias)) in [
             ("to-read", "unread"),
@@ -193,9 +186,8 @@ impl MudraStore {
         {
             pipeline[j] = child(self, state_root, name, alias, 0, 0, 0)?;
         }
-        Ok([c1, c2, c3, c4, c5, c6, c7, c8, c9, c10]
+        Ok([c1, c5, c6, c7, c8, c9, c10]
             .into_iter()
-            .chain(rating)
             .chain(pipeline)
             .filter(|c| *c)
             .count())

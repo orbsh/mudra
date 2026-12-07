@@ -95,6 +95,8 @@ acceptance criteria: **`docs/SCHEMA.md`** (Chinese twin: `docs/SCHEMA.zh-CN.md`)
 | 7 | History | address visits, `by_url` func index; written by `/open` and `/add` via `history_bump`; **no epoch bump** |
 | 8 | Event | append-only log (`page_open` / `page_close` / `tag_set`); `POST /events {cursor,limit}` or `{tail:N}`; every response carries `head`; checkpoints owned by the consumer; no epoch bump |
 | 9 | Hook | `name`, `matches` (comma-separated URL substrings, empty = every page), `code`, `enabled`, `updated_at`; idempotent upsert by name (omitted fields keep their value); no epoch bump |
+| 10 | AdRule | `filter` (`declarativeNetRequest` `urlFilter`, the upsert identity), `note`, `enabled`, `updated_at`; no epoch bump (the extension polls) |
+| 11 | Rank | page id → `importance`, `urgency`, `rating` (each 1–5, 0 = unset). A page's own numbers: **not tags**, so setting one writes nothing in the tag graph. `/set_rank {page_id, axis, value}`; the page row carries the three values |
 
 - **Migration policy (prototype)**: schema change = delete the store and rebuild — stop
   the daemon, `rm -rf ~/.local/share/mudra/store`, start, `POST /tag_seed`. No migration code.
@@ -104,9 +106,9 @@ acceptance criteria: **`docs/SCHEMA.md`** (Chinese twin: `docs/SCHEMA.zh-CN.md`)
 - **Single writer**: fjall's file lock prevents a second writer from opening the store, so
   no DB-layer uniqueness constraint is needed for races.
 - **Tag seed** (`POST /tag_seed`, idempotent): `situation` (inbox/work/personal/privacy —
-  four isolated leaves, inbox required), `importance`/`urgency`/`quality` (☆..☆☆☆☆☆ five
-  levels each, `rank` orders the stars), `state` (to-read/reading/distilled/archived),
-  `topic`.
+  four isolated leaves, inbox required), `state` (to-read/reading/distilled/archived),
+  `topic`. The ☆ ladders that used to carry importance/urgency/quality are gone: those are
+  the page's own 1–5 numbers in ns 11, not tags.
 
 ## Control API & daemon
 

@@ -93,7 +93,7 @@ struct Axis {
 ///
 /// `/forest` and a delta's root subtree both land here, so a patched tree and a
 /// pulled one index the same — the panel never re-derives a tree shape.
-type ForestIndex = (HashMap<u32, Arc<TagNode>>, Vec<(u32, String)>, Vec<Axis>);
+type ForestIndex = (HashMap<u32, Arc<TagNode>>, Vec<(u32, String)>);
 
 fn index_forest(roots: &[TagNode]) -> ForestIndex {
     fn walk(n: &TagNode, map: &mut HashMap<u32, Arc<TagNode>>, plain: &mut Vec<(u32, String)>) {
@@ -113,21 +113,10 @@ fn index_forest(roots: &[TagNode]) -> ForestIndex {
     }
     let mut map: HashMap<u32, Arc<TagNode>> = HashMap::new();
     let mut plain: Vec<(u32, String)> = Vec::new();
-    let mut axes: Vec<Axis> = Vec::new();
     for r in roots {
         walk(r, &mut map, &mut plain);
-        if let Some(g) = r.rank_axis.as_deref().and_then(tag_forest::root_axis) {
-            let children: Vec<(i32, u32)> =
-                r.children.iter().filter_map(|c| c.rank.map(|k| (k, c.id))).collect();
-            axes.push(Axis {
-                name: r.name.clone(),
-                alias: r.alias.clone(),
-                glyph: g,
-                children: Arc::new(children),
-            });
-        }
     }
-    (map, plain, axes)
+    (map, plain)
 }
 
 /// Capsule/popup menu payload. `title` is the heading (the add picker says
@@ -159,12 +148,13 @@ struct RowCtx {
     /// "current page" mark the list has, and the feedback a click makes.
     active: RwSignal<Option<u64>>,
     ui: crate::uistate::UiState,
-    axes: ReadSignal<Axes>,
     by_id: ReadSignal<IdMap>,
     shot: WriteSignal<Option<(f64, f64, String)>>,
     thumbnails: ReadSignal<bool>,
     set_tags: Arc<dyn Fn(u64, Vec<u32>) + Send + Sync>,
-    set_rank: Arc<dyn Fn(PageInfo, Arc<Axis>, i32) + Send + Sync>,
+    /// the page's own numbers, by axis name (`importance` / `urgency` /
+    /// `rating`) — not a tag swap, so nothing in the tag graph moves
+    set_rank: Arc<dyn Fn(u64, &'static str, u8) + Send + Sync>,
     open_seg: Arc<dyn Fn(PageInfo, TagNode, usize, f64, f64) + Send + Sync>,
     add_tag: Arc<dyn Fn(u64, Vec<u32>, f64, f64) + Send + Sync>,
     hover: Arc<dyn Fn(u64, f64, f64) + Send + Sync>,
@@ -191,7 +181,6 @@ pub fn App() -> impl IntoView {
     let (roots, set_roots) = signal(Roots::default());
     let (by_id, set_by_id) = signal(IdMap::default());
     let (leaves, set_leaves) = signal(Leaves::default());
-    let (axes, set_axes) = signal(Axes::default());
     let (pages, set_pages) = signal(Pages::default());
 
     let (filters, set_filters) = signal(Arc::new(ui.filters()));
@@ -240,10 +229,9 @@ pub fn App() -> impl IntoView {
                 match http::forest().await {
                     Ok(f) => {
                         set_roots.set(Arc::new(f.forest.clone()));
-                        let (map, plain, axs) = index_forest(&f.forest);
+                        let (map, plain) = index_forest(&f.forest);
                         set_by_id.update(|m| *m = Arc::new(map));
                         set_leaves.update(|l| *l = Arc::new(plain));
-                        set_axes.update(|a| *a = Arc::new(axs));
                     }
                     Err(e) => web_sys::console::warn_1(&format!("forest: {e}").into()),
                 }
@@ -304,11 +292,10 @@ pub fn App() -> impl IntoView {
         }
         // forest order is the server's: id ascending
         rs.sort_by_key(|r| r.id);
-        let (map, plain, axs) = index_forest(&rs);
+        let (map, plain) = index_forest(&rs);
         set_roots.set(Arc::new(rs));
         set_by_id.update(|m| *m = Arc::new(map));
         set_leaves.update(|l| *l = Arc::new(plain));
-        set_axes.update(|a| *a = Arc::new(axs));
     };
     link.on_delta(move |d: remote::Delta| {
         if !d.pages.is_empty() || !d.gone.is_empty() {
@@ -428,23 +415,23 @@ pub fn App() -> impl IntoView {
                 }
             });
         });
-    // setRank (JS setRank): drop this axis's children from the set, add
-    // the rank-k one (k=0 clears the axis — the click-the-same-pip rule
-    // the pips carry through the host)
-    let set_rank: Arc<dyn Fn(PageInfo, Arc<Axis>, i32) + Send + Sync> = {
-        let set_tags = Arc::clone(&set_tags);
-        Arc::new(move |p: PageInfo, axis: Arc<Axis>, k: i32| {
-            let others: Vec<u32> = axis.children.iter().map(|(_, id)| *id).collect();
-            let mut next: Vec<u32> =
-                p.tag_ids.iter().filter(|t| !others.contains(t)).cloned().collect();
-            if k > 0
-                && let Some((_, id)) = axis.children.iter().find(|(r, _)| *r == k)
-            {
-                next.push(*id);
-            }
-            set_tags(p.id, next);
-        })
-    };
+    // setRank: the page's own number (1..=5, 0 clears). This is a page field,
+    // not a tag swap — nothing in the tag graph moves, and no other row's tag
+    // set has to be recomputed.
+    let set_rank: Arc<dyn Fn(u64, &'static str, u8) + Send + Sync> = Arc::new(
+        move |page_id: u64, axis: &'static str, value: u8| {
+            spawn_local(async move {
+                let body = serde_json::json!({
+                    "page_id": page_id,
+                    "axis": axis,
+                    "value": value,
+                });
+                if let Err(e) = http::verb("/set_rank", body).await {
+                    web_sys::console::warn_1(&format!("set_rank: {e}").into());
+                }
+            });
+        },
+    );
     // segment click: sibling-switch menu (JS openSegMenu's drill by the
     // path); x/y come from the clicked segment's client rect
     let open_seg: Arc<dyn Fn(PageInfo, TagNode, usize, f64, f64) + Send + Sync> = {
@@ -601,7 +588,6 @@ pub fn App() -> impl IntoView {
         tree,
         active,
         ui: ui.clone(),
-        axes,
         by_id,
         shot: set_shot,
         thumbnails,
@@ -981,50 +967,46 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
         <span class="meta" title="opened · times you activated it · last time">{meta_text}</span>
     };
 
-    // row-2: one rank axis per rank root + one capsule per plain tag + ＋
-    let axes_row = cx.axes;
+    // row-2: the page's three numbers + one capsule per plain tag + ＋
     let by_id_row = cx.by_id;
+    let rank_set = Arc::clone(&cx.set_rank);
+    let rank_pips = {
+        let mut groups = Vec::new();
+        for (axis, glyph, label, cur) in [
+            ("importance", "!!", "importance", p.importance),
+            ("urgency", "!", "urgency", p.urgency),
+            ("rating", "★", "your rating", p.rating),
+        ] {
+            let set = Arc::clone(&rank_set);
+            let pips = (1u8..=5)
+                .map(|n| {
+                    let set = Arc::clone(&set);
+                    view! {
+                        <button
+                            class=("rk-pip", true)
+                            class=("on", n <= cur)
+                            title=format!("{label} {n}")
+                            on:click=move |e: leptos::ev::MouseEvent| {
+                                e.stop_propagation();
+                                // the same level again clears the axis, so a
+                                // value can always be taken back
+                                set(page_id, axis, if n == cur { 0 } else { n });
+                            }
+                        ></button>
+                    }
+                })
+                .collect::<Vec<_>>();
+            groups.push(view! {
+                <span class="rk-pips" title=label>
+                    <span class="rk-g">{glyph}</span>{pips}
+                </span>
+            });
+        }
+        groups
+    };
     let row2 = view! {
         <div class="tags">
-            <For
-                each=move || (*axes_row.get()).clone()
-                key=|a| a.name.clone()
-                children={
-                    let page = page.clone();
-                    let tags = cur_tags.clone();
-                    let set_rank = Arc::clone(&cx.set_rank);
-                    move |axis: Axis| {
-                        let axis = Arc::new(axis);
-                        // JS rankSel: the page tag that is one of this
-                        // axis's children; its rank lights the pips
-                        let sel = axis
-                            .children
-                            .iter()
-                            .find(|(_, id)| tags.contains(id))
-                            .map(|(k, _)| *k)
-                            .unwrap_or(0);
-                        let page2 = page.clone();
-                        let axis2 = Arc::clone(&axis);
-                        let set_rank = Arc::clone(&set_rank);
-                        let on_pick: tf::PickCb =
-                            Arc::new(move |k: i32| {
-                                // same pip clicked while selected: k ->
-                                // rank-0 clear (the JS onPick passes the
-                                // toggled value; re-clicking the current
-                                // level empties the axis)
-                                let next = if sel == k && k != 0 { 0 } else { k };
-                                set_rank(page2.clone(), Arc::clone(&axis2), next);
-                            });
-                        tf::rank_axis(
-                            axis.name.clone(),
-                            axis.alias.clone(),
-                            axis.glyph,
-                            move || sel,
-                            on_pick,
-                        )
-                    }
-                }
-            />
+            {rank_pips}
             <For
                 each={
                     let cur_tags = std::sync::Arc::clone(&cur_tags);

@@ -103,6 +103,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
             "/col" => self.col(body),
             "/conf" => self.conf(body),
             "/dev" => self.dev(body),
+            "/set_rank" => self.set_rank(body),
             "/tag_rename" => self.tag_rename(body),
             "/tag_delete" => self.tag_delete(body),
             "/tag_move" => self.tag_move(body),
@@ -1095,6 +1096,8 @@ impl<'a, R: Runtime> Controller<'a, R> {
             .into_iter()
             .map(|h| (h.url, (h.visits.min(u32::MAX as u64) as u32, h.last_at)))
             .collect();
+        // the three page numbers ride one scan, like the history counts
+        let ranks = self.store.ranks().map_err(serr)?;
         let mut out = Vec::new();
         for (ik, inst) in insts {
             let mut pages = by_inst.remove(&ik.id).unwrap_or_default();
@@ -1108,7 +1111,8 @@ impl<'a, R: Runtime> Controller<'a, R> {
                 }
                 let tag_ids = tags.get(&pk.id).cloned().unwrap_or_default();
                 let hits = visits.get(&p.url).copied().unwrap_or((0, 0));
-                out.push(page_row(pk, &p, &inst, tag_ids, hits));
+                let rank = ranks.get(&pk.id).copied().unwrap_or((0, 0, 0));
+                out.push(page_row(pk, &p, &inst, tag_ids, hits, rank));
             }
         }
         Ok(json!({"pages": out}))
@@ -1162,6 +1166,26 @@ impl<'a, R: Runtime> Controller<'a, R> {
             self.rt.notify(self.store.epoch().map_err(serr)?);
         }
         Ok(json!({"id": k.id}))
+    }
+
+    /// POST /set_rank {page_id, axis, value} — a page's own numbers.
+    /// `axis` is `importance` / `urgency` / `rating`, `value` 1..=5 (0 clears).
+    /// These are fields of the page, not tags: nothing here touches the tag
+    /// graph, so no other page's row and no tag can move because of it.
+    pub fn set_rank(&mut self, body: &Value) -> Result<Value, String> {
+        let page_id = body
+            .get("page_id")
+            .and_then(Value::as_u64)
+            .ok_or("page_id required")?;
+        let axis = body
+            .get("axis")
+            .and_then(Value::as_str)
+            .and_then(mudra_store::RankAxis::parse)
+            .ok_or("axis must be importance, urgency or rating")?;
+        let value = body.get("value").and_then(Value::as_u64).unwrap_or(0) as u8;
+        let epoch = self.store.set_page_rank(page_id, axis, value).map_err(serr)?;
+        self.rt.notify(epoch);
+        Ok(json!({"page_id": page_id, "value": value.min(5)}))
     }
 
     /// POST /tag_rename {tag_id, name} — the tag surface's in-place rename.
@@ -2301,6 +2325,7 @@ pub(crate) fn page_row(
     inst: &mudra_store::Instance,
     tag_ids: Vec<u32>,
     hits: (u32, u64),
+    rank: (u8, u8, u8),
 ) -> Value {
     json!({
         "id": pk.id,
@@ -2313,6 +2338,9 @@ pub(crate) fn page_row(
         "opened_at": p.opened_at,
         "hits": hits.0,
         "hit_at": hits.1,
+        "importance": rank.0,
+        "urgency": rank.1,
+        "rating": rank.2,
         "closed": p.closed_at != 0,
         "port": inst.port,
         "ctx": inst.profile,
@@ -2347,6 +2375,7 @@ pub(crate) fn row_for_page(
         &inst,
         tags.get(&id).cloned().unwrap_or_default(),
         store.history_hits(&p.url).map_err(serr)?,
+        store.rank_of(id).map_err(serr)?,
     )))
 }
 

@@ -989,6 +989,48 @@ pub struct AdRule {
     pub updated_at: u64,
 }
 
+// ================= Rank (ns 11) =================
+
+/// A page's own three numbers, keyed by page id. They are NOT tags: importance,
+/// urgency and the reader's rating are a property of the page (1..=5, 0 =
+/// unset), so they live beside the row instead of being expressed as ☆ tags
+/// that had to be looked up, ranked and reassigned on every change.
+#[derive(KeyEncode, Clone, PartialEq, Eq, Debug, Default)]
+pub struct RankKey {
+    pub page: u64,
+}
+
+#[derive(DocumentEncode, Clone, PartialEq, Eq, Debug, Default)]
+#[ok_ref(RankKey)]
+#[ok_ns(11)]
+pub struct Rank {
+    /// mirrors the key, so a row is readable without decoding its key twice
+    pub page: u64,
+    pub importance: u8,
+    pub urgency: u8,
+    pub rating: u8,
+}
+
+/// Which of the three numbers a write means. The daemon's `/set_rank` names it
+/// as a string; the store only ever sees this.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RankAxis {
+    Importance,
+    Urgency,
+    Rating,
+}
+
+impl RankAxis {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "importance" => Some(Self::Importance),
+            "urgency" => Some(Self::Urgency),
+            "rating" => Some(Self::Rating),
+            _ => None,
+        }
+    }
+}
+
 /// Address-bar style similarity: subsequence match of `query` over
 /// `target` (case-insensitive), rewarding contiguous runs and early
 /// matches. Returns 0.0..=1.0; a query that is not a subsequence is 0.
@@ -1165,6 +1207,7 @@ pub struct MudraStore {
     pub events: Collection<FjallStore, EventKey, Event>,
     pub hooks: Collection<FjallStore, HookKey, Hook>,
     pub ad_rules: Collection<FjallStore, AdRuleKey, AdRule>,
+    pub ranks: Collection<FjallStore, RankKey, Rank>,
     db: FjallStore,
     /// Ids the writes since the last drain touched — the daemon shapes its
     /// delta from this (ADR-console-delta-push). The store never learns the
@@ -1197,6 +1240,7 @@ impl MudraStore {
             events: Collection::open(store.clone())?,
             hooks: Collection::open(store.clone())?,
             ad_rules: Collection::open(store.clone())?,
+            ranks: Collection::open(store.clone())?,
             db: store,
             touched: Touched::default(),
             history_index: std::cell::RefCell::new(HistoryIndex::default()),
@@ -1328,6 +1372,46 @@ impl MudraStore {
             .collect();
         rows.sort_by_key(|(_, t)| t.rank);
         Ok(rows)
+    }
+
+    /// Write one of a page's three numbers (1..=5, 0 clears it). The page row
+    /// carries them, so the write touches the page: the panel's delta must
+    /// re-send that row.
+    pub fn set_page_rank(&mut self, page: u64, axis: RankAxis, value: u8) -> StoreResult<u64> {
+        let value = value.min(5);
+        let k = RankKey { page };
+        let mut r = self.ranks.get_row(&k)?.unwrap_or(Rank {
+            page,
+            ..Default::default()
+        });
+        match axis {
+            RankAxis::Importance => r.importance = value,
+            RankAxis::Urgency => r.urgency = value,
+            RankAxis::Rating => r.rating = value,
+        }
+        self.ranks.put(&k, &r)?;
+        self.touch_page(page);
+        self.bump_epoch()
+    }
+
+    /// One page's numbers `(importance, urgency, rating)`, zero when unset.
+    pub fn rank_of(&self, page: u64) -> StoreResult<(u8, u8, u8)> {
+        Ok(self
+            .ranks
+            .get_row(&RankKey { page })?
+            .map(|r| (r.importance, r.urgency, r.rating))
+            .unwrap_or((0, 0, 0)))
+    }
+
+    /// Every page's numbers, keyed by page id — one pass for a whole list.
+    pub fn ranks(&self) -> StoreResult<std::collections::HashMap<u64, (u8, u8, u8)>> {
+        let mut out = std::collections::HashMap::new();
+        for k in all_keys(&self.ranks)? {
+            if let Some(r) = self.ranks.get_row(&k)? {
+                out.insert(k.page, (r.importance, r.urgency, r.rating));
+            }
+        }
+        Ok(out)
     }
 
     /// Rows addressed by bare tag name (the `/tags` API semantics). The row

@@ -115,6 +115,14 @@ pub struct PageInfo {
     pub hits: u32,
     #[serde(default)]
     pub hit_at: u64,
+    /// The page's own numbers (1..=5, 0 = unset). Fields, not tags: no ☆
+    /// ladder to look up, and setting one moves nothing in the tag graph.
+    #[serde(default)]
+    pub importance: u8,
+    #[serde(default)]
+    pub urgency: u8,
+    #[serde(default)]
+    pub rating: u8,
     #[serde(default)]
     pub closed: bool,
     /// the instance's profile — the panel shows every context at once, so

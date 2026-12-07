@@ -1643,9 +1643,16 @@ fn dev_switch_writes_the_slot_and_the_live_seam_flag() {
 fn tag_seed_is_idempotent_and_bumps_only_on_change() {
     let mut h = Harness::new();
     seeded(&mut h); // situation+work already exist: seed fills the rest
-    // 5 remaining roots + 3 sit leaves + 15 stars + 4 state kids = 27
+    // 2 remaining roots (state, topic) + 3 situation leaves + 4 state kids = 9.
+    // importance/urgency/rating are page FIELDS (ns 11) now: no ☆ tag ladders.
     let r = h.verb("/tag_seed", json!({})).unwrap();
-    assert_eq!(r["seeded"], 27);
+    assert_eq!(r["seeded"], 9);
+    assert!(
+        h.store.tag_by_name("importance").unwrap().is_empty()
+            && h.store.tag_by_name("urgency").unwrap().is_empty()
+            && h.store.tag_by_name("quality").unwrap().is_empty(),
+        "the three axes are not tags any more"
+    );
     assert!(h.store.epoch().unwrap() > 0);
     let e_before = h.store.epoch().unwrap();
     h.rt.take_calls();
@@ -2432,4 +2439,43 @@ fn tag_crud_verbs_create_rename_move_and_delete() {
     assert!(h.store.tag_by_name("work").unwrap().is_empty());
     assert!(h.store.tag_by_name("private").unwrap().is_empty());
     assert_eq!(h.store.tag_by_name("situation").unwrap().len(), 1);
+}
+
+#[test]
+fn set_rank_writes_page_fields_and_leaves_tags_alone() {
+    let mut h = Harness::new();
+    seeded(&mut h);
+    h.verb("/set_rank", json!({"page_id": 1, "axis": "importance", "value": 4}))
+        .unwrap();
+    h.verb("/set_rank", json!({"page_id": 1, "axis": "rating", "value": 2}))
+        .unwrap();
+    assert_eq!(h.store.rank_of(1).unwrap(), (4, 0, 2));
+
+    // the page row carries the numbers, and the tag set did not move
+    let rows = h.verb("/ctx_pages", json!({"ctx": "work"})).unwrap();
+    let row = rows["pages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == 1)
+        .cloned()
+        .expect("page 1 is live in the harness");
+    assert_eq!(row["importance"], 4);
+    assert_eq!(row["urgency"], 0);
+    assert_eq!(row["rating"], 2);
+    assert!(
+        row["tag_ids"].as_array().unwrap().is_empty(),
+        "a rank is not a tag"
+    );
+
+    // out of range clamps, 0 clears, an unknown axis is refused
+    h.verb("/set_rank", json!({"page_id": 1, "axis": "urgency", "value": 9}))
+        .unwrap();
+    assert_eq!(h.store.rank_of(1).unwrap(), (4, 5, 2));
+    h.verb("/set_rank", json!({"page_id": 1, "axis": "urgency", "value": 0}))
+        .unwrap();
+    assert_eq!(h.store.rank_of(1).unwrap(), (4, 0, 2));
+    assert!(h
+        .verb("/set_rank", json!({"page_id": 1, "axis": "mood", "value": 3}))
+        .is_err());
 }
