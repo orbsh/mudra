@@ -196,6 +196,23 @@ pub fn App() -> impl IntoView {
     let (filters, set_filters) = signal(Arc::new(ui.filters()));
     let (collapsed, set_collapsed) = signal(Arc::new(ui.collapsed()));
     let (menu, set_menu) = signal(None::<Menu>);
+    // Escape closes the popup. A click on the background already dismisses it
+    // (the panel's root handler); the keyboard has no background to click, and
+    // a menu you cannot cancel without moving the pointer is a trap.
+    {
+        let set_menu = set_menu;
+        let esc = Closure::<dyn Fn(web_sys::KeyboardEvent)>::new(
+            move |e: web_sys::KeyboardEvent| {
+                if e.key() == "Escape" {
+                    set_menu.set(None);
+                }
+            },
+        );
+        if let Some(win) = web_sys::window() {
+            let _ = win.add_event_listener_with_callback("keydown", esc.as_ref().unchecked_ref());
+        }
+        esc.forget(); // one page, one listener
+    }
     let (shot, set_shot) = signal(None::<(f64, f64, String)>);
     let (thumbnails, set_thumbnails) = signal(false);
     // one nesting level of the page tree, em (config.kdl ui.indent)
@@ -509,9 +526,14 @@ pub fn App() -> impl IntoView {
         let (roots, set_menu, set_tags) = (roots, set_menu, Arc::clone(&set_tags));
         Arc::new(move |page_id: u64, cur: Vec<u32>, x: f64, y: f64| {
             let forest = roots.get();
+            // every plain root is offered, including one with no children: the
+            // drill assigns a pick that has nowhere deeper to go, so filtering
+            // `!r.children.is_empty()` here only made leaf roots (a `topic`
+            // standing alone) impossible to assign at all. Rank roots stay out:
+            // they are the axis row, not tags.
             let items: Vec<(u32, String)> = forest
                 .iter()
-                .filter(|r| plain_tag(r) && !r.children.is_empty())
+                .filter(|r| plain_tag(r))
                 .map(|r| (r.id, r.name.clone()))
                 .collect();
             if items.is_empty() {
