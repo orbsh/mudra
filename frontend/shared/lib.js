@@ -394,9 +394,13 @@ const MudraBar = {
   // pressed on an empty input (layer-up semantics). onPick also gets a 4th argument, reason:
   // "enter" when Enter committed the line, "cancel" when Esc dismissed it — hosts that treat
   // "no candidate" as "use the typed text" must not fire that on Esc.
+  // onPick may return `true` to keep the panel open (a drill-down level replaces the list
+  // instead of closing it); anything else lets the pick close the panel. onClose(api) fires
+  // once when the panel actually goes away, whichever way it went — the host owns the mode
+  // it set on open, and a picker that leaves the keyboard in "command" kills every key.
   // Tab moves the selection (wrapping, Shift+Tab backwards) and never edits the line: the
   // line is what the user typed, the highlight is what Enter will take.
-  async openCommand(onInput, onPick, onBackspace) {
+  async openCommand(onInput, onPick, onBackspace, onClose) {
     if (!this.el) await this.mount();
     const cfg = await MudraConfig.all();
 
@@ -506,6 +510,7 @@ const MudraBar = {
       document.getElementById("mudra-cmd-scrollbar-style")?.remove();
       if (this.bar) this.bar.style.visibility = "";
       this._paint(); // colors come from the stored state's mode again
+      if (onClose) onClose(api);
     };
 
     const api = {
@@ -529,7 +534,7 @@ const MudraBar = {
     };
 
     field.el.addEventListener("input", () => { sel = 0; onInput(field.value(), api); });
-    field.el.addEventListener("keydown", (e) => {
+    field.el.addEventListener("keydown", async (e) => {
       e.stopPropagation();
       if (e.key === "Escape") { e.preventDefault(); close(); onPick(null, field.value(), api, "cancel"); }
       else if (e.key === "ArrowDown") { e.preventDefault(); sel = Math.min(sel + 1, items.length - 1); renderList(); }
@@ -551,7 +556,13 @@ const MudraBar = {
         // Layer-up hook: only fires on an empty line, so normal text editing is unaffected
         e.preventDefault(); onBackspace(api);
       }
-      else if (e.key === "Enter") { e.preventDefault(); close(); onPick(items[sel] || null, field.value(), api, "enter"); }
+      else if (e.key === "Enter") {
+        e.preventDefault();
+        // The host decides whether the panel outlives the pick: a drill level
+        // swaps the list in place, a completed pick closes it.
+        const keep = await onPick(items[sel] || null, field.value(), api, "enter");
+        if (!keep) close();
+      }
     });
     return api;
   },

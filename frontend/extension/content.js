@@ -1487,11 +1487,13 @@
     api.setItems(tagLayerCache.filter((it) => !s || it.label.toLowerCase().includes(s)));
   };
   let tagLayerCache = [];
-  async function tagToggle(cand) {
-    cmdApi = null; await setMode("normal");
+  // Assigning is a write, not a mode change: the panel is still on screen, and
+  // `MudraBar.render` refuses to paint while the command input exists, so the
+  // outcome is handed back and flashed by the onClose hook once it is gone.
+  async function tagAssign(cand) {
     const r = await send({ type: "tag", url: pageUrl(), tag: cand.value });
-    await flashBar(r.action ? `${cand.label} ${r.action}` : (r.err || "tag failed"));
     await syncStatus();
+    return r.action ? `${cand.label} ${r.action}` : (r.err || "tag failed");
   }
   async function tagDrill(cand, api) {
     const kids = await send({ type: "tags", parent: cand.value });
@@ -1509,26 +1511,46 @@
       return flashBar("no tags");
     }
     api.setItems(tagLayerCache);
-    // no path prefix in the input: rows already show full paths, and an empty input
-    // is what enables the Backspace layer-up hook
+    // A new level is a new question: the line that filtered the level above is
+    // not a filter for this one, and an empty line is what enables the
+    // Backspace layer-up hook. (Rows carry full paths, so nothing prefixes it.)
+    api.setValue("");
   }
   async function showTagPrompt() {
     tagStack = [];
     setMode("command");
+    // The panel closes on a leaf pick, on Esc, or when there was nothing to
+    // offer; every one of those has to hand the keyboard back. A prompt that
+    // leaves the mode at "command" swallows every key on the page, which is
+    // what "the extension stopped working" looked like.
+    let afterClose = "";
     cmdApi = await MudraBar.openCommand(
       tagFilter,
-      // Enter: drill into a branch, toggle a leaf. (Tab used to drill; it now
+      // Enter: drill into a branch, assign a leaf. (Tab used to drill; it now
       // moves the selection like everywhere else, so "choose" carries it.)
+      // Returning true keeps the panel open for the next level.
       async (cand, _raw, api) => {
-        if (!cand) return;
-        if (await tagDrill(cand, api)) return;
-        await tagToggle(cand);
+        if (!cand) return false;
+        if (await tagDrill(cand, api)) return true;
+        afterClose = await tagAssign(cand);
+        return false;
       },
       // Backspace on empty input: back up one layer
       async (_api) => {
         if (!tagStack.length) return;
         tagStack.pop();
         await tagRender();
+      },
+      // whatever closed it, the page gets its keys back — and the outcome of a
+      // pick is said now, when the bar can paint again
+      async () => {
+        cmdApi = null;
+        await setMode("normal");
+        if (afterClose) {
+          const msg = afterClose;
+          afterClose = "";
+          await flashBar(msg);
+        }
       }
     );
     await tagRender();
