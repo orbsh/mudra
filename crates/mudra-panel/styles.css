@@ -87,8 +87,13 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 
 /* ---- page nodes: one container per page, kids nested in `.kids` ---- */
 .node { display: flex; flex-direction: column; }
-.ncard { padding: 2px 10px; }
+.ncard { padding: 2px 10px; cursor: pointer; }
 .ncard:hover { background: var(--panel); }
+/* The page this console last activated. A click has to leave a mark: the row is
+   what you pressed, and the browser window it raised may be on another
+   workspace, so the list is the only place the press can show. */
+.node.on > .ncard { background: var(--chip); box-shadow: inset 2px 0 0 var(--on); border-radius: 6px; }
+.node.on .link { color: var(--fg, #3c3836); font-weight: 600; }
 .kids { padding-left: var(--indent); }
 .row1 { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .tw { background: none; border: none; color: var(--muted); width: 16px; text-align: center; cursor: pointer; font-size: 11px; padding: 0; flex-shrink: 0; }

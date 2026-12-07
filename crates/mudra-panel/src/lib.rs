@@ -150,6 +150,9 @@ struct Menu {
 #[derive(Clone)]
 struct RowCtx {
     collapsed: WriteSignal<Arc<Vec<u64>>>,
+    /// The page this console last activated (a click on its row): the only
+    /// "current page" mark the list has, and the feedback a click makes.
+    active: RwSignal<Option<u64>>,
     ui: crate::uistate::UiState,
     axes: ReadSignal<Axes>,
     by_id: ReadSignal<IdMap>,
@@ -565,8 +568,10 @@ pub fn App() -> impl IntoView {
         })
     };
 
+    let active = RwSignal::new(None::<u64>);
     let cx = RowCtx {
         collapsed: set_collapsed,
+        active,
         ui: ui.clone(),
         axes,
         by_id,
@@ -833,7 +838,20 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
     let page_id = p.id;
     let cur_tags = std::sync::Arc::new(p.tag_ids.clone());
     let page = (*p).clone();
-    let node_cls = if closed { "node closed" } else { "node" };
+    // the row wears `on` once the console has activated it; `closed` dims it,
+    // and both can be true (a closed row is still the one you clicked)
+    let active = cx.active;
+    let node_cls = move || {
+        let mut s = String::from("node");
+        if closed {
+            s.push_str(" closed");
+        }
+        if active.get() == Some(page_id) {
+            s.push_str(" on");
+        }
+        s
+    };
+
 
     // one glyph for the row's state: ⨯ closes the live window, and the same
     // slot becomes 🗑 once the row is closed — that click is the only delete
@@ -886,14 +904,22 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
     let shot_sig = cx.shot;
     let url = p.url.clone();
     let open_path = if closed { "/reopen" } else { "/focus_page" };
+    // The row's action, shared by the title link and the row itself: a child
+    // row is indented, so the gap beside a title is exactly where a click
+    // lands, and nothing in it used to answer. Focus a live page, reopen a
+    // closed one — then mark the row as the active one.
+    let act = move || {
+        spawn_local(async move {
+            let _ = http::verb(open_path, serde_json::json!({"page_id": page_id})).await;
+            active.set(Some(page_id));
+        });
+    };
     let link = view! {
         <a class="link" href=url
             on:click={move |e: leptos::ev::MouseEvent| {
                 e.prevent_default();
-                let body = serde_json::json!({"page_id": page_id});
-                spawn_local(async move {
-                    let _ = http::verb(open_path, body).await;
-                });
+                e.stop_propagation(); // the row's own handler does the rest
+                act();
             }}
             on:mousemove={move |e: leptos::ev::MouseEvent| {
                 if !thumbs.get_untracked() {
@@ -1068,7 +1094,18 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
     // number multiplied by a hardcoded pixel step.
     view! {
         <div class=node_cls>
-                <div class="ncard">
+                <div class="ncard"
+                    on:click={move |e: leptos::ev::MouseEvent| {
+                        // the row is the page's click target; its controls
+                        // (twisty, state glyph, tag chips, rank pips) are not
+                        if let Some(t) = e.target()
+                            && let Some(el) = t.dyn_ref::<leptos::web_sys::Element>()
+                            && el.closest("button, .tags, .axis, .menu").ok().flatten().is_some()
+                        {
+                            return;
+                        }
+                        act();
+                    }}>
                 // the page's tags live on the link's own line: a page is one
                 // line (its `＋` under the title read as a second page)
                 <div class="row1">{twbtn}{state}{link}{meta}{row2}</div>
