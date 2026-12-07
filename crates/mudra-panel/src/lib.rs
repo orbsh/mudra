@@ -150,6 +150,10 @@ struct Menu {
 #[derive(Clone)]
 struct RowCtx {
     collapsed: WriteSignal<Arc<Vec<u64>>>,
+    /// The whole page tree, read (not captured) by every row: a delta may move
+    /// a deep child while its ancestors stay untouched, and a captured `kids`
+    /// list would leave that child showing the state it had at build time.
+    tree: ReadSignal<Vec<Node>>,
     /// The page this console last activated (a click on its row): the only
     /// "current page" mark the list has, and the feedback a click makes.
     active: RwSignal<Option<u64>>,
@@ -571,6 +575,7 @@ pub fn App() -> impl IntoView {
     let active = RwSignal::new(None::<u64>);
     let cx = RowCtx {
         collapsed: set_collapsed,
+        tree,
         active,
         ui: ui.clone(),
         axes,
@@ -910,8 +915,13 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
     // closed one — then mark the row as the active one.
     let act = move || {
         spawn_local(async move {
-            let _ = http::verb(open_path, serde_json::json!({"page_id": page_id})).await;
-            active.set(Some(page_id));
+            // only a press that landed may light the row: `/reopen` can refuse
+            // (the page is gone, its instance is down) and a row painted active
+            // while nothing opened is a lie the reader cannot undo
+            match http::verb(open_path, serde_json::json!({"page_id": page_id})).await {
+                Ok(_) => active.set(Some(page_id)),
+                Err(_) => active.set(None),
+            }
         });
     };
     let link = view! {
@@ -1099,7 +1109,27 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
         </div>
     };
 
-    let kids = nd.kids.clone();
+    // Children are read from the live tree, never captured: a delta can move a
+    // deep child while its ancestors stay untouched, and a captured list would
+    // keep showing the child's state from build time (a reopened child row kept
+    // its bin icon and its grey title for ever).
+    let kids = {
+        let tree = cx.tree;
+        move || -> Vec<Node> {
+            fn find(nodes: &[Node], id: u64) -> Option<Vec<Node>> {
+                for n in nodes {
+                    if n.p.id == id {
+                        return Some(n.kids.clone());
+                    }
+                    if let Some(k) = find(&n.kids, id) {
+                        return Some(k);
+                    }
+                }
+                None
+            }
+            find(&tree.get(), page_id).unwrap_or_default()
+        }
+    };
     // One container per page, children nested inside it: a page's kids sit in
     // their own `.kids` block, so the indent is the nesting itself (each level
     // adds one `--indent`, config.kdl `ui.indent`, em) instead of a level
@@ -1124,7 +1154,7 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
             </div>
             <div class="kids">
                 <For
-                    each=move || kids.clone()
+                    each=kids
                     // The key carries the activation record as well: the delta
                     // patches a row in place (same Arc, same pointer), so a
                     // pointer-only key left the printed count frozen at the

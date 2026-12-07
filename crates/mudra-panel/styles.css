@@ -115,9 +115,9 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 
 /* The row you pressed reads as active by colour alone — the page's own blue,
    not an extra highlight: no bar, no background, nothing that competes with the
-   list. It is stated last so it also lights a row that is still closed while
-   its reopen lands. */
-.node.on > .ncard .link { color: var(--sel); }
+   list. `:not(.closed)` is the whole point: a closed page stays muted even when
+   it is the row you pressed, or a dead row would wear a live row's colour. */
+.node.on:not(.closed) > .ncard .link { color: var(--sel); }
 /* tags stay on the link's line; more capsules than fit scroll sideways */
 .tags { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .tags::-webkit-scrollbar { display: none; }
