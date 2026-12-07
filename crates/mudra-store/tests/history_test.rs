@@ -113,7 +113,8 @@ fn the_corpus_sees_a_write_that_lands_after_it_was_built() {
     assert_eq!(hits[0].url, "https://b.test/two");
 
     // and a bump of an existing row updates the resident copy (title + visits)
-    s.history_bump("https://a.test/one", "One New", 300).unwrap();
+    s.history_bump("https://a.test/one", "One New", 300)
+        .unwrap();
     let hits = s.history_search("one new", 10).unwrap();
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].title, "One New");
@@ -159,7 +160,8 @@ fn the_empty_query_is_recency_not_visits() {
     for _ in 0..9 {
         s.history_bump("https://often.test/", "Often", 100).unwrap();
     }
-    s.history_bump("https://latest.test/", "Latest", 900).unwrap();
+    s.history_bump("https://latest.test/", "Latest", 900)
+        .unwrap();
     let hits = s.history_search("", 10).unwrap();
     assert_eq!(hits[0].url, "https://latest.test/");
     assert_eq!(hits[1].url, "https://often.test/");

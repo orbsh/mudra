@@ -421,14 +421,27 @@ mod tests {
         assert_eq!(snap.windows_of(4242).count(), 2);
         // both windows are titled the same (the shape every Web app produces):
         // the url, normalised into the app id, is what tells them apart
-        assert_eq!(snap.page_window(4242, "Example Domain", "https://example.net/").unwrap().id, 8);
-        assert_eq!(snap.page_window(4242, "Example Domain", "https://example.com/").unwrap().id, 7);
+        assert_eq!(
+            snap.page_window(4242, "Example Domain", "https://example.net/")
+                .unwrap()
+                .id,
+            8
+        );
+        assert_eq!(
+            snap.page_window(4242, "Example Domain", "https://example.com/")
+                .unwrap()
+                .id,
+            7
+        );
         // no url match, one title on both: the first is the answer (the caller
         // had nothing more specific to say)
         assert_eq!(snap.page_window(4242, "Example Domain", "").unwrap().id, 7);
         // nothing matched and the browser has two windows: no raise, rather than
         // the wrong one (this used to answer `first` and move another window)
-        assert!(snap.page_window(4242, "Nope", "https://other.test/x").is_none());
+        assert!(
+            snap.page_window(4242, "Nope", "https://other.test/x")
+                .is_none()
+        );
         // one window: it is the page by elimination
         assert_eq!(snap.page_window(99, "Nope", "").unwrap().id, 9);
         // a window without tile_size has no width rather than width 0
@@ -444,27 +457,44 @@ mod tests {
         let snap = WmSnapshot {
             windows: vec![
                 WmWindow {
-                    id: 1, pid: 7, title: "Article A".into(),
+                    id: 1,
+                    pid: 7,
+                    title: "Article A".into(),
                     app_id: "chrome-mp.weixin.qq.com__s_AAAAAAAA-Default".into(),
-                    workspace: None, focused: false, width: None,
+                    workspace: None,
+                    focused: false,
+                    width: None,
                 },
                 WmWindow {
-                    id: 2, pid: 7, title: "Article B".into(),
+                    id: 2,
+                    pid: 7,
+                    title: "Article B".into(),
                     app_id: "chrome-mp.weixin.qq.com__s_BBBBBBBB-Default".into(),
-                    workspace: None, focused: true, width: None,
+                    workspace: None,
+                    focused: true,
+                    width: None,
                 },
             ],
             workspaces: Vec::new(),
             output_width: 1000.0,
         };
-        let b = snap.page_window(7, "Article B", "https://mp.weixin.qq.com/s/BBBBBBBB").unwrap();
+        let b = snap
+            .page_window(7, "Article B", "https://mp.weixin.qq.com/s/BBBBBBBB")
+            .unwrap();
         assert_eq!(b.id, 2);
-        let a = snap.page_window(7, "Article A", "https://mp.weixin.qq.com/s/AAAAAAAA").unwrap();
+        let a = snap
+            .page_window(7, "Article A", "https://mp.weixin.qq.com/s/AAAAAAAA")
+            .unwrap();
         assert_eq!(a.id, 1);
         // a page the reader navigated away from: the app id still names where it
         // was launched, so the title is what is left
-        let moved = snap.page_window(7, "Article B", "https://mp.weixin.qq.com/s/ZZZZZZZZ").unwrap();
-        assert_eq!(moved.id, 2, "title picks the window the url no longer names");
+        let moved = snap
+            .page_window(7, "Article B", "https://mp.weixin.qq.com/s/ZZZZZZZZ")
+            .unwrap();
+        assert_eq!(
+            moved.id, 2,
+            "title picks the window the url no longer names"
+        );
     }
 
     #[test]

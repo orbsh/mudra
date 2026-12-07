@@ -12,7 +12,13 @@
 //! whole session: `Stdin::lock` is a non-reentrant mutex, so a second
 //! `stdin().lock()` inside the loop would deadlock against the loop's own
 //! lock (this cost the first live run its reply).
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unwrap_in_result, clippy::panic_in_result_fn)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unwrap_in_result,
+    clippy::panic_in_result_fn
+)]
 
 use std::io::{BufRead, Write};
 
@@ -22,10 +28,7 @@ fn main() {
     // under the WORKSPACE target/ (gitignored), not the crate dir — a
     // crate-local target/ would not be ignored and its artifacts would
     // pollute `git status`.
-    let dir = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../target/induction-live"
-    );
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/induction-live");
     std::fs::create_dir_all(dir).ok();
     let seen_path = format!("{dir}/seen.json");
     let out_path = format!("{dir}/out.json");
@@ -49,7 +52,9 @@ fn main() {
             Ok(0) | Err(_) => break, // EOF or read error: done
             Ok(_) => {}
         }
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(line.trim()) else { continue };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line.trim()) else {
+            continue;
+        };
         if v["kind"] != "call" {
             continue;
         }

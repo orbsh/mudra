@@ -2,12 +2,18 @@
 //! a raw HTTP mock for `/json*` helpers and a tungstenite mock for the
 //! browser-level ws, exercising the single-reader routing contract.
 //! Run: `cargo test -p mudrad --test cdp_test`.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unwrap_in_result, clippy::panic_in_result_fn)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unwrap_in_result,
+    clippy::panic_in_result_fn
+)]
 
+use futures_util::{SinkExt, StreamExt};
 use mudrad::cdp::*;
 use mudrad::watch::connect_ready;
-use futures_util::{SinkExt, StreamExt};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::net::SocketAddr;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -48,13 +54,19 @@ async fn start_ws_mock(prelude: Vec<Value>) -> (SocketAddr, tokio::task::JoinHan
         while let Ok((sock, _)) = listener.accept().await {
             let prelude = prelude.clone();
             tokio::spawn(async move {
-                let Ok(mut ws) = tokio_tungstenite::accept_async(sock).await else { return };
+                let Ok(mut ws) = tokio_tungstenite::accept_async(sock).await else {
+                    return;
+                };
                 for p in prelude {
                     let _ = ws.send(Message::Text(p.to_string().into())).await;
                 }
                 while let Some(Ok(Message::Text(t))) = ws.next().await {
-                    let Ok(v) = serde_json::from_str::<Value>(&t) else { continue };
-                    let Some(id) = v.get("id").and_then(Value::as_u64) else { continue };
+                    let Ok(v) = serde_json::from_str::<Value>(&t) else {
+                        continue;
+                    };
+                    let Some(id) = v.get("id").and_then(Value::as_u64) else {
+                        continue;
+                    };
                     if v.get("method").and_then(Value::as_str) == Some("Never.answer") {
                         continue; // silence on purpose: the timeout contract
                     }
@@ -77,7 +89,9 @@ async fn prelude_events_never_satisfy_a_command_waiter() {
     // Contract (the probe lesson): events sharing the socket with
     // responses must land on the event stream, not in a call's waiter —
     // even when the event arrives BEFORE the response is awaited.
-    let prelude = vec![json!({"method": "Target.targetCreated", "params": {"targetInfo": {"targetId": "T1"}}})];
+    let prelude = vec![
+        json!({"method": "Target.targetCreated", "params": {"targetInfo": {"targetId": "T1"}}}),
+    ];
     let (addr, _task) = start_ws_mock(prelude).await;
     let conn = CdpConn::connect(&format!("ws://{addr}/devtools/browser/mock"))
         .await
@@ -132,20 +146,26 @@ async fn unanswered_command_times_out_without_poisoning_the_connection() {
     // Contract: a timed-out waiter is unregistered; a LATE response with
     // the same id must be dropped by the router, never mistaken for an
     // event, and later calls still work.
-    let (addr, _task) =
-        start_ws_mock_with_late_answer().await;
+    let (addr, _task) = start_ws_mock_with_late_answer().await;
     let conn = CdpConn::connect(&format!("ws://{addr}/devtools/browser/mock"))
         .await
         .expect("connect");
 
     let err = conn
-        .call_with_timeout("Never.answer", json!({}), std::time::Duration::from_millis(100))
+        .call_with_timeout(
+            "Never.answer",
+            json!({}),
+            std::time::Duration::from_millis(100),
+        )
         .await
         .expect_err("no reply = timeout");
     assert!(err.to_string().contains("timed out"), "{err}");
 
     // the mock answers the next command normally
-    let ok = conn.call("After.timeout", json!({"x": 1})).await.expect("alive after timeout");
+    let ok = conn
+        .call("After.timeout", json!({"x": 1}))
+        .await
+        .expect("alive after timeout");
     assert_eq!(ok["echo"]["x"], 1);
 }
 
@@ -157,10 +177,16 @@ async fn start_ws_mock_with_late_answer() -> (SocketAddr, tokio::task::JoinHandl
     let task = tokio::spawn(async move {
         while let Ok((sock, _)) = listener.accept().await {
             tokio::spawn(async move {
-                let Ok(mut ws) = tokio_tungstenite::accept_async(sock).await else { return };
+                let Ok(mut ws) = tokio_tungstenite::accept_async(sock).await else {
+                    return;
+                };
                 while let Some(Ok(Message::Text(t))) = ws.next().await {
-                    let Ok(v) = serde_json::from_str::<Value>(&t) else { continue };
-                    let Some(id) = v.get("id").and_then(Value::as_u64) else { continue };
+                    let Ok(v) = serde_json::from_str::<Value>(&t) else {
+                        continue;
+                    };
+                    let Some(id) = v.get("id").and_then(Value::as_u64) else {
+                        continue;
+                    };
                     if v.get("method").and_then(Value::as_str) == Some("Never.answer") {
                         // answer late — after the client's waiter expired
                         let late = json!({"id": id, "result": {"late": true}});
@@ -192,7 +218,9 @@ async fn start_keepalive_http_mock(http_body: Value) -> (SocketAddr, tokio::task
     let addr = listener.local_addr().unwrap();
     let task = tokio::spawn(async move {
         loop {
-            let Ok((mut sock, _)) = listener.accept().await else { return };
+            let Ok((mut sock, _)) = listener.accept().await else {
+                return;
+            };
             let mut buf = vec![0u8; 4096];
             let _ = sock.read(&mut buf).await;
             let body = http_body.to_string();
@@ -225,10 +253,13 @@ async fn http_helpers_finish_on_content_length_without_eof() {
 
     let list = json!([{"id": "T1", "type": "page", "url": "u", "title": "t"}]);
     let (addr2, _t2) = start_keepalive_http_mock(list).await;
-    let rows = tokio::time::timeout(std::time::Duration::from_secs(3), list_targets(addr2.port()))
-        .await
-        .expect("must not hang")
-        .expect("list parses");
+    let rows = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        list_targets(addr2.port()),
+    )
+    .await
+    .expect("must not hang")
+    .expect("list parses");
     assert_eq!(rows[0]["id"], "T1");
 }
 
@@ -275,8 +306,14 @@ async fn connect_ready_gives_up_when_an_attempt_hangs() {
     });
     let start = std::time::Instant::now();
     let got = connect_ready(addr.port(), 2, std::time::Duration::from_millis(50)).await;
-    assert!(got.is_none(), "hung attempts must exhaust the budget, not park");
-    assert!(start.elapsed() < std::time::Duration::from_secs(5), "bounded by the retry budget");
+    assert!(
+        got.is_none(),
+        "hung attempts must exhaust the budget, not park"
+    );
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(5),
+        "bounded by the retry budget"
+    );
 }
 
 #[tokio::test]
@@ -291,7 +328,10 @@ async fn browser_ws_reads_the_debugger_url_from_json_version() {
     // a list-shaped answer to /json/version is a clean error, not a panic
     let (addr2, _t2) = start_http_mock(json!([])).await;
     let err = browser_ws(addr2.port()).await.unwrap_err();
-    assert!(err.to_string().contains("lacks webSocketDebuggerUrl"), "{err}");
+    assert!(
+        err.to_string().contains("lacks webSocketDebuggerUrl"),
+        "{err}"
+    );
 }
 
 #[tokio::test]
@@ -328,13 +368,17 @@ async fn wait_closed_fires_when_the_peer_drops_the_socket() {
     tokio::spawn(async move {
         while let Ok((sock, _)) = listener.accept().await {
             tokio::spawn(async move {
-                let Ok(ws) = tokio_tungstenite::accept_async(sock).await else { return };
+                let Ok(ws) = tokio_tungstenite::accept_async(sock).await else {
+                    return;
+                };
                 // drop the stream right away: the peer hangs up
                 drop(ws);
             });
         }
     });
-    let conn = CdpConn::connect(&format!("ws://{addr}/")).await.expect("connect");
+    let conn = CdpConn::connect(&format!("ws://{addr}/"))
+        .await
+        .expect("connect");
     // wait_closed must resolve (permit stored by the exiting reader)
     tokio::time::timeout(std::time::Duration::from_secs(5), conn.wait_closed())
         .await

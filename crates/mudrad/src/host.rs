@@ -51,9 +51,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 
-use induction_host::{
-    HostOps, InvokeCall, OpsFuture, Process, Routed, Spec, spawn, route_line,
-};
+use induction_host::{HostOps, InvokeCall, OpsFuture, Process, Routed, Spec, route_line, spawn};
 use induction_protocol::{CallFrame, GuestFrame, parse_guest_line};
 
 use crate::daemon::Daemon;
@@ -147,7 +145,11 @@ pub struct Handle {
 impl Handle {
     /// Build a handle for a session (used by `session` and by tests).
     pub fn new(name: impl Into<String>, events: Vec<String>, tx: mpsc::Sender<HotCall>) -> Self {
-        Self { name: name.into(), events, tx }
+        Self {
+            name: name.into(),
+            events,
+            tx,
+        }
     }
 
     fn declares(&self, event: &str) -> bool {
@@ -179,7 +181,13 @@ pub struct Decl {
 impl Decl {
     /// A declaration with defaults — what a bare `name "path"` means.
     pub fn new(name: impl Into<String>, cmd: impl Into<String>) -> Self {
-        Self { name: name.into(), cmd: cmd.into(), resident: false, idle_ttl: None, base: None }
+        Self {
+            name: name.into(),
+            cmd: cmd.into(),
+            resident: false,
+            idle_ttl: None,
+            base: None,
+        }
     }
 
     /// Decode one `config["extensions"]` entry: a bare string is the command, a
@@ -191,7 +199,10 @@ impl Decl {
                 name: name.to_string(),
                 cmd: m.get("cmd").and_then(Value::as_str)?.to_string(),
                 resident: m.get("resident").and_then(Value::as_bool).unwrap_or(false),
-                idle_ttl: m.get("idle_ttl").and_then(Value::as_u64).map(Duration::from_secs),
+                idle_ttl: m
+                    .get("idle_ttl")
+                    .and_then(Value::as_u64)
+                    .map(Duration::from_secs),
                 base: None,
             }),
             _ => None,
@@ -260,14 +271,20 @@ impl Registry {
     /// Register one live session, replacing a same-name predecessor (one
     /// session per name: the supervisor respawns, it does not duplicate).
     pub fn register(&self, h: Handle) {
-        let mut v = self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut v = self
+            .sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         v.retain(|s| s.name != h.name);
         v.push(h);
     }
 
     /// A session ended: drop its handle so the gate stops dispatching to it.
     pub fn unregister(&self, name: &str) {
-        let mut v = self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut v = self
+            .sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         v.retain(|s| s.name != name);
     }
 
@@ -284,7 +301,10 @@ impl Registry {
     /// Record the config declarations (boot, or a test). They outlive their
     /// sessions: the demand path re-reads them for every cold start.
     pub fn set_decls(&self, decls: Vec<Decl>) {
-        *self.decls.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = decls;
+        *self
+            .decls
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = decls;
     }
 
     fn decl(&self, name: &str) -> Option<Decl> {
@@ -374,7 +394,10 @@ impl Registry {
         }
         // only event-row ids can be answered late (Hot ids are the host's own and
         // always have a waiter); the cap keeps a chatty guest from growing this
-        let mut late = self.late.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut late = self
+            .late
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if id < HOT_ID_BASE {
             if late.len() >= 64 {
                 late.clear();
@@ -398,7 +421,10 @@ pub enum Answer {
 /// unparsable answer all mean `Allow` — fail-open, navigation UX wins.
 pub async fn before_navigate(reg: &Registry, url: &str, ctx: &str) -> (Verdict, Option<String>) {
     for h in reg.declaring(BEFORE_NAVIGATE) {
-        let id = HOT_ID_BASE + reg.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let id = HOT_ID_BASE
+            + reg
+                .next_id
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let frame = CallFrame::call(id, BEFORE_NAVIGATE, json!({ "url": url, "ctx": ctx }));
         let (tx, rx) = oneshot::channel();
         if h.tx.try_send(HotCall { frame, reply: tx }).is_err() {
@@ -471,7 +497,11 @@ pub async fn intercept(d: &Arc<Daemon>, path: &str, req: Value) -> (Value, Optio
 pub fn event_row_frame(id: u64, kind: &str, args: &str, at: u64) -> CallFrame {
     let parsed: Value =
         serde_json::from_str(args).unwrap_or_else(|_| Value::String(args.to_string()));
-    CallFrame::call(id, kind, json!({ "event_id": id, "at": at, "snapshot": parsed }))
+    CallFrame::call(
+        id,
+        kind,
+        json!({ "event_id": id, "at": at, "snapshot": parsed }),
+    )
 }
 
 /// §5: effects execute in mudra. The invoke arm routes through the daemon's
@@ -732,7 +762,9 @@ fn load_decls(d: &Arc<Daemon>) -> Vec<Decl> {
     let local = crate::config::local_config_path().unwrap_or_default();
     let mut decls: Vec<Decl> = Vec::new();
     for path in [&d.config_default, &user, &local] {
-        let Ok(text) = std::fs::read_to_string(path) else { continue };
+        let Ok(text) = std::fs::read_to_string(path) else {
+            continue;
+        };
         let cfg = match crate::config::parse(&text) {
             Ok(cfg) => cfg,
             Err(e) => {
@@ -740,7 +772,9 @@ fn load_decls(d: &Arc<Daemon>) -> Vec<Decl> {
                 continue;
             }
         };
-        let Some(entries) = cfg["extensions"].as_object() else { continue };
+        let Some(entries) = cfg["extensions"].as_object() else {
+            continue;
+        };
         for (name, value) in entries {
             let Some(mut decl) = Decl::from_value(name, value) else {
                 eprintln!("[host] {name}: needs a `cmd` (string, or `cmd` in a block)");
@@ -764,7 +798,9 @@ pub async fn ensure(d: &Arc<Daemon>, name: &str) -> bool {
     if d.host.is_live(name) {
         return true;
     }
-    let Some(decl) = d.host.decl(name) else { return false };
+    let Some(decl) = d.host.decl(name) else {
+        return false;
+    };
     if d.host.claim_spawn(name) {
         let d2 = std::sync::Arc::clone(d);
         let spawned = decl.clone();

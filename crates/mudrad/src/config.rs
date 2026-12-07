@@ -41,7 +41,14 @@ const GROUP_TABLES: &[(&str, &[(&str, &str)])] = &[
             ("opacity", "statusOpacity"),
         ],
     ),
-    ("hint", &[("chars", "hintChars"), ("fontSize", "hintFontSize"), ("opacity", "hintOpacity")]),
+    (
+        "hint",
+        &[
+            ("chars", "hintChars"),
+            ("fontSize", "hintFontSize"),
+            ("opacity", "hintOpacity"),
+        ],
+    ),
     (
         "scroll",
         &[
@@ -52,8 +59,19 @@ const GROUP_TABLES: &[(&str, &[(&str, &str)])] = &[
             ("markColor", "pageBreakColor"),
         ],
     ),
-    ("command", &[("bg", "cmdBg"), ("fg", "cmdFg"), ("opacity", "cmdOpacity"), ("scrollbar", "cmdScrollbar")]),
-    ("progress", &[("height", "progressHeight"), ("colors", "progressColors")]),
+    (
+        "command",
+        &[
+            ("bg", "cmdBg"),
+            ("fg", "cmdFg"),
+            ("opacity", "cmdOpacity"),
+            ("scrollbar", "cmdScrollbar"),
+        ],
+    ),
+    (
+        "progress",
+        &[("height", "progressHeight"), ("colors", "progressColors")],
+    ),
     ("sequence", &[("timeout", "seqTimeout")]),
     ("ui", &[("thumbnails", "thumbnails"), ("indent", "indent")]),
     // Launch-only, never extension config: which proxy every window is started
@@ -61,7 +79,10 @@ const GROUP_TABLES: &[(&str, &[(&str, &str)])] = &[
     // a store rebuild (SCHEMA's prototype policy) used to erase it silently.
     // `search` is the same group's other half but NOT launch-only: the address
     // line needs it at the moment of Enter, so it goes out to the extension.
-    ("browser", &[("proxy", "browserProxy"), ("search", "browserSearch")]),
+    (
+        "browser",
+        &[("proxy", "browserProxy"), ("search", "browserSearch")],
+    ),
 ];
 
 /// Settings the extension must never see: they change a launch, not a bar.
@@ -161,7 +182,9 @@ pub fn parse(text: &str) -> Result<Value, String> {
                 let Some(key) = table.iter().find(|(c, _)| *c == cname).map(|(_, k)| *k) else {
                     continue;
                 };
-                let Some(value) = first_arg(child) else { continue };
+                let Some(value) = first_arg(child) else {
+                    continue;
+                };
                 out.insert(key.to_string(), to_json(value, INT_KEYS.contains(&key)));
             }
         } else if gname == "extensions" {
@@ -177,7 +200,9 @@ pub fn parse(text: &str) -> Result<Value, String> {
                 .or_insert_with(|| Value::Object(serde_json::Map::new()));
             // Created two lines up, so the object arm is the only reachable
             // one; `continue` states that without an unwrap.
-            let Some(ex) = ex.as_object_mut() else { continue };
+            let Some(ex) = ex.as_object_mut() else {
+                continue;
+            };
             for child in children(group) {
                 let value = if let Some(arg) = first_arg(child) {
                     to_json(arg, false)
@@ -210,7 +235,10 @@ pub fn parse(text: &str) -> Result<Value, String> {
                     exclude.push(to_json(entry.value(), false));
                 }
             }
-            out.insert("pages".to_string(), serde_json::json!({ "exclude": exclude }));
+            out.insert(
+                "pages".to_string(),
+                serde_json::json!({ "exclude": exclude }),
+            );
         } else if gname == "keys" {
             // per-key entries: child name = key, first arg = command name
             let kb = out
@@ -218,7 +246,9 @@ pub fn parse(text: &str) -> Result<Value, String> {
                 .or_insert_with(|| Value::Object(serde_json::Map::new()));
             // Same shape as the `extensions` group above: the entry was just
             // created as an object, so the arm is the only reachable one.
-            let Some(kb) = kb.as_object_mut() else { continue };
+            let Some(kb) = kb.as_object_mut() else {
+                continue;
+            };
             for child in children(group) {
                 if let Some(value) = first_arg(child) {
                     // keybinding commands are strings; no int coercion
@@ -236,7 +266,9 @@ pub fn parse(text: &str) -> Result<Value, String> {
                 .entry("export")
                 .or_insert_with(|| Value::Object(serde_json::Map::new()));
             // just created/kept as an object: the arm is the only reachable one
-            let Some(ex) = ex.as_object_mut() else { continue };
+            let Some(ex) = ex.as_object_mut() else {
+                continue;
+            };
             for child in children(group) {
                 let cname = child.name().value();
                 if let Some(value) = first_arg(child) {
@@ -247,7 +279,10 @@ pub fn parse(text: &str) -> Result<Value, String> {
                     else {
                         continue;
                     };
-                    ex.insert(key.to_string(), to_json(value, EXPORT_INT_KEYS.contains(&key)));
+                    ex.insert(
+                        key.to_string(),
+                        to_json(value, EXPORT_INT_KEYS.contains(&key)),
+                    );
                     continue;
                 }
                 // a site rule: children use the same spelling table
@@ -262,7 +297,10 @@ pub fn parse(text: &str) -> Result<Value, String> {
                     else {
                         continue;
                     };
-                    rule.insert(key.to_string(), to_json(arg, EXPORT_INT_KEYS.contains(&key)));
+                    rule.insert(
+                        key.to_string(),
+                        to_json(arg, EXPORT_INT_KEYS.contains(&key)),
+                    );
                 }
                 let sites = ex
                     .entry("sites")
@@ -282,7 +320,9 @@ pub fn parse(text: &str) -> Result<Value, String> {
 /// empty group is skipped — `if kb:` truthiness; a layer with no keys
 /// never injects the object into the result).
 fn apply_layer(base: &mut serde_json::Map<String, Value>, parsed: Value) {
-    let Value::Object(mut parsed) = parsed else { return };
+    let Value::Object(mut parsed) = parsed else {
+        return;
+    };
     let mut mergeable: Vec<(&str, serde_json::Map<String, Value>)> = Vec::new();
     for key in ["keybindings", "extensions", "export"] {
         if let Some(Value::Object(group)) = parsed.remove(key)
@@ -321,7 +361,11 @@ pub fn load(
     local_path: &std::path::Path,
 ) -> Result<Value, String> {
     let mut out = serde_json::Map::new();
-    for (path, required) in [(default_path, true), (user_path, false), (local_path, false)] {
+    for (path, required) in [
+        (default_path, true),
+        (user_path, false),
+        (local_path, false),
+    ] {
         match std::fs::read_to_string(path) {
             Ok(text) => apply_layer(&mut out, parse(&text)?),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -338,7 +382,9 @@ pub fn load(
 /// The user layer path, `~/.config/mudra/config.kdl` (Python `USER_PATH`
 /// — literal home/.config, no XDG override, same as the Python tree).
 pub fn user_config_path() -> Option<std::path::PathBuf> {
-    crate::os::platform().config_dir().map(|d| d.join("config.kdl"))
+    crate::os::platform()
+        .config_dir()
+        .map(|d| d.join("config.kdl"))
 }
 
 /// The ad-filter list the adblock extension pulls: `<config dir>/adblock.txt`,
@@ -367,7 +413,9 @@ pub fn adblock_filters() -> Vec<String> {
 /// committed: the deployed tree is a git worktree, so anything written into
 /// `config.kdl` there shows up as a repository edit. Git-ignored by name.
 pub fn local_config_path() -> Option<std::path::PathBuf> {
-    crate::os::platform().config_dir().map(|d| d.join("local.kdl"))
+    crate::os::platform()
+        .config_dir()
+        .map(|d| d.join("local.kdl"))
 }
 
 /// Resolve a launch-only setting from the three layers, last one wins.
@@ -379,7 +427,9 @@ pub fn launch_setting(default: &std::path::Path, key: &str) -> Option<String> {
     let local = local_config_path().unwrap_or_default();
     let mut out = None;
     for path in [default, user.as_path(), local.as_path()] {
-        let Ok(text) = std::fs::read_to_string(path) else { continue };
+        let Ok(text) = std::fs::read_to_string(path) else {
+            continue;
+        };
         if let Ok(cfg) = parse(&text)
             && let Some(Value::String(v)) = cfg.get(key)
         {
@@ -462,7 +512,11 @@ scroll { stepLines 3 }
 }
 "#,
         );
-        let user = write(dir.path(), "user.kdl", "browser { search \"https://u.test/?q={q}\" }\n");
+        let user = write(
+            dir.path(),
+            "user.kdl",
+            "browser { search \"https://u.test/?q={q}\" }\n",
+        );
         let cfg = load(&default, &user, &no_local()).unwrap();
         assert_eq!(cfg["browserSearch"], json!("https://u.test/?q={q}"));
         assert_eq!(cfg["browserProxy"], json!("127.0.0.1:7890")); // still parsed, stripped later
@@ -484,7 +538,11 @@ scroll { stepLines 3 }
         let user = write(dir.path(), "user.kdl", "scroll { markColor \"#83a598\" }\n");
         let cfg = load(&default, &user, &no_local()).unwrap();
         assert_eq!(cfg["pageBreakColor"], json!("#83a598"));
-        assert_eq!(cfg["pageOverlapPercent"], json!(20), "the sibling key still parses");
+        assert_eq!(
+            cfg["pageOverlapPercent"],
+            json!(20),
+            "the sibling key still parses"
+        );
     }
 
     #[test]
@@ -505,7 +563,11 @@ scroll { stepLines 3 }
         let user = write(dir.path(), "user.kdl", "keys { j \"scrollPageDown\" }\n");
         let cfg = load(&default, &user, &no_local()).unwrap();
         let kb = cfg["keybindings"].as_object().unwrap();
-        assert_eq!(kb.len(), 3, "group replaced wholesale — per-key merge broken");
+        assert_eq!(
+            kb.len(),
+            3,
+            "group replaced wholesale — per-key merge broken"
+        );
         assert_eq!(kb["j"], json!("scrollPageDown"));
         assert_eq!(kb["k"], json!("scrollUp"));
         assert_eq!(kb["f"], json!("hints"));
@@ -634,9 +696,13 @@ scroll { stepLines 4 }
     fn repo_config_kdl_parses_to_expected_shape() {
         // the shipped default file is part of the contract: load it
         // through the same code path (CARGO_MANIFEST_DIR/../config.kdl)
-        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../config.kdl");
-        let cfg = load(&repo, std::path::Path::new("/nonexistent-user-config.kdl"), std::path::Path::new("/nonexistent-local.kdl")).unwrap();
+        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config.kdl");
+        let cfg = load(
+            &repo,
+            std::path::Path::new("/nonexistent-user-config.kdl"),
+            std::path::Path::new("/nonexistent-local.kdl"),
+        )
+        .unwrap();
         assert_eq!(cfg["statusHeight"], json!(16));
         assert_eq!(cfg["hintChars"], json!("asdfghjkl;qwertyuiopzxcv"));
         assert_eq!(cfg["scrollStepLines"], json!(1));
@@ -666,7 +732,10 @@ scroll { stepLines 4 }
         assert!(cfg.get("port").is_none(), "server group must not leak");
         // the guest declaration: a RELATIVE cmd (the host resolves it against
         // this file's directory) and the block spelling's options
-        assert_eq!(cfg["extensions"]["bwfill"]["cmd"], json!("scripts/guests/bw_fill.py"));
+        assert_eq!(
+            cfg["extensions"]["bwfill"]["cmd"],
+            json!("scripts/guests/bw_fill.py")
+        );
         assert_eq!(cfg["extensions"]["bwfill"]["idle_ttl"], json!(60));
     }
 }

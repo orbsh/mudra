@@ -1,7 +1,13 @@
 //! spawn tests — the blood-lesson port from the Python tree, each test
 //! demonstrating one lifecycle contract (PLAN §11 R1 deliverable).
 //! Real processes and real files; no mocks.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unwrap_in_result, clippy::panic_in_result_fn)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unwrap_in_result,
+    clippy::panic_in_result_fn
+)]
 
 use mudrad::spawn::*;
 use std::os::unix::fs::PermissionsExt;
@@ -23,10 +29,14 @@ fn a_live_browser_makes_the_profile_in_use() {
         dir.join("SingletonLock"),
     )
     .unwrap();
-    assert!(profile_in_use(&dir), "a live pid means the browser holds the profile");
+    assert!(
+        profile_in_use(&dir),
+        "a live pid means the browser holds the profile"
+    );
     // dead pid: the lock is stale, the profile is free
     std::fs::remove_file(dir.join("SingletonLock")).unwrap();
-    std::os::unix::fs::symlink(format!("testhost-{}", u32::MAX), dir.join("SingletonLock")).unwrap();
+    std::os::unix::fs::symlink(format!("testhost-{}", u32::MAX), dir.join("SingletonLock"))
+        .unwrap();
     assert!(!profile_in_use(&dir), "a dead pid is stale, not in use");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -95,7 +105,10 @@ fn comm_containing_parens_does_not_shift_the_state_field() {
                     break t.parse::<u32>().expect("pid reported");
                 }
             }
-            assert!(deadline.elapsed() < std::time::Duration::from_secs(5), "sh never reported the child pid");
+            assert!(
+                deadline.elapsed() < std::time::Duration::from_secs(5),
+                "sh never reported the child pid"
+            );
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
     };
@@ -122,7 +135,10 @@ fn comm_containing_parens_does_not_shift_the_state_field() {
             stat.windows(3).any(|w| w == b") Z"),
             "test setup: the named child must sit in Z (comm has a paren)"
         );
-        assert!(!pid_alive(zpid), "paren-containing comm must not fool the parser");
+        assert!(
+            !pid_alive(zpid),
+            "paren-containing comm must not fool the parser"
+        );
     }));
 
     // cleanup: kill sh; the zombie reparents to init and gets reaped
@@ -189,10 +205,16 @@ fn clear_extension_caches_removes_every_measured_point() {
     }
     assert_eq!(
         EXTENSION_CACHE_POINTS.len(),
-        EXTENSION_CACHE_POINTS.iter().collect::<std::collections::HashSet<_>>().len(),
+        EXTENSION_CACHE_POINTS
+            .iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
         "no duplicates in the list"
     );
-    assert!(EXTENSION_CACHE_POINTS.contains(&"Default/Service Worker/Database"), "the registration counts");
+    assert!(
+        EXTENSION_CACHE_POINTS.contains(&"Default/Service Worker/Database"),
+        "the registration counts"
+    );
 
     let cleared = clear_extension_caches(&dir);
     assert_eq!(cleared, 6);
@@ -218,7 +240,10 @@ fn clear_extension_script_caches_spares_the_http_cache() {
     }
 
     assert_eq!(clear_extension_script_caches(&dir), 5);
-    assert!(!dir.join("Default/Service Worker/Database").exists(), "the registration goes with the scripts");
+    assert!(
+        !dir.join("Default/Service Worker/Database").exists(),
+        "the registration goes with the scripts"
+    );
     for sub in EXTENSION_SCRIPT_CACHE_POINTS {
         assert!(!dir.join(sub).exists(), "{sub} must be gone");
     }
@@ -237,7 +262,9 @@ fn session_env_gaps_are_listed_before_launch() {
     let full = |k: &str| (k != "NOPE").then(|| format!("<{k}>"));
     assert!(session_env_missing(full).is_empty());
 
-    let gaps = session_env_missing(|k| (k != "WAYLAND_DISPLAY" && k != "DBUS_SESSION_BUS_ADDRESS").then(|| "x".into()));
+    let gaps = session_env_missing(|k| {
+        (k != "WAYLAND_DISPLAY" && k != "DBUS_SESSION_BUS_ADDRESS").then(|| "x".into())
+    });
     assert_eq!(gaps, ["WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS"]);
 
     // the real environment on a desktop session may legitimately vary,
@@ -250,7 +277,10 @@ fn session_env_gaps_are_listed_before_launch() {
 #[test]
 fn normalize_url_adds_https_only_when_scheme_missing() {
     assert_eq!(normalize_url("example.com"), "https://example.com");
-    assert_eq!(normalize_url("http://10.0.0.1:8080"), "http://10.0.0.1:8080");
+    assert_eq!(
+        normalize_url("http://10.0.0.1:8080"),
+        "http://10.0.0.1:8080"
+    );
     assert_eq!(normalize_url("https://a.test/x"), "https://a.test/x");
 }
 
@@ -264,7 +294,10 @@ fn normalize_url_expands_a_single_label_host_to_com() {
     assert_eq!(normalize_url("bing#top"), "https://bing.com#top");
     assert_eq!(normalize_url("Bing"), "https://Bing.com");
     // ...and these are already literal addresses, never expanded
-    assert_eq!(normalize_url("news.ycombinator.com"), "https://news.ycombinator.com");
+    assert_eq!(
+        normalize_url("news.ycombinator.com"),
+        "https://news.ycombinator.com"
+    );
     assert_eq!(normalize_url("localhost"), "https://localhost");
     assert_eq!(normalize_url("localhost:3000"), "https://localhost:3000");
     assert_eq!(normalize_url("u@host"), "https://u@host");
@@ -294,7 +327,9 @@ fn free_port_probes_by_bind_and_errors_on_an_exhausted_span() {
 // ================= command assembly =================
 
 fn args_of(cmd: &std::process::Command) -> Vec<String> {
-    cmd.get_args().map(|a| a.to_str().unwrap().to_string()).collect()
+    cmd.get_args()
+        .map(|a| a.to_str().unwrap().to_string())
+        .collect()
 }
 
 #[test]
@@ -314,7 +349,10 @@ fn new_instance_command_carries_debug_port_and_extension_defaults() {
     assert!(args.contains(&"--user-data-dir=/tmp/prof/work".to_string()));
     assert!(args.iter().any(|a| a == "--remote-debugging-port=9201"));
     assert!(args.iter().any(|a| a == "--load-extension=/repo/frontend"));
-    assert!(args.iter().any(|a| a == "--proxy-server=http://127.0.0.1:7890"));
+    assert!(
+        args.iter()
+            .any(|a| a == "--proxy-server=http://127.0.0.1:7890")
+    );
     // chrome:// pages get the keyboard mode too; the switch is what the
     // content script's "chrome://*/*" match pattern needs to be honoured.
     assert!(args.iter().any(|a| a == "--extensions-on-chrome-urls"));
@@ -325,9 +363,10 @@ fn new_instance_command_carries_debug_port_and_extension_defaults() {
     // The translate bubble is browser UI, not page content: it can only be kept
     // out at launch. Asserting the flag here is the only automated check there
     // is — the bubble itself never touches the DOM.
-    assert!(args
-        .iter()
-        .any(|a| a == "--disable-features=Translate,TranslateUI"));
+    assert!(
+        args.iter()
+            .any(|a| a == "--disable-features=Translate,TranslateUI")
+    );
     // (stderr policy is fixed inside build_command — std exposes no Stdio
     // query. It is inherited, so a chromium FATAL reaches the daemon's journal
     // instead of dying in a pipe with no reader.)
@@ -344,7 +383,11 @@ fn join_command_omits_debug_port_and_explicit_empty_extensions_suppress_flag() {
         &["/default/ext".to_string()],
     );
     let args = args_of(&cmd);
-    assert!(!args.iter().any(|a| a.starts_with("--remote-debugging-port")));
+    assert!(
+        !args
+            .iter()
+            .any(|a| a.starts_with("--remote-debugging-port"))
+    );
     assert!(!args.iter().any(|a| a.starts_with("--load-extension")));
     assert!(!args.iter().any(|a| a.starts_with("--proxy-server")));
 }
@@ -429,6 +472,9 @@ fn cmdline_has_matches_a_substring_of_an_argv_entry() {
     let _ = child.wait();
 
     assert!(hit, "substring of an argv entry must match");
-    assert!(!cmdline_has(std::process::id() as u64, "panel-profile-not-ours"));
+    assert!(!cmdline_has(
+        std::process::id() as u64,
+        "panel-profile-not-ours"
+    ));
     assert!(!cmdline_has(1, ""), "an empty needle is not a match");
 }

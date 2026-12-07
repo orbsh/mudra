@@ -24,7 +24,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use mudra_store::MudraStore;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// The file `:export` writes and `:import` reads when the command carries no
 /// path. One file per data directory, overwritten in place: an export is a

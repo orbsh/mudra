@@ -3,9 +3,18 @@
 //! the session-env gate. The HTTP/WS servers themselves are exercised
 //! through these same handlers where the logic is testable.
 //! Run: `cargo test -p mudrad --test daemon_test`.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unwrap_in_result, clippy::panic_in_result_fn)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unwrap_in_result,
+    clippy::panic_in_result_fn
+)]
 
-use mudrad::daemon::{acquire_lock, config_default_path, resolve_static_path, startup_env_gaps, WS_PORT, PANEL_PORT, CONTROL_PORT};
+use mudrad::daemon::{
+    CONTROL_PORT, PANEL_PORT, WS_PORT, acquire_lock, config_default_path, resolve_static_path,
+    startup_env_gaps,
+};
 
 // ================= flock singleton =================
 
@@ -36,15 +45,24 @@ fn dist_root_serves_the_bundle_flat() {
     // root — the old /shared/* frontend remap is gone (the wasm bundle
     // is self-contained).
     let root = std::path::Path::new("/dist");
-    assert_eq!(resolve_static_path(root, "/"), Some(root.join("index.html")));
+    assert_eq!(
+        resolve_static_path(root, "/"),
+        Some(root.join("index.html"))
+    );
     assert_eq!(resolve_static_path(root, ""), Some(root.join("index.html")));
-    assert_eq!(resolve_static_path(root, "/styles.css"), Some(root.join("styles.css")));
+    assert_eq!(
+        resolve_static_path(root, "/styles.css"),
+        Some(root.join("styles.css"))
+    );
     assert_eq!(
         resolve_static_path(root, "/mudra-panel_bg.wasm"),
         Some(root.join("mudra-panel_bg.wasm"))
     );
     // /shared/* is now just another dist path, never the frontend tree
-    assert_eq!(resolve_static_path(root, "/shared/lib.js"), Some(root.join("shared/lib.js")));
+    assert_eq!(
+        resolve_static_path(root, "/shared/lib.js"),
+        Some(root.join("shared/lib.js"))
+    );
 }
 
 #[test]
@@ -77,9 +95,18 @@ fn inject_script_carries_the_wired_placeholders_and_convergence_rules() {
     let js = mudrad::daemon::INJECT_JS;
     assert!(js.contains("http://127.0.0.1:8899/open"), "beacon target");
     assert!(js.contains("__CTX__"), "ctx placeholder for replacement");
-    assert!(js.contains("a.pathname === location.pathname"), "anchor in-place rule");
-    assert!(js.contains("e.preventDefault(); openUrl(a.href);"), "all-clicks convergence");
-    assert!(js.contains("window.__mudraInjected"), "double-injection guard");
+    assert!(
+        js.contains("a.pathname === location.pathname"),
+        "anchor in-place rule"
+    );
+    assert!(
+        js.contains("e.preventDefault(); openUrl(a.href);"),
+        "all-clicks convergence"
+    );
+    assert!(
+        js.contains("window.__mudraInjected"),
+        "double-injection guard"
+    );
 }
 
 // ================= GET /config wiring =================
@@ -94,7 +121,11 @@ fn config_endpoint_returns_loaded_layers_on_200() {
     let default = dir.path().join("default.kdl");
     std::fs::write(&default, "bar {\n    height 16\n}\n").unwrap();
     let user = dir.path().join("user.kdl"); // does not exist: optional layer
-    let (status, body): (u16, String) = mudrad::daemon::config_response(&default, &user, std::path::Path::new("/nonexistent-local.kdl"));
+    let (status, body): (u16, String) = mudrad::daemon::config_response(
+        &default,
+        &user,
+        std::path::Path::new("/nonexistent-local.kdl"),
+    );
     assert_eq!(status, 200);
     let v: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(v["ok"], serde_json::json!(true));
@@ -108,8 +139,11 @@ fn config_endpoint_exposes_grouped_keys_the_extension_reads() {
     // fell back to a built-in default nobody could see (hint opacity read 0.65
     // while the file said 0.45 — invisible until someone measured the CSS).
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config.kdl");
-    let (status, body): (u16, String) =
-        mudrad::daemon::config_response(&repo, std::path::Path::new("/nonexistent-user.kdl"), std::path::Path::new("/nonexistent-local.kdl"));
+    let (status, body): (u16, String) = mudrad::daemon::config_response(
+        &repo,
+        std::path::Path::new("/nonexistent-user.kdl"),
+        std::path::Path::new("/nonexistent-local.kdl"),
+    );
     assert_eq!(status, 200);
     let v: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(v["config"]["hintOpacity"], serde_json::json!(1));
@@ -128,15 +162,15 @@ fn config_endpoint_folds_in_the_machine_layer() {
     std::fs::write(&default, "bar {\n    height 16\n}\n").unwrap();
     let local = dir.path().join("local.kdl");
     std::fs::write(&local, "keys {\n    f \"hint\"\n    F \"hintNew\"\n}\n").unwrap();
-    let (status, body) = mudrad::daemon::config_response(
-        &default,
-        &dir.path().join("no-user.kdl"),
-        &local,
-    );
+    let (status, body) =
+        mudrad::daemon::config_response(&default, &dir.path().join("no-user.kdl"), &local);
     assert_eq!(status, 200);
     let v: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(v["config"]["keybindings"]["f"], serde_json::json!("hint"));
-    assert_eq!(v["config"]["keybindings"]["F"], serde_json::json!("hintNew"));
+    assert_eq!(
+        v["config"]["keybindings"]["F"],
+        serde_json::json!("hintNew")
+    );
 }
 
 #[test]
@@ -146,7 +180,11 @@ fn config_endpoint_surfaces_broken_file_as_500() {
     let dir = tempfile::TempDir::new().unwrap();
     let default = dir.path().join("default.kdl");
     std::fs::write(&default, "bar { font \"unterminated }\n").unwrap(); // string never closes
-    let (status, body) = mudrad::daemon::config_response(&default, &dir.path().join("no-user.kdl"), std::path::Path::new("/nonexistent-local.kdl"));
+    let (status, body) = mudrad::daemon::config_response(
+        &default,
+        &dir.path().join("no-user.kdl"),
+        std::path::Path::new("/nonexistent-local.kdl"),
+    );
     assert_eq!(status, 500);
     let v: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(v["ok"], serde_json::json!(false));
@@ -187,12 +225,15 @@ fn env_gate_uses_the_full_session_var_set() {
     // outside a graphical session may report gaps); the four names are
     // the fixed set the Chromium lessons established — a fifth missing
     // name means someone added an env requirement without a lesson.
-    assert_eq!(mudrad::spawn::SESSION_ENV, [
-        "WAYLAND_DISPLAY",
-        "DISPLAY",
-        "XDG_RUNTIME_DIR",
-        "DBUS_SESSION_BUS_ADDRESS",
-    ]);
+    assert_eq!(
+        mudrad::spawn::SESSION_ENV,
+        [
+            "WAYLAND_DISPLAY",
+            "DISPLAY",
+            "XDG_RUNTIME_DIR",
+            "DBUS_SESSION_BUS_ADDRESS",
+        ]
+    );
     let gaps = startup_env_gaps();
     assert!(gaps.len() <= 4, "subset of the set: {gaps:?}");
 }
@@ -237,14 +278,23 @@ fn hook_sources_guard_composes_without_dynamic_code() {
     );
 
     // empty / separator-only match lists mean every page
-    let all = hook_source(&Hook { matches: " , ".into(), ..h.clone() });
+    let all = hook_source(&Hook {
+        matches: " , ".into(),
+        ..h.clone()
+    });
     assert!(all.contains("if((true)&&"), "{all}");
-    let none = hook_source(&Hook { matches: String::new(), ..h.clone() });
+    let none = hook_source(&Hook {
+        matches: String::new(),
+        ..h.clone()
+    });
     assert!(none.contains("if((true)&&"), "{none}");
 
     // a quote in a match cannot break out of the guard (JSON string literal
     // is the escaper)
-    let q = hook_source(&Hook { matches: r#"a"b"#.into(), ..h.clone() });
+    let q = hook_source(&Hook {
+        matches: r#"a"b"#.into(),
+        ..h.clone()
+    });
     assert!(q.contains(r#"u.indexOf("a\"b")>=0"#), "{q}");
 }
 
@@ -255,7 +305,7 @@ fn a_userscript_metadata_block_overrides_the_columns() {
     // path wildcard), not a substring — that is the whole reason a script
     // written for Tampermonkey can be pasted in here.
     use mudra_store::Hook;
-    use mudrad::daemon::{hook_source, ScriptMeta, RunAt};
+    use mudrad::daemon::{RunAt, ScriptMeta, hook_source};
 
     let code = r#"// ==UserScript==
 // @name  middle click to close
@@ -282,7 +332,10 @@ document.body.dataset.mudra = "on";"#;
         src.contains(r#"new RegExp("^https?://(?:[^/]+\\.)?example\\.com/.*$").test(u)"#),
         "the @match pattern becomes an anchored regex, escaped once: {src}"
     );
-    assert!(src.contains(r#""[mudra:hook] "+"middle click to close""#), "{src}");
+    assert!(
+        src.contains(r#""[mudra:hook] "+"middle click to close""#),
+        "{src}"
+    );
     assert!(
         src.contains("DOMContentLoaded"),
         "@run-at document-end defers past the parser: {src}"
@@ -295,7 +348,7 @@ document.body.dataset.mudra = "on";"#;
 #[test]
 fn a_glob_include_becomes_an_anchored_regex() {
     use mudra_store::Hook;
-    use mudrad::daemon::{hook_source, ScriptMeta};
+    use mudrad::daemon::{ScriptMeta, hook_source};
 
     assert_eq!(
         ScriptMeta::pattern_regex("*/news/*"),
@@ -350,7 +403,10 @@ fn shipped_extensions_is_the_frontend_plus_its_siblings() {
     // no sibling tree at all: just the frontend, and no panic
     let solo = dir.path().join("alone/frontend");
     std::fs::create_dir_all(&solo).unwrap();
-    assert_eq!(mudrad::daemon::shipped_extensions(&solo), vec![solo.display().to_string()]);
+    assert_eq!(
+        mudrad::daemon::shipped_extensions(&solo),
+        vec![solo.display().to_string()]
+    );
 }
 
 #[test]
@@ -380,10 +436,17 @@ fn a_hook_listing_shows_what_the_script_actually_listens_to() {
         updated_at: 0,
     };
     let m = ScriptMeta::parse(&scripted);
-    assert_eq!(m.scope(), "*://*.example.com/*", "the block wins over the column");
+    assert_eq!(
+        m.scope(),
+        "*://*.example.com/*",
+        "the block wins over the column"
+    );
     assert_eq!(m.run_at_name(), "document-idle");
 
-    let everywhere = ScriptMeta::parse(&Hook { matches: String::new(), ..legacy.clone() });
+    let everywhere = ScriptMeta::parse(&Hook {
+        matches: String::new(),
+        ..legacy.clone()
+    });
     assert_eq!(everywhere.scope(), "*");
 }
 
@@ -395,7 +458,11 @@ fn ad_rules_merge_managed_first_then_the_file_deduplicated() {
     // collapse, blanks never reach the extension.
     let merged = mudrad::daemon::merge_ad_rules(
         vec!["||a.example^".into(), "||shared.example^".into()],
-        vec!["||shared.example^".into(), "  ||b.example^  ".into(), String::new()],
+        vec![
+            "||shared.example^".into(),
+            "  ||b.example^  ".into(),
+            String::new(),
+        ],
     );
     assert_eq!(
         merged,

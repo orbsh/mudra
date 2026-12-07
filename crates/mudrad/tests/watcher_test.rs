@@ -4,12 +4,18 @@
 //! Tests drive `WatchSession` exactly the way the daemon task does:
 //! await the event OUTSIDE the store borrow, apply it inside.
 //! Run: `cargo test -p mudrad --test watcher_test`.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unwrap_in_result, clippy::panic_in_result_fn)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unwrap_in_result,
+    clippy::panic_in_result_fn
+)]
 
 use futures_util::{SinkExt, StreamExt};
-use mudrad::watch::{WatchSession, connect_ready, now_ms, page_infos};
 use mudra_store::{MudraStore, TargetInfo};
-use serde_json::{json, Value};
+use mudrad::watch::{WatchSession, connect_ready, now_ms, page_infos};
+use serde_json::{Value, json};
 use std::net::SocketAddr;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -32,10 +38,16 @@ async fn start_scripted_cdp(
             let target_infos = target_infos.clone();
             let events = events.clone();
             tokio::spawn(async move {
-                let Ok(mut ws) = tokio_tungstenite::accept_async(sock).await else { return };
+                let Ok(mut ws) = tokio_tungstenite::accept_async(sock).await else {
+                    return;
+                };
                 while let Some(Ok(Message::Text(t))) = ws.next().await {
-                    let Ok(v) = serde_json::from_str::<Value>(&t) else { continue };
-                    let Some(id) = v.get("id").and_then(Value::as_u64) else { continue };
+                    let Ok(v) = serde_json::from_str::<Value>(&t) else {
+                        continue;
+                    };
+                    let Some(id) = v.get("id").and_then(Value::as_u64) else {
+                        continue;
+                    };
                     match v.get("method").and_then(Value::as_str) {
                         Some("Target.getTargets") => {
                             let r = json!({"id": id, "result": {"targetInfos": target_infos}});
@@ -165,7 +177,9 @@ async fn baseline_sync_injects_pages_and_notifies_epoch_once() {
     // Contract: getTargets first (baseline), inject per page, one epoch
     // notify for the whole batch; openerId backfills through the batch map.
     let (_d, mut store) = mk_store();
-    let inst = store.launch_started(None, "work", 9210, 4242, None, None).unwrap();
+    let inst = store
+        .launch_started(None, "work", 9210, 4242, None, None)
+        .unwrap();
     let addr = start_scripted_cdp(
         vec![
             page_target("T1", "https://a.test", "A", None),
@@ -175,13 +189,22 @@ async fn baseline_sync_injects_pages_and_notifies_epoch_once() {
         None,
     )
     .await;
-    let conn = mudrad::cdp::CdpConn::connect(&format!("ws://{addr}/")).await.unwrap();
+    let conn = mudrad::cdp::CdpConn::connect(&format!("ws://{addr}/"))
+        .await
+        .unwrap();
 
     let mut session = WatchSession::new(inst.id, addr.port(), "work");
     let infos: Vec<TargetInfo> = session.start(&conn).await.expect("baseline snapshot");
     assert!(session.ready(), "discovery armed");
     let mut rec = Recorder::default();
-    let epoch = session.apply_baseline(&mut store, &infos, &mut |_p: u16, t: &str, _c: &str| rec.injected.push(t.to_string()), &mut |e: u64| rec.epochs.push(e)).unwrap();
+    let epoch = session
+        .apply_baseline(
+            &mut store,
+            &infos,
+            &mut |_p: u16, t: &str, _c: &str| rec.injected.push(t.to_string()),
+            &mut |e: u64| rec.epochs.push(e),
+        )
+        .unwrap();
 
     assert_eq!(epoch, Some(1), "batch = one epoch bump");
     assert_eq!(rec.injected, vec!["T1", "T2"]); // baseline injects every page
@@ -197,7 +220,9 @@ async fn events_drive_the_store_through_the_daemon_step_shape() {
     // sync only (no re-inject); non-page -> Ignored; destroyed ->
     // close_target + notify. Driven exactly as the daemon task does it.
     let (_d, mut store) = mk_store();
-    let inst = store.launch_started(None, "work", 9211, 4242, None, None).unwrap();
+    let inst = store
+        .launch_started(None, "work", 9211, 4242, None, None)
+        .unwrap();
     let events = vec![
         json!({"method": "Target.targetCreated", "params": {"targetInfo": page_target("T2", "https://c.test", "C", None)}}),
         json!({"method": "Target.targetCreated", "params": {"targetInfo": {"targetId": "W9", "type": "service_worker", "url": "chrome-extension://x"}}}),
@@ -210,12 +235,21 @@ async fn events_drive_the_store_through_the_daemon_step_shape() {
         None,
     )
     .await;
-    let conn = mudrad::cdp::CdpConn::connect(&format!("ws://{addr}/")).await.unwrap();
+    let conn = mudrad::cdp::CdpConn::connect(&format!("ws://{addr}/"))
+        .await
+        .unwrap();
 
     let mut session = WatchSession::new(inst.id, addr.port(), "work");
     let infos = session.start(&conn).await.expect("baseline");
     let mut rec = Recorder::default();
-    session.apply_baseline(&mut store, &infos, &mut |_p: u16, t: &str, _c: &str| rec.injected.push(t.to_string()), &mut |e: u64| rec.epochs.push(e)).unwrap();
+    session
+        .apply_baseline(
+            &mut store,
+            &infos,
+            &mut |_p: u16, t: &str, _c: &str| rec.injected.push(t.to_string()),
+            &mut |e: u64| rec.epochs.push(e),
+        )
+        .unwrap();
 
     // drain the scripted events as the daemon loop does: await OUTSIDE
     // the store, step INSIDE it
@@ -224,28 +258,40 @@ async fn events_drive_the_store_through_the_daemon_step_shape() {
             .await
             .expect("event arrives")
             .expect("stream open");
-        session.on_event(&mut store, &ev, &mut |_p: u16, t: &str, _c: &str| rec.injected.push(t.to_string()), &mut |e: u64| rec.epochs.push(e)).unwrap();
+        session
+            .on_event(
+                &mut store,
+                &ev,
+                &mut |_p: u16, t: &str, _c: &str| rec.injected.push(t.to_string()),
+                &mut |e: u64| rec.epochs.push(e),
+            )
+            .unwrap();
     }
 
     assert_eq!(rec.injected, vec!["T1", "T2"]); // worker skipped, changed not re-injected
     let (_, t1) = store.page_by_target("T1").unwrap().expect("changed row");
     assert_eq!(t1.url, "https://a.test/next"); // infoChanged refreshed
     assert!(store.page_by_target("T2").unwrap().is_none()); // destroyed -> out of live view
-    assert!(store
-        .pages_of_instance(inst.id, true).unwrap()
-        .iter()
-        .any(|(_, p)| p.target_id == "T2" && p.closed_at != 0)); // still in history
+    assert!(
+        store
+            .pages_of_instance(inst.id, true)
+            .unwrap()
+            .iter()
+            .any(|(_, p)| p.target_id == "T2" && p.closed_at != 0)
+    ); // still in history
     // epochs: baseline, T2 create, T1 change, T2 destroy — consecutive
     assert_eq!(rec.epochs.len(), 4, "{:?}", rec.epochs);
     assert!(rec.epochs.windows(2).all(|w| w[1] == w[0] + 1));
 
     // a non-lifecycle event reports Ignored
-    let step = session.on_event(
-        &mut store,
-        &json!({"method": "Storage.watcher.updated"}),
-        &mut |_p: u16, t: &str, _c: &str| rec.injected.push(t.to_string()),
-        &mut |e: u64| rec.epochs.push(e),
-    ).unwrap();
+    let step = session
+        .on_event(
+            &mut store,
+            &json!({"method": "Storage.watcher.updated"}),
+            &mut |_p: u16, t: &str, _c: &str| rec.injected.push(t.to_string()),
+            &mut |e: u64| rec.epochs.push(e),
+        )
+        .unwrap();
     assert!(matches!(step, mudrad::watch::Step::Ignored));
 }
 
@@ -258,7 +304,9 @@ async fn open_hand_off_links_the_new_window_to_the_page_that_asked() {
     // A hand-off that does not match (wrong url) must leave the row flat
     // rather than guess — a wrong parent is worse than no nesting.
     let (_d, mut store) = mk_store();
-    let inst = store.launch_started(None, "work", 9211, 4242, None, None).unwrap();
+    let inst = store
+        .launch_started(None, "work", 9211, 4242, None, None)
+        .unwrap();
     let addr = start_scripted_cdp(
         vec![page_target("T1", "https://a.test", "A", None)],
         vec![
@@ -268,12 +316,21 @@ async fn open_hand_off_links_the_new_window_to_the_page_that_asked() {
         None,
     )
     .await;
-    let conn = mudrad::cdp::CdpConn::connect(&format!("ws://{addr}/")).await.unwrap();
+    let conn = mudrad::cdp::CdpConn::connect(&format!("ws://{addr}/"))
+        .await
+        .unwrap();
 
     let mut session = WatchSession::new(inst.id, addr.port(), "work");
     let infos = session.start(&conn).await.expect("baseline");
     let mut rec = Recorder::default();
-    session.apply_baseline(&mut store, &infos, &mut |_p: u16, t: &str, _c: &str| rec.injected.push(t.to_string()), &mut |e: u64| rec.epochs.push(e)).unwrap();
+    session
+        .apply_baseline(
+            &mut store,
+            &infos,
+            &mut |_p: u16, t: &str, _c: &str| rec.injected.push(t.to_string()),
+            &mut |e: u64| rec.epochs.push(e),
+        )
+        .unwrap();
     let (parent, _) = store.page_by_target("T1").unwrap().expect("parent row");
 
     let queue = std::sync::Arc::new(std::sync::Mutex::new(vec![
@@ -298,11 +355,21 @@ async fn open_hand_off_links_the_new_window_to_the_page_that_asked() {
             .await
             .expect("event arrives")
             .expect("stream open");
-        session.on_event(&mut store, &ev, &mut |_p: u16, t: &str, _c: &str| rec.injected.push(t.to_string()), &mut |e: u64| rec.epochs.push(e)).unwrap();
+        session
+            .on_event(
+                &mut store,
+                &ev,
+                &mut |_p: u16, t: &str, _c: &str| rec.injected.push(t.to_string()),
+                &mut |e: u64| rec.epochs.push(e),
+            )
+            .unwrap();
     }
 
     let (_, b) = store.page_by_target("T2").unwrap().expect("child row");
-    assert_eq!(b.parent_id, parent.id, "the hand-off lands as the parent link");
+    assert_eq!(
+        b.parent_id, parent.id,
+        "the hand-off lands as the parent link"
+    );
     let (_, c) = store.page_by_target("T3").unwrap().expect("stale row");
     assert_eq!(c.parent_id, 0, "a stale hand-off must not be claimed");
     assert!(queue.lock().unwrap().is_empty(), "stale entries are pruned");
@@ -316,23 +383,35 @@ async fn disconnect_marks_down_and_notifies_teardown() {
     // event stream ends, the daemon calls teardown: instance down, every
     // open page closed, final epoch notified. The mock hangs up on schedule.
     let (_d, mut store) = mk_store();
-    let inst = store.launch_started(None, "work", 9212, 4242, None, None).unwrap();
+    let inst = store
+        .launch_started(None, "work", 9212, 4242, None, None)
+        .unwrap();
     let addr = start_scripted_cdp(
         vec![page_target("T1", "https://a.test", "A", None)],
         vec![],
         Some(Duration::from_millis(120)), // mock hangs up after discovery
     )
     .await;
-    let conn = mudrad::cdp::CdpConn::connect(&format!("ws://{addr}/")).await.unwrap();
+    let conn = mudrad::cdp::CdpConn::connect(&format!("ws://{addr}/"))
+        .await
+        .unwrap();
 
     let mut session = WatchSession::new(inst.id, addr.port(), "work");
     let infos = session.start(&conn).await.expect("baseline");
     let mut rec = Recorder::default();
-    session.apply_baseline(&mut store, &infos, &mut |_p: u16, t: &str, _c: &str| rec.injected.push(t.to_string()), &mut |e: u64| rec.epochs.push(e)).unwrap();
+    session
+        .apply_baseline(
+            &mut store,
+            &infos,
+            &mut |_p: u16, t: &str, _c: &str| rec.injected.push(t.to_string()),
+            &mut |e: u64| rec.epochs.push(e),
+        )
+        .unwrap();
 
     // the daemon event loop: ends when next_event returns None
-    while let Some(_ev) =
-        tokio::time::timeout(Duration::from_secs(5), conn.next_event()).await.unwrap()
+    while let Some(_ev) = tokio::time::timeout(Duration::from_secs(5), conn.next_event())
+        .await
+        .unwrap()
     {
         // no scripted events; only the hangup matters
     }
@@ -340,7 +419,13 @@ async fn disconnect_marks_down_and_notifies_teardown() {
 
     let (_, inst_row) = store.instance_for_context("work").unwrap().unwrap();
     assert_eq!(inst_row.running, 0, "disconnect marks the instance down");
-    assert!(store.pages_of_instance(inst.id, false).unwrap().iter().all(|(_, p)| p.closed_at != 0));
+    assert!(
+        store
+            .pages_of_instance(inst.id, false)
+            .unwrap()
+            .iter()
+            .all(|(_, p)| p.closed_at != 0)
+    );
     assert_eq!(rec.injected, vec!["T1"]);
     assert_eq!(rec.epochs.len(), 2, "{:?}", rec.epochs); // baseline + teardown
     assert_eq!(store.epoch().unwrap(), *rec.epochs.last().unwrap());
@@ -353,7 +438,9 @@ async fn command_failure_before_baseline_means_teardown_and_stop() {
     // then drops: start() fails -> the daemon tears down and never
     // touches the pages table.
     let (_d, mut store) = mk_store();
-    let inst = store.launch_started(None, "work", 9213, 4242, None, None).unwrap();
+    let inst = store
+        .launch_started(None, "work", 9213, 4242, None, None)
+        .unwrap();
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -366,7 +453,9 @@ async fn command_failure_before_baseline_means_teardown_and_stop() {
             });
         }
     });
-    let conn = mudrad::cdp::CdpConn::connect(&format!("ws://{addr}/")).await.unwrap();
+    let conn = mudrad::cdp::CdpConn::connect(&format!("ws://{addr}/"))
+        .await
+        .unwrap();
 
     let mut session = WatchSession::new(inst.id, addr.port(), "work");
     let start = tokio::time::timeout(Duration::from_secs(15), session.start(&conn))

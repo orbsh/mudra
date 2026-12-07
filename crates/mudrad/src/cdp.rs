@@ -22,14 +22,14 @@
 //! — the daemon only reads `id`/`method`/`params`/`result`/`error`.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use futures_util::{SinkExt, StreamExt};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::sync::{mpsc, oneshot, Mutex};
+use tokio::sync::{Mutex, mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message;
 
 /// Header/body split for the minimal GET: read until headers are
@@ -42,7 +42,9 @@ pub(crate) fn body_complete(buf: &[u8]) -> BodyState<'_> {
         Some(head_end) => {
             let headers = String::from_utf8_lossy(&buf[..head_end]).to_lowercase();
             let cl = headers.lines().find_map(|l| {
-                l.trim_start().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0))
+                l.trim_start()
+                    .strip_prefix("content-length:")
+                    .map(|v| v.trim().parse::<usize>().unwrap_or(0))
             });
             match cl {
                 Some(n) if buf.len() >= head_end + 4 + n => {
@@ -67,7 +69,10 @@ pub(crate) enum BodyState<'a> {
 fn parse_json_body(raw: &[u8]) -> CdpResult<Value> {
     let text = String::from_utf8_lossy(raw);
     // headers present -> body after the blank line; bare body (odd peer) -> as-is
-    let body = text.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or(text.as_ref());
+    let body = text
+        .split_once("\r\n\r\n")
+        .map(|(_, b)| b)
+        .unwrap_or(text.as_ref());
     serde_json::from_str(body).map_err(|e| CdpError::Io(format!("bad json: {e}")))
 }
 
@@ -121,9 +126,7 @@ pub async fn list_targets(port: u16) -> CdpResult<Vec<Value>> {
 /// only answers when the response carries no length header.
 async fn http_get_json(port: u16, path: &str) -> CdpResult<Value> {
     let mut sock = TcpStream::connect(("127.0.0.1", port)).await?;
-    let req = format!(
-        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
-    );
+    let req = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
     sock.write_all(req.as_bytes()).await?;
     let mut buf = Vec::new();
     let mut tmp = [0u8; 4096];
@@ -140,7 +143,10 @@ async fn http_get_json(port: u16, path: &str) -> CdpResult<Value> {
             BodyState::ToEof => {
                 sock.read_to_end(&mut buf).await?;
                 let text = String::from_utf8_lossy(&buf);
-                let b = text.split_once("\r\n\r\n").map(|(_, x)| x).unwrap_or(text.as_ref());
+                let b = text
+                    .split_once("\r\n\r\n")
+                    .map(|(_, x)| x)
+                    .unwrap_or(text.as_ref());
                 break b.as_bytes().to_vec();
             }
         }
@@ -151,9 +157,8 @@ async fn http_get_json(port: u16, path: &str) -> CdpResult<Value> {
     })
 }
 
-type WsStream = tokio_tungstenite::WebSocketStream<
-    tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
->;
+type WsStream =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 type SplitSink = futures_util::stream::SplitSink<WsStream, Message>;
 
 /// A live browser-level CDP connection. One reader task owns the socket's
@@ -195,7 +200,9 @@ impl CdpConn {
         let reader = tokio::spawn(async move {
             while let Some(msg) = stream.next().await {
                 let Ok(Message::Text(t)) = msg else { break };
-                let Ok(v) = serde_json::from_str::<Value>(&t) else { continue };
+                let Ok(v) = serde_json::from_str::<Value>(&t) else {
+                    continue;
+                };
                 match v.get("id").and_then(Value::as_u64) {
                     Some(id) => {
                         let waiter = p2.lock().await.remove(&id);
