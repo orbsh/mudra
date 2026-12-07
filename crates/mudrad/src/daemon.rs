@@ -93,6 +93,11 @@ pub struct Daemon {
     /// Live extension sessions — the dispatch end of the §4 intercept
     /// plane (see `host`).
     pub host: Arc<crate::host::Registry>,
+    /// Where the instance profiles live (`<data>/profiles`), copied at boot so
+    /// the paths that must compare store records against the machine — the
+    /// teardown's liveness check, the boot adoption — do not queue on the
+    /// runtime mutex behind a verb.
+    pub profiles_dir: std::path::PathBuf,
     pub frontend_dir: std::path::PathBuf,
     /// Static root: the trunk build output (crates/mudra-panel/dist).
     /// R2 slice 2 switch: the served panel is the wasm bundle — the
@@ -857,6 +862,26 @@ async fn refresh_titles(d: &Daemon, instance_id: u32, port: u16, ctx: &str, hide
 /// Stream-end/never-ready teardown under one short lock.
 async fn teardown(d: &Daemon, instance_id: u32) {
     let mut store = d.store.lock().await;
+    // A watcher can end while the browser is perfectly alive: a CDP hiccup, a
+    // page that outlived its port's listener, a daemon restart racing the
+    // handshake. Stamping the rows closed then loses a live session for good —
+    // nothing re-reads them, and the console shows open pages as closed. The
+    // browser's own profile lock is the answer; only its absence means gone.
+    let owner = store
+        .instances
+        .get_row(&mudra_store::InstanceKey { id: instance_id })
+        .ok()
+        .flatten()
+        .filter(|i| !i.profile.is_empty())
+        .and_then(|i| crate::spawn::profile_owner(&d.profiles_dir.join(&i.profile)));
+    if owner.is_some() {
+        eprintln!(
+            "[mudrad] instance {instance_id}: watcher ended but the browser still holds its profile; rows left open"
+        );
+        drop(store);
+        d.watched.lock().await.remove(&instance_id);
+        return;
+    }
     let mut bumped: Option<u64> = None;
     if let Err(e) = WatchSession::teardown(&mut store, instance_id, &mut |e| bumped = Some(e)) {
         // nothing to undo: the instance is gone either way, and the next
@@ -1176,44 +1201,72 @@ pub async fn scheduler(d: Arc<Daemon>) {
     let mut ticker = tokio::time::interval(std::time::Duration::from_secs(2));
     loop {
         ticker.tick().await;
-        let mut retired = false;
+        let mut changed = false;
         let candidates: Vec<(u32, u16, String)> = {
             let mut store = d.store.lock().await;
             let mut out = Vec::new();
             match mudra_store::all_keys(&store.instances) {
                 Ok(keys) => {
                     for k in keys {
-                        match store.instances.get_row(&k) {
-                            Ok(Some(i))
-                                if i.running == 1 && spawn::pid_alive(i.pid) && i.port > 0 =>
-                            {
-                                out.push((k.id, i.port as u16, i.profile));
-                            }
-                            // not running = no open pages. The row would
-                            // otherwise keep claiming to be live (the panel
-                            // draws open rows live, closed rows struck
-                            // through) — and nothing else closes it, because
-                            // there is no watcher session to tear down.
-                            Ok(_) => match store.close_pages_of_instance(k.id, crate::watch::now_ms()) {
-                                Ok(Some(_)) => retired = true,
-                                Ok(None) => {}
-                                Err(e) => eprintln!(
-                                    "[mudrad] scheduler could not retire instance {}'s pages: {e}",
-                                    k.id
-                                ),
-                            },
+                        let i = match store.instances.get_row(&k) {
+                            Ok(Some(i)) => i,
+                            Ok(None) => continue,
                             // a mid-walk refusal ends this round, not the
                             // loop: the next tick starts over (2s later)
                             Err(e) => {
                                 eprintln!("[mudrad] scheduler instance read failed: {e}");
                                 break;
                             }
+                        };
+                        if i.running == 1 && spawn::pid_alive(i.pid) && i.port > 0 {
+                            out.push((k.id, i.port as u16, i.profile));
+                            continue;
+                        }
+                        // The row says dead. The machine may disagree: a browser
+                        // under a DIFFERENT pid still owning the profile is the
+                        // shape of a row that lost its browser — a duplicate
+                        // spawn overwrote port/pid, a watcher died — while the
+                        // window kept running. Adopt it instead of closing rows
+                        // nobody asked to close.
+                        let live = (!i.profile.is_empty())
+                            .then(|| spawn::live_instance(&d.profiles_dir.join(&i.profile)))
+                            .flatten()
+                            .filter(|(pid, _)| *pid != i.pid);
+                        if let Some((pid, port)) = live {
+                            match store.launch_started(Some(&k), &i.profile, port as u32, pid, None, None) {
+                                Ok(_) => {
+                                    eprintln!(
+                                        "[mudrad] scheduler: adopted {} ({}) on port {port}",
+                                        k.id, i.profile
+                                    );
+                                    changed = true;
+                                    out.push((k.id, port, i.profile.clone()));
+                                }
+                                Err(e) => eprintln!(
+                                    "[mudrad] scheduler could not adopt instance {}: {e}",
+                                    k.id
+                                ),
+                            }
+                            continue;
+                        }
+                        // really gone = no open pages. The row would otherwise
+                        // keep claiming to be live (the panel draws open rows
+                        // live, closed rows struck through) — and nothing else
+                        // closes it, because there is no watcher session to tear
+                        // down.
+                        match store.close_pages_of_instance(k.id, crate::watch::now_ms()) {
+                            Ok(Some(_)) => changed = true,
+                            Ok(None) => {}
+                            Err(e) => eprintln!(
+                                "[mudrad] scheduler could not retire instance {}'s pages: {e}",
+                                k.id
+                            ),
                         }
                     }
                 }
                 Err(e) => eprintln!("[mudrad] scheduler instance scan failed: {e}"),
             }
-            if retired {
+            if changed {
                 d.publish_store(&mut store);
             }
             out
@@ -1281,6 +1334,7 @@ pub async fn run() -> Result<(), String> {
 
     let (delta_tx, _) = broadcast::channel(256);
     let d = Arc::new(Daemon {
+        profiles_dir: real.profiles_dir.clone(),
         store: Arc::new(Mutex::new(store)),
         rt: Arc::new(Mutex::new(real)),
         delta_tx,

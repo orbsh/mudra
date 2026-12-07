@@ -121,6 +121,46 @@ fn singleton_pid(profile_dir: &Path) -> Option<u32> {
     name.rsplit('-').next()?.parse().ok()
 }
 
+/// The pid holding `profile_dir`, if that process is still alive.
+///
+/// Chromium's own lock is the only honest answer to "is this profile open?": a
+/// store row can be stale, a pid can be reused, but the link the browser itself
+/// wrote names the process that owns the directory. Zombies read as dead
+/// (`pid_alive`), because an exited child answers `kill(pid, 0)` too.
+pub fn profile_owner(profile_dir: &Path) -> Option<u32> {
+    singleton_pid(profile_dir).filter(|pid| pid_alive(*pid))
+}
+
+/// The live browser on `profile_dir` and the devtools port it is serving.
+///
+/// This is the OS truth a daemon restart needs: the child can outlive the
+/// process that spawned it (a systemd unit restarts, the browser keeps running),
+/// and from then on the store row says one thing while the machine says another.
+/// Adopting is only safe with both halves — the owning pid and a port that
+/// actually answers `/json/version`.
+pub fn live_instance(profile_dir: &Path) -> Option<(u32, u16)> {
+    let pid = profile_owner(profile_dir)?;
+    let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    let port = port_from_cmdline(&cmdline)?;
+    if crate::runtime::devtools_json(port, "/json/version").is_err() {
+        return None;
+    }
+    Some((pid, port))
+}
+
+/// `--remote-debugging-port=N` out of a NUL-separated argv, if the process
+/// carries one. Split out because argv parsing is the one part of adoption that
+/// can be tested without a browser.
+pub fn port_from_cmdline(cmdline: &[u8]) -> Option<u16> {
+    const FLAG: &[u8] = b"--remote-debugging-port=";
+    cmdline
+        .split(|b| *b == 0)
+        .find_map(|arg| arg.strip_prefix(FLAG))
+        .and_then(|n| std::str::from_utf8(n).ok())
+        .and_then(|n| n.trim().parse::<u16>().ok())
+        .filter(|p| *p != 0)
+}
+
 /// Is a browser process holding this profile right now?
 ///
 /// Load-bearing before any cache clear: deleting `Default/Service Worker/…`
@@ -161,6 +201,39 @@ fn clear_caches_at(profile_dir: &Path, points: &[&str]) -> usize {
         }
     }
     cleared
+}
+
+#[cfg(test)]
+mod tests {
+    use super::port_from_cmdline;
+
+    #[test]
+    fn the_devtools_port_comes_out_of_argv() {
+        let argv = b"chromium\0--app=https://a\0--remote-debugging-port=9201\0--test-type\0";
+        assert_eq!(port_from_cmdline(argv), Some(9201));
+    }
+
+    #[test]
+    fn a_locked_profile_names_its_live_owner() {
+        // chromium's own lock is the answer this code trusts: the link is
+        // `hostname-pid`, and only a live process counts
+        let dir = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(
+            format!("host-{}", std::process::id()),
+            dir.path().join("SingletonLock"),
+        )
+        .unwrap();
+        assert_eq!(super::profile_owner(dir.path()), Some(std::process::id()));
+        assert_eq!(super::live_instance(dir.path()), None, "no devtools port in our argv");
+    }
+
+    #[test]
+    fn no_port_means_no_instance_to_adopt() {
+        assert_eq!(port_from_cmdline(b"chromium\0--app=https://a\0"), None);
+        assert_eq!(port_from_cmdline(b""), None);
+        // a join launch carries no port on purpose: it has no devtools
+        assert_eq!(port_from_cmdline(b"chromium\0--app=https://a\0"), None);
+    }
 }
 
 /// Flags shared by new-instance and join launches.

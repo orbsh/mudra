@@ -1,11 +1,18 @@
-//! Boot-time session resume.
+//! Boot-time session resume: adopt what is alive, then restore what is not.
 //!
-//! Chromium children carry PDEATHSIG and die with mudrad, so every daemon
-//! restart (the update path) leaves the pages table saying "open" with no
-//! target behind it. The table is already the session record: on start we take
-//! the open rows, stamp them closed — the previous process's windows are gone —
-//! and reopen each url through the normal `/open` path, grouped by context and
-//! in the order the pages were last opened.
+//! A chromium child can outlive mudrad — the unit restarts and the window keeps
+//! running — so the table cannot be trusted either way at boot. Two halves, in
+//! this order:
+//!
+//! 1. **Adopt.** Every instance whose profile is still locked by a live browser
+//!    (`spawn::live_instance`: SingletonLock → pid → `--remote-debugging-port`,
+//!    confirmed by `/json/version`) is repaired to the OS's truth — pid, port,
+//!    running — and its rows are left alone. The scheduler starts its watcher
+//!    on the next tick and the baseline sync reopens whatever is on screen.
+//! 2. **Resume the rest.** Instances that are really gone have their open rows
+//!    stamped closed (their windows died with the old process) and their urls
+//!    reopened through the normal `/open` path, grouped by context, in the order
+//!    the pages were last opened.
 //!
 //! Reopening revives the same page ids (`upsert_target` branch (b): a new
 //! target with a closed row's url takes that row over), so tags, parents and
@@ -34,7 +41,15 @@ pub async fn run(d: Arc<Daemon>) {
     // the same exclusions the watcher uses: a settings/extension window the
     // last process left open is not part of the session to restore
     let hide = crate::pages::exclusions_from(&d.config_default);
-    let groups = match take_session(&d, &hide).await {
+    // The browser is the truth, not the table: a chromium child can outlive the
+    // process that spawned it (the unit restarts, the window keeps running), so
+    // adopt what is alive BEFORE deciding what died. Closing first and
+    // reopening would spawn a second browser into a profile that is already in
+    // use — the spawn dies (profile singleton), its row overwrites the live
+    // one, and the real window's pages stay closed with nothing pointing at
+    // them.
+    let adopted = adopt_live(&d).await;
+    let groups = match take_session(&d, &hide, &adopted).await {
         Ok(g) => g,
         Err(e) => {
             eprintln!("[mudrad] resume: {e}");
@@ -59,12 +74,55 @@ pub async fn run(d: Arc<Daemon>) {
 /// Closing first is what lets the new targets revive these very rows instead
 /// of appending duplicates (upsert matches target id first, then a closed row
 /// of the same instance + url).
+/// Repair every instance row whose browser is still running, and report the ids
+/// so the close-and-reopen half leaves their pages alone. The scheduler picks
+/// them up on its next tick (it watches `running == 1` rows whose pid is alive),
+/// and the watcher's baseline sync reopens whatever is on screen.
+async fn adopt_live(d: &Arc<Daemon>) -> Vec<u32> {
+    let mut ids = Vec::new();
+    let mut store = d.store.lock().await;
+    let Ok(keys) = mudra_store::all_keys(&store.instances) else {
+        return ids;
+    };
+    for k in keys {
+        let Some(inst) = store.instances.get_row(&k).ok().flatten() else {
+            continue;
+        };
+        if inst.profile.is_empty() {
+            continue;
+        }
+        let Some((pid, port)) = crate::spawn::live_instance(&d.profiles_dir.join(&inst.profile))
+        else {
+            continue;
+        };
+        if inst.pid != pid || inst.port != port as u32 || inst.running != 1 {
+            if let Err(e) =
+                store.launch_started(Some(&k), &inst.profile, port as u32, pid, None, None)
+            {
+                eprintln!("[mudrad] resume: instance {} could not be adopted: {e}", k.id);
+                continue;
+            }
+            eprintln!(
+                "[mudrad] resume: adopted instance {} ({}) on port {port}",
+                k.id, inst.profile
+            );
+        }
+        ids.push(k.id);
+    }
+    if !ids.is_empty() {
+        let _ = store.persist();
+        d.publish_store(&mut store);
+    }
+    ids
+}
+
 async fn take_session(
     d: &Arc<Daemon>,
     hide: &[String],
+    adopt: &[u32],
 ) -> Result<Vec<(String, Vec<String>)>, String> {
     let mut store = d.store.lock().await;
-    let open = close_open(&mut store, crate::watch::now_ms(), hide)?;
+    let open = close_open(&mut store, crate::watch::now_ms(), hide, adopt)?;
     if open.is_empty() {
         return Ok(Vec::new());
     }
@@ -80,10 +138,15 @@ fn close_open(
     store: &mut mudra_store::MudraStore,
     ts: u64,
     hide: &[String],
+    adopt: &[u32],
 ) -> Result<Vec<Open>, String> {
     let mut open: Vec<Open> = Vec::new();
     let instances = mudra_store::all_keys(&store.instances).map_err(|e| e.to_string())?;
     for ik in instances {
+        // an adopted instance is still on screen: its rows are the session
+        if adopt.contains(&ik.id) {
+            continue;
+        }
         let Some(inst) = store.instances.get_row(&ik).map_err(|e| e.to_string())? else {
             continue;
         };
@@ -202,7 +265,7 @@ mod tests {
         let (pk, _) = store.page_by_target("t2").unwrap().unwrap();
         store.close_page(&pk, 1_500).unwrap();
 
-        let session = group(close_open(&mut store, 2_000, &hide()).unwrap());
+        let session = group(close_open(&mut store, 2_000, &hide(), &[]).unwrap());
         assert_eq!(
             session,
             vec![("work".to_string(), vec!["https://a".to_string()])]
@@ -216,8 +279,44 @@ mod tests {
                 .all(|(_, p)| p.closed_at != 0)
         );
         assert!(
-            close_open(&mut store, 3_000, &hide()).unwrap().is_empty(),
+            close_open(&mut store, 3_000, &hide(), &[]).unwrap().is_empty(),
             "a second boot has nothing to do"
+        );
+    }
+
+    #[test]
+    fn an_adopted_instance_keeps_its_rows_open() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut store = MudraStore::open(dir.path()).unwrap();
+        let live = store
+            .launch_started(None, "inbox", 9200, 4242, None, None)
+            .unwrap();
+        store
+            .sync_targets(live.id, &[target("t1", "https://a")], 1_000, false)
+            .unwrap();
+        let dead = store
+            .launch_started(None, "work", 9201, 4343, None, None)
+            .unwrap();
+        store
+            .sync_targets(dead.id, &[target("t2", "https://b")], 1_000, false)
+            .unwrap();
+
+        // the browser behind `live` is still running: adopt it, resume the rest
+        let session = group(close_open(&mut store, 2_000, &hide(), &[live.id]).unwrap());
+        assert_eq!(
+            session,
+            vec![("work".to_string(), vec!["https://b".to_string()])],
+            "only the dead instance's urls are reopened"
+        );
+        assert_eq!(
+            store
+                .pages_of_instance(live.id, false)
+                .unwrap()
+                .iter()
+                .filter(|(_, p)| p.closed_at == 0)
+                .count(),
+            1,
+            "the adopted instance's page is still open"
         );
     }
 
@@ -259,7 +358,7 @@ mod tests {
             )
             .unwrap();
 
-        let session = group(close_open(&mut store, 2_000, &hide()).unwrap());
+        let session = group(close_open(&mut store, 2_000, &hide(), &[]).unwrap());
         assert_eq!(
             session,
             vec![("work".to_string(), vec!["https://a".to_string()])]

@@ -339,6 +339,33 @@ impl<'a, R: Runtime> Controller<'a, R> {
             self.hand_off_parent(parent, port, &url);
             return Ok(json!({"mode": "joined", "port": port, "ctx": ctx}));
         }
+        // The store is a record; the machine is the truth. A browser that
+        // outlived a daemon restart still owns its profile (SingletonLock) and
+        // still serves its own devtools port — spawning here would only produce
+        // a second chromium that refuses to start (profile singleton) and
+        // overwrite the row that pointed at the live one, orphaning its pages.
+        if let Some((pid, port)) = spawn::live_instance(&self.rt.profile_dir(&ctx)) {
+            let ext = inst
+                .as_ref()
+                .and_then(|(_, i)| or_none(&i.extensions).map(str::to_string));
+            self.store
+                .launch_started(
+                    inst.as_ref().map(|(k, _)| k),
+                    &ctx,
+                    port as u32,
+                    pid,
+                    self.proxy.as_deref(),
+                    ext.as_deref(),
+                )
+                .map_err(serr)?;
+            self.rt
+                .launch_join(&ctx, &url, self.proxy.as_deref(), ext.as_deref())
+                .map_err(|e| e.to_string())?;
+            let title = self.store.page_title_for_url(&url).map_err(serr)?.unwrap_or_default();
+            self.store.history_bump(&url, &title, crate::watch::now_ms()).map_err(serr)?;
+            self.hand_off_parent(parent, port, &url);
+            return Ok(json!({ "mode": "adopted", "port": port, "pid": pid, "ctx": ctx }));
+        }
         // new instance: the proxy comes from config.kdl (per-context rows no
         // longer carry one); extensions stay per-context
         let proxy = self.proxy.clone();

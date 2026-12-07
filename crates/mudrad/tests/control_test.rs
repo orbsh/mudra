@@ -104,6 +104,11 @@ impl Fake {
 }
 
 impl Runtime for Fake {
+    // no browser exists under a temp tree, so adoption never fires in tests
+    fn profile_dir(&self, ctx: &str) -> std::path::PathBuf {
+        std::path::PathBuf::from("/nonexistent-profiles").join(ctx)
+    }
+
     fn launch_new(&mut self, ctx: &str, url: &str, _port: u16, proxy: Option<&str>, _ext: Option<&str>) -> Result<u32, String> {
         self.calls.push(Call::LaunchNew {
             ctx: ctx.into(),

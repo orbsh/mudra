@@ -128,6 +128,10 @@ pub trait Runtime {
     fn notify(&mut self, epoch: u64);
     /// Live page targets of an instance (CDP /json, type=page rows).
     fn list_targets(&mut self, port: u16) -> Result<Vec<serde_json::Value>, String>;
+    /// Where this context's browser profile lives — the directory whose
+    /// `SingletonLock` names the process that owns it, which is how a daemon
+    /// restart tells a live browser from a stale row.
+    fn profile_dir(&self, ctx: &str) -> std::path::PathBuf;
     /// The window-manager seam (see `wm`): windows, workspaces and widths in
     /// neutral terms, with the backend detected at startup. `Err` when no
     /// compositor backend is available or it refuses — the window verbs cannot
@@ -274,6 +278,10 @@ impl Runtime for Real {
 
     fn launch_join(&mut self, ctx: &str, url: &str, proxy: Option<&str>, extensions: Option<&str>) -> Result<(), String> {
         self.launch(ctx, url, None, proxy, extensions).map(|_| ())
+    }
+
+    fn profile_dir(&self, ctx: &str) -> std::path::PathBuf {
+        self.profiles_dir.join(ctx)
     }
 
     fn close_target(&mut self, port: u16, target_id: &str) -> Result<(), String> {
