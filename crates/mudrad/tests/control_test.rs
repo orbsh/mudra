@@ -805,6 +805,11 @@ fn focus_page_acts_on_both_planes() {
     let k = seeded(&mut h);
     let pk = h.store.page_by_target("T1").unwrap().unwrap().0;
     h.verb("/focus_page", json!({"page_id": pk.id})).unwrap();
+    // the press is recorded where the address bar's ranking lives: one visit,
+    // and the row is pushed again so the panel's count moves with it
+    let (hits, at) = h.store.history_hits("https://a.test/page").unwrap();
+    assert_eq!(hits, 1, "one activation recorded");
+    assert!(at > 0, "with the time it happened");
     let pid = std::process::id();
     assert_eq!(
         h.calls(),
@@ -813,9 +818,23 @@ fn focus_page_acts_on_both_planes() {
                 port: 9301,
                 target: "T1".into()
             },
-            Call::FocusWindow { pid }
+            Call::FocusWindow { pid },
+            // the click changed what the panel shows (the hit count) without
+            // touching the page row, so the row is marked dirty for the push
+            Call::Notify(2)
         ]
     );
+    // and the row the panel draws carries the count and its time
+    let rows = h.verb("/ctx_pages", json!({"ctx": "work"})).unwrap();
+    let row = rows["pages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == pk.id)
+        .cloned()
+        .unwrap();
+    assert_eq!(row["hits"], 1);
+    assert_eq!(row["hit_at"].as_u64().unwrap(), at);
     // closed page -> not found
     h.store.close_target(k.id, "T1", 2000).unwrap();
     assert!(h.verb("/focus_page", json!({"page_id": pk.id})).is_err());
@@ -1270,10 +1289,14 @@ fn reopen_routes_through_open_and_rejects_deleted() {
     h.verb("/reopen", json!({"page_id": pk.id})).unwrap();
     assert_eq!(
         h.calls(),
-        vec![Call::LaunchJoin {
-            ctx: "work".into(),
-            url: "https://a.test/page".into()
-        }]
+        vec![
+            // the reopen is an activation: recorded, and pushed
+            Call::Notify(3),
+            Call::LaunchJoin {
+                ctx: "work".into(),
+                url: "https://a.test/page".into()
+            }
+        ]
     );
     // deleted row -> refused
     h.store.delete_page(&pk, 3000).unwrap();

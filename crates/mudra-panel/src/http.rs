@@ -109,6 +109,12 @@ pub struct PageInfo {
     pub parent_id: u64,
     #[serde(default)]
     pub opened_at: u64,
+    /// Activations recorded for this row's url: the counter and the last one
+    /// (the panel cannot follow the browser, so the press is what it knows).
+    #[serde(default)]
+    pub hits: u32,
+    #[serde(default)]
+    pub hit_at: u64,
     #[serde(default)]
     pub closed: bool,
     /// the instance's profile — the panel shows every context at once, so

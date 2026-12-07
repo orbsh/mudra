@@ -1391,6 +1391,31 @@ impl MudraStore {
         Ok(out)
     }
 
+    /// Mark a page row as moved by a write that did not touch it
+    /// (`/focus_page` records the click in `history`, which is not a page row)
+    /// and return the new epoch, so the panel's delta carries the row again.
+    pub fn mark_page_dirty(&mut self, id: u64) -> StoreResult<u64> {
+        self.touch_page(id);
+        self.bump_epoch()
+    }
+
+    /// The recorded activations of one url: `(hits, last_at)` from `history`,
+    /// or zero when the url was never opened. One index probe, exact row only
+    /// (the index is a prefix scan, so a short url also matches its longer
+    /// children).
+    pub fn history_hits(&self, url: &str) -> StoreResult<(u32, u64)> {
+        Ok(self
+            .history
+            .scan::<ByHistoryUrl>(url.as_bytes())
+            .collect::<okm_core::error::Result<Vec<_>>>()?
+            .into_iter()
+            .find_map(|(_, _, row)| {
+                row.filter(|r| r.url == url)
+                    .map(|r| (r.visits.min(u32::MAX as u64) as u32, r.last_at))
+            })
+            .unwrap_or((0, 0)))
+    }
+
     /// Subtree of pages opened by `parent` (CDP openerId sorting).
     pub fn page_children(&self, parent_id: u64) -> StoreResult<Vec<(PageKey, Page)>> {
         Ok(self

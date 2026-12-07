@@ -930,7 +930,19 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
             on:mouseleave={move |_| shot_sig.set(None)}
         >{title}</a>
     };
-    let meta = view! { <span class="meta">{time_ago(p.opened_at)}</span> };
+    let hits = p.hits;
+    let hit_at = p.hit_at;
+    let opened_at = p.opened_at;
+    let meta_text = move || {
+        if hits == 0 {
+            time_ago(opened_at)
+        } else {
+            format!("{} · {}× · {}", time_ago(opened_at), hits, time_ago(hit_at))
+        }
+    };
+    let meta = view! {
+        <span class="meta" title="opened · times you activated it · last time">{meta_text}</span>
+    };
 
     // row-2: one rank axis per rank root + one capsule per plain tag + ＋
     let axes_row = cx.axes;
@@ -1113,7 +1125,11 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
             <div class="kids">
                 <For
                     each=move || kids.clone()
-                    key=|n| Arc::as_ptr(&n.p) as usize
+                    // The key carries the activation record as well: the delta
+                    // patches a row in place (same Arc, same pointer), so a
+                    // pointer-only key left the printed count frozen at the
+                    // value the node was built with.
+                    key=|n| (Arc::as_ptr(&n.p) as usize, n.p.hits, n.p.hit_at)
                     children={
                         let cx = cx.clone();
                         move |k: Node| page_node(k, cx.clone())

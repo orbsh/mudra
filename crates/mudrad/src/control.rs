@@ -853,7 +853,17 @@ impl<'a, R: Runtime> Controller<'a, R> {
             .ok_or("instance down")?;
         self.rt.activate_target(inst.port as u16, &page.target_id)?;
         self.rt.focus_window(inst.pid, &page.title, &page.url); // best effort
-        Ok(json!({"focused": page_id}))
+        // The click is the record: what the browser shows afterwards is not
+        // something the console can see (the reader switches windows freely),
+        // so the visit goes where the address bar's ranking already lives —
+        // one `visits` counter and one `last_at` per url. The page row itself
+        // is untouched, so it is marked dirty for the push.
+        self.store
+            .history_bump(&page.url, &page.title, crate::watch::now_ms())
+            .map_err(serr)?;
+        let epoch = self.store.mark_page_dirty(page_id).map_err(serr)?;
+        self.rt.notify(epoch);
+        Ok(json!({"focused": page_id, "port": inst.port}))
     }
 
     /// POST /hop_page {step, tabId?, page_id?} — focus the previous/next open
@@ -1073,6 +1083,15 @@ impl<'a, R: Runtime> Controller<'a, R> {
             by_inst.entry(p.instance_id).or_default().push((k, p));
         }
         let tags = self.store.tags_of_all_pages().map_err(serr)?;
+        // activations are recorded per url (the same table the address bar
+        // ranks by), so one pass answers every row instead of a probe per row
+        let visits: std::collections::HashMap<String, (u32, u64)> = self
+            .store
+            .history_all()
+            .map_err(serr)?
+            .into_iter()
+            .map(|h| (h.url, (h.visits.min(u32::MAX as u64) as u32, h.last_at)))
+            .collect();
         let mut out = Vec::new();
         for (ik, inst) in insts {
             let mut pages = by_inst.remove(&ik.id).unwrap_or_default();
@@ -1085,7 +1104,8 @@ impl<'a, R: Runtime> Controller<'a, R> {
                     continue;
                 }
                 let tag_ids = tags.get(&pk.id).cloned().unwrap_or_default();
-                out.push(page_row(pk, &p, &inst, tag_ids));
+                let hits = visits.get(&p.url).copied().unwrap_or((0, 0));
+                out.push(page_row(pk, &p, &inst, tag_ids, hits));
             }
         }
         Ok(json!({"pages": out}))
@@ -1415,6 +1435,12 @@ impl<'a, R: Runtime> Controller<'a, R> {
             .map(|i| i.profile)
             .filter(|c| !c.is_empty())
             .ok_or(format!("page {page_id} has no context instance"))?;
+        // a reopen is an activation as well: the same press on the same row
+        self.store
+            .history_bump(&page.url, &page.title, crate::watch::now_ms())
+            .map_err(serr)?;
+        let epoch = self.store.mark_page_dirty(page_id).map_err(serr)?;
+        self.rt.notify(epoch);
         let url = page.url.clone();
         let parent = page.parent_id;
         let answer = self.open(&json!({ "url": url.clone(), "ctx": ctx }))?;
@@ -2221,6 +2247,7 @@ pub(crate) fn page_row(
     p: &mudra_store::Page,
     inst: &mudra_store::Instance,
     tag_ids: Vec<u32>,
+    hits: (u32, u64),
 ) -> Value {
     json!({
         "id": pk.id,
@@ -2231,6 +2258,8 @@ pub(crate) fn page_row(
         "target_id": p.target_id,
         "parent_id": p.parent_id,
         "opened_at": p.opened_at,
+        "hits": hits.0,
+        "hit_at": hits.1,
         "closed": p.closed_at != 0,
         "port": inst.port,
         "ctx": inst.profile,
@@ -2264,6 +2293,7 @@ pub(crate) fn row_for_page(
         &p,
         &inst,
         tags.get(&id).cloned().unwrap_or_default(),
+        store.history_hits(&p.url).map_err(serr)?,
     )))
 }
 
