@@ -203,39 +203,6 @@ fn clear_caches_at(profile_dir: &Path, points: &[&str]) -> usize {
     cleared
 }
 
-#[cfg(test)]
-mod tests {
-    use super::port_from_cmdline;
-
-    #[test]
-    fn the_devtools_port_comes_out_of_argv() {
-        let argv = b"chromium\0--app=https://a\0--remote-debugging-port=9201\0--test-type\0";
-        assert_eq!(port_from_cmdline(argv), Some(9201));
-    }
-
-    #[test]
-    fn a_locked_profile_names_its_live_owner() {
-        // chromium's own lock is the answer this code trusts: the link is
-        // `hostname-pid`, and only a live process counts
-        let dir = tempfile::tempdir().unwrap();
-        std::os::unix::fs::symlink(
-            format!("host-{}", std::process::id()),
-            dir.path().join("SingletonLock"),
-        )
-        .unwrap();
-        assert_eq!(super::profile_owner(dir.path()), Some(std::process::id()));
-        assert_eq!(super::live_instance(dir.path()), None, "no devtools port in our argv");
-    }
-
-    #[test]
-    fn no_port_means_no_instance_to_adopt() {
-        assert_eq!(port_from_cmdline(b"chromium\0--app=https://a\0"), None);
-        assert_eq!(port_from_cmdline(b""), None);
-        // a join launch carries no port on purpose: it has no devtools
-        assert_eq!(port_from_cmdline(b"chromium\0--app=https://a\0"), None);
-    }
-}
-
 /// Flags shared by new-instance and join launches.
 fn base_args(app_url: &str, profile_dir: &Path) -> Vec<String> {
     vec![
@@ -362,4 +329,41 @@ pub fn mudra_home() -> Result<PathBuf, String> {
 
 pub fn profile_dir(name: &str) -> Result<PathBuf, String> {
     Ok(mudra_home()?.join("profiles").join(name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::port_from_cmdline;
+
+    #[test]
+    fn the_devtools_port_comes_out_of_argv() {
+        let argv = b"chromium\0--app=https://a\0--remote-debugging-port=9201\0--test-type\0";
+        assert_eq!(port_from_cmdline(argv), Some(9201));
+    }
+
+    #[test]
+    fn a_locked_profile_names_its_live_owner() {
+        // chromium's own lock is the answer this code trusts: the link is
+        // `hostname-pid`, and only a live process counts
+        let dir = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(
+            format!("host-{}", std::process::id()),
+            dir.path().join("SingletonLock"),
+        )
+        .unwrap();
+        assert_eq!(super::profile_owner(dir.path()), Some(std::process::id()));
+        assert_eq!(
+            super::live_instance(dir.path()),
+            None,
+            "no devtools port in our argv"
+        );
+    }
+
+    #[test]
+    fn no_port_means_no_instance_to_adopt() {
+        assert_eq!(port_from_cmdline(b"chromium\0--app=https://a\0"), None);
+        assert_eq!(port_from_cmdline(b""), None);
+        // a join launch carries no port on purpose: it has no devtools
+        assert_eq!(port_from_cmdline(b"chromium\0--app=https://a\0"), None);
+    }
 }

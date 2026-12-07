@@ -99,7 +99,10 @@ async fn adopt_live(d: &Arc<Daemon>) -> Vec<u32> {
             if let Err(e) =
                 store.launch_started(Some(&k), &inst.profile, port as u32, pid, None, None)
             {
-                eprintln!("[mudrad] resume: instance {} could not be adopted: {e}", k.id);
+                eprintln!(
+                    "[mudrad] resume: instance {} could not be adopted: {e}",
+                    k.id
+                );
                 continue;
             }
             eprintln!(
@@ -279,7 +282,9 @@ mod tests {
                 .all(|(_, p)| p.closed_at != 0)
         );
         assert!(
-            close_open(&mut store, 3_000, &hide(), &[]).unwrap().is_empty(),
+            close_open(&mut store, 3_000, &hide(), &[])
+                .unwrap()
+                .is_empty(),
             "a second boot has nothing to do"
         );
     }

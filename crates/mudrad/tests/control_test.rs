@@ -3,29 +3,58 @@
 //! that records calls and answers target probes). State assertions
 //! read the real fjall store; effect assertions read the recorded call
 //! list. Run: `cargo test -p mudrad --test control_test`.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unwrap_in_result, clippy::panic_in_result_fn)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unwrap_in_result,
+    clippy::panic_in_result_fn
+)]
 
+use mudra_store::{Instance, InstanceKey, MudraStore, PageKey, Tag, TagKey, state};
 use mudrad::control::Controller;
 use mudrad::runtime::Runtime;
-use mudra_store::{
-    Instance, InstanceKey, MudraStore, PageKey, Tag, TagKey, state,
-};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashSet;
 
 /// Recorded effect, in call order.
 #[derive(Debug, PartialEq, Clone)]
 enum Call {
-    LaunchNew { ctx: String, url: String, proxy: Option<String> },
-    LaunchJoin { ctx: String, url: String },
-    CloseTarget { port: u16, target: String },
-    Activate { port: u16, target: String },
+    LaunchNew {
+        ctx: String,
+        url: String,
+        proxy: Option<String>,
+    },
+    LaunchJoin {
+        ctx: String,
+        url: String,
+    },
+    CloseTarget {
+        port: u16,
+        target: String,
+    },
+    Activate {
+        port: u16,
+        target: String,
+    },
     Kill(u32),
-    FocusWindow { pid: u32 },
-    ApplyWidth { pid: u32, prop: f64 },
+    FocusWindow {
+        pid: u32,
+    },
+    ApplyWidth {
+        pid: u32,
+        prop: f64,
+    },
     Notify(u64),
-    Shot { port: u16, target: String },
-    Page { port: u16, target: String, method: String },
+    Shot {
+        port: u16,
+        target: String,
+    },
+    Page {
+        port: u16,
+        target: String,
+        method: String,
+    },
     Wm(String),
     Panel,
 }
@@ -52,11 +81,13 @@ impl mudrad::wm::Wm for Fake {
         Ok(())
     }
     fn move_to_workspace(&mut self, win: mudrad::wm::WmId, workspace: &str) -> Result<(), String> {
-        self.calls.push(Call::Wm(format!("move {win} -> {workspace}")));
+        self.calls
+            .push(Call::Wm(format!("move {win} -> {workspace}")));
         Ok(())
     }
     fn set_width(&mut self, win: mudrad::wm::WmId, proportion: f64) -> Result<(), String> {
-        self.calls.push(Call::Wm(format!("width {win} {proportion}")));
+        self.calls
+            .push(Call::Wm(format!("width {win} {proportion}")));
         Ok(())
     }
 }
@@ -109,7 +140,14 @@ impl Runtime for Fake {
         std::path::PathBuf::from("/nonexistent-profiles").join(ctx)
     }
 
-    fn launch_new(&mut self, ctx: &str, url: &str, _port: u16, proxy: Option<&str>, _ext: Option<&str>) -> Result<u32, String> {
+    fn launch_new(
+        &mut self,
+        ctx: &str,
+        url: &str,
+        _port: u16,
+        proxy: Option<&str>,
+        _ext: Option<&str>,
+    ) -> Result<u32, String> {
         self.calls.push(Call::LaunchNew {
             ctx: ctx.into(),
             url: url.into(),
@@ -117,16 +155,31 @@ impl Runtime for Fake {
         });
         Ok(self.next_pid)
     }
-    fn launch_join(&mut self, ctx: &str, url: &str, _proxy: Option<&str>, _ext: Option<&str>) -> Result<(), String> {
-        self.calls.push(Call::LaunchJoin { ctx: ctx.into(), url: url.into() });
+    fn launch_join(
+        &mut self,
+        ctx: &str,
+        url: &str,
+        _proxy: Option<&str>,
+        _ext: Option<&str>,
+    ) -> Result<(), String> {
+        self.calls.push(Call::LaunchJoin {
+            ctx: ctx.into(),
+            url: url.into(),
+        });
         Ok(())
     }
     fn close_target(&mut self, port: u16, target_id: &str) -> Result<(), String> {
-        self.calls.push(Call::CloseTarget { port, target: target_id.into() });
+        self.calls.push(Call::CloseTarget {
+            port,
+            target: target_id.into(),
+        });
         Ok(())
     }
     fn activate_target(&mut self, port: u16, target_id: &str) -> Result<(), String> {
-        self.calls.push(Call::Activate { port, target: target_id.into() });
+        self.calls.push(Call::Activate {
+            port,
+            target: target_id.into(),
+        });
         Ok(())
     }
     fn target_exists(&mut self, port: u16, target_id: &str) -> bool {
@@ -140,18 +193,33 @@ impl Runtime for Fake {
         self.calls.push(Call::FocusWindow { pid });
     }
     fn apply_site_width(&mut self, pid: u32, proportion: f64) {
-        self.calls.push(Call::ApplyWidth { pid, prop: proportion });
+        self.calls.push(Call::ApplyWidth {
+            pid,
+            prop: proportion,
+        });
     }
     fn notify(&mut self, epoch: u64) {
         self.calls.push(Call::Notify(epoch));
     }
     fn screenshot(&mut self, port: u16, target_id: &str) -> Result<Option<String>, String> {
-        self.calls.push(Call::Shot { port, target: target_id.into() });
+        self.calls.push(Call::Shot {
+            port,
+            target: target_id.into(),
+        });
         Ok(self.shot_answer.clone())
     }
-    fn page_command(&mut self, port: u16, target_id: &str, method: &str,
-                    _params: serde_json::Value) -> Result<Option<serde_json::Value>, String> {
-        self.calls.push(Call::Page { port, target: target_id.into(), method: method.into() });
+    fn page_command(
+        &mut self,
+        port: u16,
+        target_id: &str,
+        method: &str,
+        _params: serde_json::Value,
+    ) -> Result<Option<serde_json::Value>, String> {
+        self.calls.push(Call::Page {
+            port,
+            target: target_id.into(),
+            method: method.into(),
+        });
         Ok(self.page_answers.get(method).cloned())
     }
     fn list_targets(&mut self, port: u16) -> Result<Vec<serde_json::Value>, String> {
@@ -184,6 +252,10 @@ struct Harness {
     rt: Fake,
     /// what `mudra vault` would find under <data>/extensions (None = nothing).
     vault_dir: Option<std::path::PathBuf>,
+    /// The two hand-off queues the verbs fill for the watcher, kept across
+    /// calls so a test can read what a verb queued.
+    pending: Vec<mudrad::watch::PendingParent>,
+    revive: Vec<mudrad::watch::PendingRevive>,
 }
 
 impl Harness {
@@ -197,19 +269,33 @@ impl Harness {
             dir.path().join("out").display()
         );
         std::fs::write(dir.path().join("config.kdl"), cfg).unwrap();
-        Harness { _dir: dir, store, rt: Fake::new(), vault_dir: None }
+        Harness {
+            _dir: dir,
+            store,
+            rt: Fake::new(),
+            vault_dir: None,
+            pending: Vec::new(),
+            revive: Vec::new(),
+        }
     }
 
     /// Run one verb. The split borrow (store / rt) is why Controller is
     /// built per call.
     fn verb(&mut self, path: &str, body: Value) -> Result<Value, String> {
-        let Harness { store, rt, vault_dir, .. } = self;
+        let Harness {
+            store,
+            rt,
+            vault_dir,
+            pending,
+            revive,
+            ..
+        } = self;
         let config = self._dir.path().join("config.kdl");
-        let mut pending = Vec::new();
         let mut c = Controller {
             store,
             rt,
-            pending: &mut pending,
+            pending,
+            revive,
             vault_dir: vault_dir.clone(),
             proxy: None,
             config_default: &config,
@@ -228,27 +314,66 @@ impl Harness {
 /// Seed: situation root + `work` leaf; a running instance for `work`
 /// with one open page (target T1 at https://a.test).
 fn seeded(h: &mut Harness) -> InstanceKey {
-    let sit = TagKey { id: h.store.next_id(state::TAG_ID).unwrap() as u32 };
-    h.store.tags.put(&sit, &Tag { name: "situation".into(), parent_id: -1, ..Default::default() }).unwrap();
-    let work = TagKey { id: h.store.next_id(state::TAG_ID).unwrap() as u32 };
-    h.store.tags.put(&work, &Tag { name: "work".into(), parent_id: sit.id as i32, isolated: 1, ..Default::default() }).unwrap();
+    let sit = TagKey {
+        id: h.store.next_id(state::TAG_ID).unwrap() as u32,
+    };
+    h.store
+        .tags
+        .put(
+            &sit,
+            &Tag {
+                name: "situation".into(),
+                parent_id: -1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let work = TagKey {
+        id: h.store.next_id(state::TAG_ID).unwrap() as u32,
+    };
+    h.store
+        .tags
+        .put(
+            &work,
+            &Tag {
+                name: "work".into(),
+                parent_id: sit.id as i32,
+                isolated: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
 
-    let k = InstanceKey { id: h.store.next_id(state::INSTANCE_ID).unwrap() as u32 };
-    h.store.instances.put(
-        &k,
-        &Instance { profile: "work".into(), port: 9301, pid: std::process::id(), running: 1, proxy: "http://p:1".into(), extensions: "/e1".into() },
-    ).unwrap();
-    h.store.sync_targets(
-        k.id,
-        &[mudra_store::TargetInfo {
-            target_id: "T1".into(),
-            url: "https://a.test/page".into(),
-            title: "Alpha".into(),
-            opener_id: String::new(),
-        }],
-        1000,
-        false,
-    ).unwrap();
+    let k = InstanceKey {
+        id: h.store.next_id(state::INSTANCE_ID).unwrap() as u32,
+    };
+    h.store
+        .instances
+        .put(
+            &k,
+            &Instance {
+                profile: "work".into(),
+                port: 9301,
+                pid: std::process::id(),
+                running: 1,
+                proxy: "http://p:1".into(),
+                extensions: "/e1".into(),
+            },
+        )
+        .unwrap();
+    h.store
+        .sync_targets(
+            k.id,
+            &[mudra_store::TargetInfo {
+                target_id: "T1".into(),
+                url: "https://a.test/page".into(),
+                title: "Alpha".into(),
+                opener_id: String::new(),
+            }],
+            1000,
+            false,
+        )
+        .unwrap();
     k
 }
 
@@ -267,14 +392,26 @@ fn open_joins_a_live_instance_without_touching_the_store() {
     // no new instance row, pages untouched until the watcher reports.
     let mut h = Harness::new();
     let k = seeded(&mut h);
-    h.store.put_state_text(state::CURRENT_CONTEXT, "work").unwrap();
+    h.store
+        .put_state_text(state::CURRENT_CONTEXT, "work")
+        .unwrap();
     let epoch_before = h.store.epoch().unwrap();
 
     let r = h.verb("/open", json!({"url": "https://b.test"})).unwrap();
     assert_eq!(r["mode"], "joined");
     assert_eq!(r["port"], 9301);
-    assert_eq!(h.calls(), vec![Call::LaunchJoin { ctx: "work".into(), url: "https://b.test".into() }]);
-    assert_eq!(h.store.epoch().unwrap(), epoch_before, "the join itself writes no state");
+    assert_eq!(
+        h.calls(),
+        vec![Call::LaunchJoin {
+            ctx: "work".into(),
+            url: "https://b.test".into()
+        }]
+    );
+    assert_eq!(
+        h.store.epoch().unwrap(),
+        epoch_before,
+        "the join itself writes no state"
+    );
     // the page is NOT recorded here — CDP/watcher owns the row lifecycle
     assert_eq!(h.store.pages_of_instance(k.id, false).unwrap().len(), 1);
 }
@@ -285,15 +422,34 @@ fn open_creates_an_instance_when_none_exists() {
     // port in 9200.. range; url bare -> https normalized.
     let mut h = Harness::new();
     let sit = TagKey { id: 1 };
-    h.store.tags.put(&sit, &Tag { name: "situation".into(), parent_id: -1, ..Default::default() }).unwrap();
-    let r = h.verb("/open", json!({"url": "example.com", "ctx": "inbox"})).unwrap();
+    h.store
+        .tags
+        .put(
+            &sit,
+            &Tag {
+                name: "situation".into(),
+                parent_id: -1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let r = h
+        .verb("/open", json!({"url": "example.com", "ctx": "inbox"}))
+        .unwrap();
     assert_eq!(r["mode"], "new");
     assert_eq!(r["ctx"], "inbox");
     let port = r["port"].as_u64().unwrap() as u16;
     assert!((9200..9400).contains(&port));
     let calls = h.calls();
-    assert!(matches!(&calls[0], Call::LaunchNew { ctx, url, proxy: None } if ctx == "inbox" && url == "https://example.com"), "{calls:?}");
-    let (_, inst) = h.store.instance_for_context("inbox").expect("store read").expect("row written");
+    assert!(
+        matches!(&calls[0], Call::LaunchNew { ctx, url, proxy: None } if ctx == "inbox" && url == "https://example.com"),
+        "{calls:?}"
+    );
+    let (_, inst) = h
+        .store
+        .instance_for_context("inbox")
+        .expect("store read")
+        .expect("row written");
     assert_eq!(inst.running, 1);
     assert_eq!(inst.port as u16, port);
 }
@@ -307,14 +463,43 @@ fn open_treats_an_empty_ctx_as_absent() {
     // browser used, and the window kept running a stale or broken worker.
     let mut h = Harness::new();
     let sit = TagKey { id: 1 };
-    h.store.tags.put(&sit, &Tag { name: "situation".into(), parent_id: -1, ..Default::default() }).unwrap();
-    let inbox = TagKey { id: h.store.next_id(state::TAG_ID).unwrap() as u32 };
-    h.store.tags.put(&inbox, &Tag { name: "inbox".into(), parent_id: sit.id as i32, ..Default::default() }).unwrap();
-    h.store.put_state_text(state::CURRENT_CONTEXT, "inbox").unwrap();
+    h.store
+        .tags
+        .put(
+            &sit,
+            &Tag {
+                name: "situation".into(),
+                parent_id: -1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let inbox = TagKey {
+        id: h.store.next_id(state::TAG_ID).unwrap() as u32,
+    };
+    h.store
+        .tags
+        .put(
+            &inbox,
+            &Tag {
+                name: "inbox".into(),
+                parent_id: sit.id as i32,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    h.store
+        .put_state_text(state::CURRENT_CONTEXT, "inbox")
+        .unwrap();
 
-    let r = h.verb("/open", json!({"url": "https://z.test", "ctx": ""})).unwrap();
+    let r = h
+        .verb("/open", json!({"url": "https://z.test", "ctx": ""}))
+        .unwrap();
     assert_eq!(r["mode"], "new");
-    assert_eq!(r["ctx"], "inbox", "empty ctx resolves like an absent one: {r}");
+    assert_eq!(
+        r["ctx"], "inbox",
+        "empty ctx resolves like an absent one: {r}"
+    );
     let calls = h.calls();
     assert!(
         matches!(&calls[0], Call::LaunchNew { ctx, .. } if ctx == "inbox"),
@@ -335,7 +520,9 @@ fn open_replaces_a_dead_instance_row_and_carries_config() {
     let mut inst = h.store.instances.get_row(&k).unwrap().unwrap();
     inst.pid = u32::MAX;
     h.store.instances.put(&k, &inst).unwrap();
-    h.store.put_state_text(state::CURRENT_CONTEXT, "work").unwrap();
+    h.store
+        .put_state_text(state::CURRENT_CONTEXT, "work")
+        .unwrap();
 
     let r = h.verb("/open", json!({"url": "https://c.test"})).unwrap();
     assert_eq!(r["mode"], "new", "a dead pid must never be joined");
@@ -356,13 +543,17 @@ fn launch_takes_the_proxy_from_the_controller_not_the_row() {
     // row no longer has a say (a store rebuild used to lose it).
     let mut h = Harness::new();
     seeded(&mut h);
-    h.store.put_state_text(state::CURRENT_CONTEXT, "work").unwrap();
+    h.store
+        .put_state_text(state::CURRENT_CONTEXT, "work")
+        .unwrap();
     let mut pending = Vec::new();
+    let mut revive = Vec::new();
     let config = h._dir.path().join("config.kdl");
     let mut c = Controller {
         store: &mut h.store,
         rt: &mut h.rt,
         pending: &mut pending,
+        revive: &mut revive,
         vault_dir: h.vault_dir.clone(),
         proxy: Some("127.0.0.1:7890".into()),
         config_default: &config,
@@ -370,8 +561,11 @@ fn launch_takes_the_proxy_from_the_controller_not_the_row() {
         config_local: std::path::Path::new("/nonexistent-local.kdl"),
         excluded: Vec::new(),
     };
-    c.handle("/add", &json!({"url": "https://x.test", "ctx": "work"})).unwrap();
-    let r = c.handle("/open", &json!({"url": "https://y.test", "ctx": "inbox"})).unwrap();
+    c.handle("/add", &json!({"url": "https://x.test", "ctx": "work"}))
+        .unwrap();
+    let r = c
+        .handle("/open", &json!({"url": "https://y.test", "ctx": "inbox"}))
+        .unwrap();
     assert_eq!(r["mode"], "new");
     let calls = h.rt.take_calls();
     // add joins (no spawn); the open of a fresh context spawns with the proxy
@@ -391,14 +585,28 @@ fn open_applies_remembered_site_width() {
     // window manager exactly on the NEW-instance path.
     let mut h = Harness::new();
     let swk = mudra_store::SiteWidthKey { id: 1 };
-    h.store.site_widths.put(
-        &swk,
-        &mudra_store::SiteWidth { site: "news.ycombinator.com".into(), proportion: okm_core::Quant::<4>::new(0.618) },
-    ).unwrap();
-    let r = h.verb("/open", json!({"url": "https://news.ycombinator.com/item?id=1", "ctx": "inbox"})).unwrap();
+    h.store
+        .site_widths
+        .put(
+            &swk,
+            &mudra_store::SiteWidth {
+                site: "news.ycombinator.com".into(),
+                proportion: okm_core::Quant::<4>::new(0.618),
+            },
+        )
+        .unwrap();
+    let r = h
+        .verb(
+            "/open",
+            json!({"url": "https://news.ycombinator.com/item?id=1", "ctx": "inbox"}),
+        )
+        .unwrap();
     let pid = r["pid"].as_u64().unwrap() as u32;
     let calls = h.calls();
-    assert!(calls.contains(&Call::ApplyWidth { pid, prop: 0.618 }), "{calls:?}");
+    assert!(
+        calls.contains(&Call::ApplyWidth { pid, prop: 0.618 }),
+        "{calls:?}"
+    );
 }
 
 // ================= add =================
@@ -408,7 +616,9 @@ fn add_never_spawns_silently() {
     // Contract: /add requires a live instance; otherwise a named error
     // pointing at /open (Python: "use open first").
     let mut h = Harness::new();
-    let e = h.verb("/add", json!({"url": "https://x.test", "ctx": "work"})).unwrap_err();
+    let e = h
+        .verb("/add", json!({"url": "https://x.test", "ctx": "work"}))
+        .unwrap_err();
     assert!(e.contains("not running; use open first"), "{e}");
     assert!(h.calls().is_empty());
 }
@@ -417,9 +627,17 @@ fn add_never_spawns_silently() {
 fn add_joins_the_live_instance() {
     let mut h = Harness::new();
     seeded(&mut h);
-    let r = h.verb("/add", json!({"url": "https://x.test", "ctx": "work"})).unwrap();
+    let r = h
+        .verb("/add", json!({"url": "https://x.test", "ctx": "work"}))
+        .unwrap();
     assert_eq!(r["mode"], "joined");
-    assert_eq!(h.calls(), vec![Call::LaunchJoin { ctx: "work".into(), url: "https://x.test".into() }]);
+    assert_eq!(
+        h.calls(),
+        vec![Call::LaunchJoin {
+            ctx: "work".into(),
+            url: "https://x.test".into()
+        }]
+    );
 }
 
 // ================= close_page / close_ctx =================
@@ -431,11 +649,28 @@ fn close_page_targets_the_matching_open_page() {
     // destroyed event, not here (single close path).
     let mut h = Harness::new();
     let k = seeded(&mut h);
-    let r = h.verb("/close_page", json!({"query": "a.test", "ctx": "work"})).unwrap();
+    let r = h
+        .verb("/close_page", json!({"query": "a.test", "ctx": "work"}))
+        .unwrap();
     assert_eq!(r["closed"], "https://a.test/page");
-    assert_eq!(h.calls(), vec![Call::CloseTarget { port: 9301, target: "T1".into() }]);
-    assert_eq!(h.store.pages_of_instance(k.id, false).unwrap()[0].1.closed_at, 0, "row untouched by the verb");
-    assert!(h.verb("/close_page", json!({"query": "nomatch", "ctx": "work"})).is_err());
+    assert_eq!(
+        h.calls(),
+        vec![Call::CloseTarget {
+            port: 9301,
+            target: "T1".into()
+        }]
+    );
+    assert_eq!(
+        h.store.pages_of_instance(k.id, false).unwrap()[0]
+            .1
+            .closed_at,
+        0,
+        "row untouched by the verb"
+    );
+    assert!(
+        h.verb("/close_page", json!({"query": "nomatch", "ctx": "work"}))
+            .is_err()
+    );
 }
 
 #[test]
@@ -460,7 +695,10 @@ fn ctx_switch_validates_and_notifies() {
     assert_eq!(h.store.state_text(state::CURRENT_CONTEXT).unwrap(), "work");
     let calls = h.calls();
     assert!(matches!(&calls[..], [Call::Notify(_)]));
-    assert_eq!(h.verb("/ctx", json!({"ctx": "nope"})), Err("not a situation leaf: \"nope\"".into()));
+    assert_eq!(
+        h.verb("/ctx", json!({"ctx": "nope"})),
+        Err("not a situation leaf: \"nope\"".into())
+    );
 }
 
 // ================= tag / tags =================
@@ -471,30 +709,71 @@ fn tag_toggles_through_tab_resolution() {
     // flips added/removed and notifies the new epoch.
     let mut h = Harness::new();
     let k = seeded(&mut h);
-    let t = TagKey { id: h.store.next_id(state::TAG_ID).unwrap() as u32 };
-    h.store.tags.put(&t, &Tag { name: "unread".into(), parent_id: -1, ..Default::default() }).unwrap();
+    let t = TagKey {
+        id: h.store.next_id(state::TAG_ID).unwrap() as u32,
+    };
+    h.store
+        .tags
+        .put(
+            &t,
+            &Tag {
+                name: "unread".into(),
+                parent_id: -1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
     h.rt.live_targets.insert((9301, "123".into())); // extension tabId
 
-    let r = h.verb("/tag", json!({"tabId": "123", "url": "https://a.test/page", "tag": "unread"})).unwrap();
+    let r = h
+        .verb(
+            "/tag",
+            json!({"tabId": "123", "url": "https://a.test/page", "tag": "unread"}),
+        )
+        .unwrap();
     assert_eq!(r["action"], "added");
     let pk = h.store.page_by_target("T1").unwrap().unwrap().0;
     assert_eq!(h.store.tags_of_page(&pk).unwrap(), vec![t.clone()]);
     assert!(h.calls().iter().any(|c| matches!(c, Call::Notify(_))));
 
-    let r = h.verb("/tag", json!({"tabId": "123", "url": "https://a.test/page", "tag": "unread"})).unwrap();
+    let r = h
+        .verb(
+            "/tag",
+            json!({"tabId": "123", "url": "https://a.test/page", "tag": "unread"}),
+        )
+        .unwrap();
     assert_eq!(r["action"], "removed");
     assert!(h.store.tags_of_page(&pk).unwrap().is_empty());
     let _ = k;
 
-    assert!(h.verb("/tag", json!({"tabId": "123", "url": "https://a.test/page", "tag": "ghost"})).is_err(), "unknown tag");
+    assert!(
+        h.verb(
+            "/tag",
+            json!({"tabId": "123", "url": "https://a.test/page", "tag": "ghost"})
+        )
+        .is_err(),
+        "unknown tag"
+    );
 }
 
 #[test]
 fn tags_drills_root_and_named_parent() {
     let mut h = Harness::new();
     seeded(&mut h); // situation -> work
-    let inbox = TagKey { id: h.store.next_id(state::TAG_ID).unwrap() as u32 };
-    h.store.tags.put(&inbox, &Tag { name: "inbox".into(), parent_id: 1, ..Default::default() }).unwrap();
+    let inbox = TagKey {
+        id: h.store.next_id(state::TAG_ID).unwrap() as u32,
+    };
+    h.store
+        .tags
+        .put(
+            &inbox,
+            &Tag {
+                name: "inbox".into(),
+                parent_id: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
     let root = h.verb("/tags", json!({})).unwrap();
     assert_eq!(root["tags"], json!(["situation"]));
     let under = h.verb("/tags", json!({"parent": "situation"})).unwrap();
@@ -527,7 +806,16 @@ fn focus_page_acts_on_both_planes() {
     let pk = h.store.page_by_target("T1").unwrap().unwrap().0;
     h.verb("/focus_page", json!({"page_id": pk.id})).unwrap();
     let pid = std::process::id();
-    assert_eq!(h.calls(), vec![Call::Activate { port: 9301, target: "T1".into() }, Call::FocusWindow { pid }]);
+    assert_eq!(
+        h.calls(),
+        vec![
+            Call::Activate {
+                port: 9301,
+                target: "T1".into()
+            },
+            Call::FocusWindow { pid }
+        ]
+    );
     // closed page -> not found
     h.store.close_target(k.id, "T1", 2000).unwrap();
     assert!(h.verb("/focus_page", json!({"page_id": pk.id})).is_err());
@@ -545,8 +833,18 @@ fn hop_page_walks_the_ring_and_wraps() {
         .sync_targets(
             k.id,
             &[
-                mudra_store::TargetInfo { target_id: "T2".into(), url: "https://b.test".into(), title: "Beta".into(), opener_id: String::new() },
-                mudra_store::TargetInfo { target_id: "T3".into(), url: "https://c.test".into(), title: "Gamma".into(), opener_id: String::new() },
+                mudra_store::TargetInfo {
+                    target_id: "T2".into(),
+                    url: "https://b.test".into(),
+                    title: "Beta".into(),
+                    opener_id: String::new(),
+                },
+                mudra_store::TargetInfo {
+                    target_id: "T3".into(),
+                    url: "https://c.test".into(),
+                    title: "Gamma".into(),
+                    opener_id: String::new(),
+                },
             ],
             2000,
             false,
@@ -556,33 +854,65 @@ fn hop_page_walks_the_ring_and_wraps() {
     let c = h.store.page_by_target("T3").unwrap().unwrap().0;
     let _ = h.calls();
 
-    let r = h.verb("/hop_page", json!({"page_id": a.id, "step": 1})).unwrap();
+    let r = h
+        .verb("/hop_page", json!({"page_id": a.id, "step": 1}))
+        .unwrap();
     assert_eq!(r["focused"], b.id, "next from the first page is the second");
     assert_eq!(r["total"], 3);
-    let r = h.verb("/hop_page", json!({"page_id": a.id, "step": -1})).unwrap();
-    assert_eq!(r["focused"], c.id, "previous from the first wraps to the last");
+    let r = h
+        .verb("/hop_page", json!({"page_id": a.id, "step": -1}))
+        .unwrap();
+    assert_eq!(
+        r["focused"], c.id,
+        "previous from the first wraps to the last"
+    );
 
-    let r = h.verb("/hop_page", json!({"tabId": "T2", "step": 1})).unwrap();
+    let r = h
+        .verb("/hop_page", json!({"tabId": "T2", "step": 1}))
+        .unwrap();
     assert_eq!(r["focused"], c.id);
     // the extension's real identity is a chrome tabId (not a target id) plus the
     // page's own url: the url is what resolves
-    let r = h.verb("/hop_page", json!({"tabId": "987654", "url": "https://b.test/", "step": 1})).unwrap();
-    assert_eq!(r["focused"], c.id, "url names the caller when the tab id names nothing");
+    let r = h
+        .verb(
+            "/hop_page",
+            json!({"tabId": "987654", "url": "https://b.test/", "step": 1}),
+        )
+        .unwrap();
+    assert_eq!(
+        r["focused"], c.id,
+        "url names the caller when the tab id names nothing"
+    );
     let r = h.verb("/hop_page", json!({"step": 1})).unwrap();
-    assert_eq!(r["focused"], a.id, "no caller: forward starts at the first page");
+    assert_eq!(
+        r["focused"], a.id,
+        "no caller: forward starts at the first page"
+    );
     let r = h.verb("/hop_page", json!({"step": -1})).unwrap();
-    assert_eq!(r["focused"], c.id, "no caller: back starts at the last page");
+    assert_eq!(
+        r["focused"], c.id,
+        "no caller: back starts at the last page"
+    );
 
     assert!(
-        h.calls().iter().filter(|c| matches!(c, Call::Activate { .. })).count() == 6,
+        h.calls()
+            .iter()
+            .filter(|c| matches!(c, Call::Activate { .. }))
+            .count()
+            == 6,
         "every hop is one activate"
     );
 
-    assert!(h.verb("/hop_page", json!({"page_id": a.id, "step": 0})).is_err(), "step 0 is not a hop");
+    assert!(
+        h.verb("/hop_page", json!({"page_id": a.id, "step": 0}))
+            .is_err(),
+        "step 0 is not a hop"
+    );
     h.store.close_target(k.id, "T2", 3000).unwrap();
     h.store.close_target(k.id, "T3", 3000).unwrap();
     assert!(
-        h.verb("/hop_page", json!({"page_id": a.id, "step": 1})).is_err(),
+        h.verb("/hop_page", json!({"page_id": a.id, "step": 1}))
+            .is_err(),
         "one page is not a ring"
     );
 }
@@ -590,7 +920,9 @@ fn hop_page_walks_the_ring_and_wraps() {
 #[test]
 fn ctx_status_answers_console_role_without_lookup() {
     let mut h = Harness::new();
-    let r = h.verb("/ctx_status", json!({"url": "http://127.0.0.1:9299/"})).unwrap();
+    let r = h
+        .verb("/ctx_status", json!({"url": "http://127.0.0.1:9299/"}))
+        .unwrap();
     assert_eq!(r["role"], "console");
     assert!(r["ctx"].is_null());
     assert_eq!(r["tags"].as_array().unwrap().len(), 0);
@@ -605,14 +937,43 @@ fn ctx_status_resolves_page_role_with_tag_paths() {
     let k = seeded(&mut h);
     let _ = k;
     h.rt.live_targets.insert((9301, "77".into()));
-    let state_root = TagKey { id: h.store.next_id(state::TAG_ID).unwrap() as u32 };
-    h.store.tags.put(&state_root, &Tag { name: "state".into(), parent_id: -1, ..Default::default() }).unwrap();
-    let unread = TagKey { id: h.store.next_id(state::TAG_ID).unwrap() as u32 };
-    h.store.tags.put(&unread, &Tag { name: "unread".into(), parent_id: state_root.id as i32, ..Default::default() }).unwrap();
+    let state_root = TagKey {
+        id: h.store.next_id(state::TAG_ID).unwrap() as u32,
+    };
+    h.store
+        .tags
+        .put(
+            &state_root,
+            &Tag {
+                name: "state".into(),
+                parent_id: -1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let unread = TagKey {
+        id: h.store.next_id(state::TAG_ID).unwrap() as u32,
+    };
+    h.store
+        .tags
+        .put(
+            &unread,
+            &Tag {
+                name: "unread".into(),
+                parent_id: state_root.id as i32,
+                ..Default::default()
+            },
+        )
+        .unwrap();
     let pk = h.store.page_by_target("T1").unwrap().unwrap().0;
     h.store.link_page_tag(&pk, &unread).unwrap();
 
-    let r = h.verb("/ctx_status", json!({"tabId": "77", "url": "https://a.test/page"})).unwrap();
+    let r = h
+        .verb(
+            "/ctx_status",
+            json!({"tabId": "77", "url": "https://a.test/page"}),
+        )
+        .unwrap();
     assert_eq!(r["role"], "page");
     assert_eq!(r["ctx"], "work");
     assert_eq!(r["tags"], json!(["state::unread"]));
@@ -640,11 +1001,38 @@ fn forest_shapes_roots_rank_axis_and_paths() {
     // leaves in id order; current resolves through the same default.
     let mut h = Harness::new();
     let _k = seeded(&mut h); // situation -> work
-    let imp = TagKey { id: h.store.next_id(state::TAG_ID).unwrap() as u32 };
-    h.store.tags.put(&imp, &Tag { name: "importance".into(), parent_id: -1, ..Default::default() }).unwrap();
-    let hi = TagKey { id: h.store.next_id(state::TAG_ID).unwrap() as u32 };
-    h.store.tags.put(&hi, &Tag { name: "high".into(), parent_id: imp.id as i32, rank: 3, ..Default::default() }).unwrap();
-    h.store.put_state_text(state::CURRENT_CONTEXT, "work").unwrap();
+    let imp = TagKey {
+        id: h.store.next_id(state::TAG_ID).unwrap() as u32,
+    };
+    h.store
+        .tags
+        .put(
+            &imp,
+            &Tag {
+                name: "importance".into(),
+                parent_id: -1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let hi = TagKey {
+        id: h.store.next_id(state::TAG_ID).unwrap() as u32,
+    };
+    h.store
+        .tags
+        .put(
+            &hi,
+            &Tag {
+                name: "high".into(),
+                parent_id: imp.id as i32,
+                rank: 3,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    h.store
+        .put_state_text(state::CURRENT_CONTEXT, "work")
+        .unwrap();
 
     let r = h.verb("/forest", json!({})).unwrap();
     assert_eq!(r["current"], "work");
@@ -665,8 +1053,21 @@ fn forest_shapes_roots_rank_axis_and_paths() {
 fn forest_drops_deleted_and_their_subtrees_are_orphan_free() {
     let mut h = Harness::new();
     seeded(&mut h);
-    let gone = TagKey { id: h.store.next_id(state::TAG_ID).unwrap() as u32 };
-    h.store.tags.put(&gone, &Tag { name: "gone".into(), parent_id: 1, deleted: 1, ..Default::default() }).unwrap();
+    let gone = TagKey {
+        id: h.store.next_id(state::TAG_ID).unwrap() as u32,
+    };
+    h.store
+        .tags
+        .put(
+            &gone,
+            &Tag {
+                name: "gone".into(),
+                parent_id: 1,
+                deleted: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
     let r = h.verb("/forest", json!({})).unwrap();
     let kids = r["forest"][0]["children"].as_array().unwrap();
     assert!(kids.iter().all(|c| c["name"] != "gone"));
@@ -678,22 +1079,36 @@ fn ctx_pages_includes_closed_rows_with_tags() {
     // come back, position-ordered, tag_ids and closed flag per row.
     let mut h = Harness::new();
     let k = seeded(&mut h);
-    let unread = TagKey { id: h.store.next_id(state::TAG_ID).unwrap() as u32 };
-    h.store.tags.put(&unread, &Tag { name: "unread".into(), parent_id: -1, ..Default::default() }).unwrap();
+    let unread = TagKey {
+        id: h.store.next_id(state::TAG_ID).unwrap() as u32,
+    };
+    h.store
+        .tags
+        .put(
+            &unread,
+            &Tag {
+                name: "unread".into(),
+                parent_id: -1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
     let pk = h.store.page_by_target("T1").unwrap().unwrap().0;
     h.store.link_page_tag(&pk, &unread).unwrap();
     // a second page, then close it
-    h.store.sync_targets(
-        k.id,
-        &[mudra_store::TargetInfo {
-            target_id: "T2".into(),
-            url: "https://b.test".into(),
-            title: "".into(),
-            opener_id: "T1".into(),
-        }],
-        2000,
-        false,
-    ).unwrap();
+    h.store
+        .sync_targets(
+            k.id,
+            &[mudra_store::TargetInfo {
+                target_id: "T2".into(),
+                url: "https://b.test".into(),
+                title: "".into(),
+                opener_id: "T1".into(),
+            }],
+            2000,
+            false,
+        )
+        .unwrap();
     let pk2 = h.store.page_by_target("T2").unwrap().unwrap().0;
     h.store.close_target(k.id, "T2", 3000).unwrap();
 
@@ -706,7 +1121,10 @@ fn ctx_pages_includes_closed_rows_with_tags() {
     assert_eq!(p1["title"], "Alpha");
     let p2 = pages.iter().find(|p| p["id"] == pk2.id).unwrap();
     assert_eq!(p2["closed"], true);
-    assert_eq!(p2["title"], "https://b.test", "empty title falls back to url");
+    assert_eq!(
+        p2["title"], "https://b.test",
+        "empty title falls back to url"
+    );
     assert_eq!(p2["parent_id"], pk.id, "openerId backfill rode along");
 }
 
@@ -725,7 +1143,11 @@ fn ctx_pages_lists_closed_rows_after_the_instance_stopped() {
 
     let r = h.verb("/ctx_pages", json!({})).unwrap();
     let rows = r["pages"].as_array().unwrap();
-    assert_eq!(rows.len(), 1, "a stopped instance still owns its page: {rows:?}");
+    assert_eq!(
+        rows.len(),
+        1,
+        "a stopped instance still owns its page: {rows:?}"
+    );
     assert_eq!(rows[0]["closed"], true);
     assert_eq!(rows[0]["ctx"], "work");
 }
@@ -734,21 +1156,56 @@ fn ctx_pages_lists_closed_rows_after_the_instance_stopped() {
 fn set_tags_replaces_whole_set_and_filters_deleted() {
     let mut h = Harness::new();
     seeded(&mut h);
-    let a = TagKey { id: h.store.next_id(state::TAG_ID).unwrap() as u32 };
-    h.store.tags.put(&a, &Tag { name: "a".into(), parent_id: -1, ..Default::default() }).unwrap();
-    let dead = TagKey { id: h.store.next_id(state::TAG_ID).unwrap() as u32 };
-    h.store.tags.put(&dead, &Tag { name: "dead".into(), parent_id: -1, deleted: 1, ..Default::default() }).unwrap();
+    let a = TagKey {
+        id: h.store.next_id(state::TAG_ID).unwrap() as u32,
+    };
+    h.store
+        .tags
+        .put(
+            &a,
+            &Tag {
+                name: "a".into(),
+                parent_id: -1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let dead = TagKey {
+        id: h.store.next_id(state::TAG_ID).unwrap() as u32,
+    };
+    h.store
+        .tags
+        .put(
+            &dead,
+            &Tag {
+                name: "dead".into(),
+                parent_id: -1,
+                deleted: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
     let pk = h.store.page_by_target("T1").unwrap().unwrap().0;
     h.store.link_page_tag(&pk, &dead).unwrap(); // pre-existing link to a deleted tag
 
     let epoch_before = h.store.epoch().unwrap();
-    h.verb("/set_tags", json!({"page_id": pk.id, "tag_ids": [a.id, dead.id, 999]})).unwrap();
+    h.verb(
+        "/set_tags",
+        json!({"page_id": pk.id, "tag_ids": [a.id, dead.id, 999]}),
+    )
+    .unwrap();
     assert_eq!(h.store.tags_of_page(&pk).unwrap(), vec![a]);
-    assert!(h.store.epoch().unwrap() > epoch_before, "a replace always invalidates");
+    assert!(
+        h.store.epoch().unwrap() > epoch_before,
+        "a replace always invalidates"
+    );
     let calls = h.calls();
     assert!(calls.iter().any(|c| matches!(c, Call::Notify(_))));
     // unknown page -> error, no write
-    assert!(h.verb("/set_tags", json!({"page_id": 4242, "tag_ids": []})).is_err());
+    assert!(
+        h.verb("/set_tags", json!({"page_id": 4242, "tag_ids": []}))
+            .is_err()
+    );
 }
 
 #[test]
@@ -756,14 +1213,27 @@ fn create_tag_is_idempotent_under_parent_name() {
     let mut h = Harness::new();
     seeded(&mut h);
     let epoch_before = h.store.epoch().unwrap();
-    let r1 = h.verb("/create_tag", json!({"parent_id": 1, "name": "deep"})).unwrap();
-    let r2 = h.verb("/create_tag", json!({"parent_id": 1, "name": "deep"})).unwrap();
+    let r1 = h
+        .verb("/create_tag", json!({"parent_id": 1, "name": "deep"}))
+        .unwrap();
+    let r2 = h
+        .verb("/create_tag", json!({"parent_id": 1, "name": "deep"}))
+        .unwrap();
     assert_eq!(r1, r2, "same id both times");
     assert_eq!(h.store.tag_by_name("deep").unwrap().len(), 1);
     // created once bumps; the idempotent second call must not notify again
     assert!(h.store.epoch().unwrap() > epoch_before);
-    assert_eq!(h.calls().iter().filter(|c| matches!(c, Call::Notify(_))).count(), 1);
-    assert!(h.verb("/create_tag", json!({"parent_id": 1, "name": "  "})).is_err());
+    assert_eq!(
+        h.calls()
+            .iter()
+            .filter(|c| matches!(c, Call::Notify(_)))
+            .count(),
+        1
+    );
+    assert!(
+        h.verb("/create_tag", json!({"parent_id": 1, "name": "  "}))
+            .is_err()
+    );
 }
 
 #[test]
@@ -798,10 +1268,59 @@ fn reopen_routes_through_open_and_rejects_deleted() {
     let pk = h.store.page_by_target("T1").unwrap().unwrap().0;
     h.store.close_target(1, "T1", 2000).unwrap();
     h.verb("/reopen", json!({"page_id": pk.id})).unwrap();
-    assert_eq!(h.calls(), vec![Call::LaunchJoin { ctx: "work".into(), url: "https://a.test/page".into() }]);
+    assert_eq!(
+        h.calls(),
+        vec![Call::LaunchJoin {
+            ctx: "work".into(),
+            url: "https://a.test/page".into()
+        }]
+    );
     // deleted row -> refused
     h.store.delete_page(&pk, 3000).unwrap();
-    assert_eq!(h.verb("/reopen", json!({"page_id": pk.id})), Err("page is deleted".into()));
+    assert_eq!(
+        h.verb("/reopen", json!({"page_id": pk.id})),
+        Err("page is deleted".into())
+    );
+}
+
+#[test]
+fn reopen_names_the_clicked_row_and_keeps_its_parent() {
+    // Contract: `/reopen` is a click on a ROW. The verb hands that row id to
+    // the watcher, so the arriving target revives the clicked row and not a
+    // same-url duplicate, and it passes the row's parent along so a rebuild
+    // that has to insert still nests the page.
+    let mut h = Harness::new();
+    let k = seeded(&mut h);
+    h.store
+        .sync_targets(
+            k.id,
+            &[mudra_store::TargetInfo {
+                target_id: "T2".into(),
+                url: "https://b.test".into(),
+                title: "Beta".into(),
+                opener_id: "T1".into(),
+            }],
+            1100,
+            false,
+        )
+        .unwrap();
+    let parent = h.store.page_by_target("T1").unwrap().unwrap().0;
+    let child = h.store.page_by_target("T2").unwrap().unwrap().0;
+    assert_eq!(
+        h.store.pages.get_row(&child).unwrap().unwrap().parent_id,
+        parent.id
+    );
+    h.store.close_target(k.id, "T1", 2000).unwrap();
+    h.store.close_target(k.id, "T2", 2000).unwrap();
+
+    h.verb("/reopen", json!({"page_id": child.id})).unwrap();
+    assert_eq!(h.revive.len(), 1, "one click, one row named");
+    assert_eq!(h.revive[0].page, child.id, "the clicked row, not the url");
+    assert_eq!(h.revive[0].url, "https://b.test");
+    assert_eq!(h.revive[0].port, 9301);
+    assert_eq!(h.pending.len(), 1, "the parent hand-off rides along");
+    assert_eq!(h.pending[0].parent, parent.id);
+    assert_eq!(h.pending[0].url, "https://b.test");
 }
 
 #[test]
@@ -829,7 +1348,13 @@ fn shot_answers_live_pages_only() {
     h.rt.shot_answer = Some("data:image/png;base64,QUJD".into());
     let r = h.verb("/shot", json!({"page_id": pk.id})).unwrap();
     assert_eq!(r["data"], "data:image/png;base64,QUJD");
-    assert_eq!(h.calls(), vec![Call::Shot { port: 9301, target: "T1".into() }]);
+    assert_eq!(
+        h.calls(),
+        vec![Call::Shot {
+            port: 9301,
+            target: "T1".into()
+        }]
+    );
 
     h.store.close_target(1, "T1", 2000).unwrap();
     let r = h.verb("/shot", json!({"page_id": pk.id})).unwrap();
@@ -843,7 +1368,9 @@ fn shot_answers_live_pages_only() {
 fn contexts_lists_leaves_with_open_counts_and_current_mark() {
     let mut h = Harness::new();
     seeded(&mut h); // situation -> work leaf with one open page
-    h.store.put_state_text(state::CURRENT_CONTEXT, "work").unwrap();
+    h.store
+        .put_state_text(state::CURRENT_CONTEXT, "work")
+        .unwrap();
     let r = h.verb("/contexts", json!({})).unwrap();
     let list = r["contexts"].as_array().unwrap();
     assert_eq!(list.len(), 1);
@@ -856,7 +1383,8 @@ fn contexts_lists_leaves_with_open_counts_and_current_mark() {
 fn targets_passthroughs_cdp_rows_and_refuses_dead_ctx() {
     let mut h = Harness::new();
     seeded(&mut h);
-    h.rt.targets = vec![json!({"id": "T1", "type": "page", "title": "Alpha", "url": "https://a.test/page"})];
+    h.rt.targets =
+        vec![json!({"id": "T1", "type": "page", "title": "Alpha", "url": "https://a.test/page"})];
     let r = h.verb("/targets", json!({"ctx": "work"})).unwrap();
     assert_eq!(r["targets"][0]["targetId"], "T1");
     let e = h.verb("/targets", json!({"ctx": "ghost"})).unwrap_err();
@@ -871,26 +1399,33 @@ fn focus_finds_by_query_and_acts_on_both_planes() {
     // target list order, decides.
     let mut h = Harness::new();
     let k = seeded(&mut h);
-    h.store.put_state_text(state::CURRENT_CONTEXT, "work").unwrap();
+    h.store
+        .put_state_text(state::CURRENT_CONTEXT, "work")
+        .unwrap();
     // a second page in the same instance whose addressing text matches
     // more of the query ("alpha two" vs "alpha")
-    h.store.sync_targets(
-        k.id,
-        &[mudra_store::TargetInfo {
-            target_id: "T2".into(),
-            url: "https://a.test/page?t=2".into(),
-            title: "Alpha two".into(),
-            opener_id: String::new(),
-        }],
-        1100,
-        false,
-    ).unwrap();
+    h.store
+        .sync_targets(
+            k.id,
+            &[mudra_store::TargetInfo {
+                target_id: "T2".into(),
+                url: "https://a.test/page?t=2".into(),
+                title: "Alpha two".into(),
+                opener_id: String::new(),
+            }],
+            1100,
+            false,
+        )
+        .unwrap();
     h.rt.live_targets.insert((9301, "T1".into()));
     h.rt.live_targets.insert((9301, "T2".into()));
     let r = h.verb("/focus", json!({"query": "alpha two"})).unwrap();
     assert_eq!(r["label"], "Alpha two");
     let calls = h.calls();
-    assert!(matches!(&calls[0], Call::Activate { port: 9301, target } if target == "T2"), "{calls:?}");
+    assert!(
+        matches!(&calls[0], Call::Activate { port: 9301, target } if target == "T2"),
+        "{calls:?}"
+    );
     assert!(matches!(&calls[1], Call::FocusWindow { .. }));
 
     // a dead target is skipped in ranked order: T2 down -> T1 is next
@@ -899,7 +1434,10 @@ fn focus_finds_by_query_and_acts_on_both_planes() {
     let r = h.verb("/focus", json!({"query": "alpha"})).unwrap();
     assert_eq!(r["label"], "Alpha");
     let calls = h.calls();
-    assert!(matches!(&calls[0], Call::Activate { port: 9301, target } if target == "T1"), "{calls:?}");
+    assert!(
+        matches!(&calls[0], Call::Activate { port: 9301, target } if target == "T1"),
+        "{calls:?}"
+    );
 
     h.rt.take_calls();
     let e = h.verb("/focus", json!({"query": "zzz"})).unwrap_err();
@@ -913,20 +1451,31 @@ fn focus_finds_by_query_and_acts_on_both_planes() {
     let r = h.verb("/focus", json!({"query": "al"})).unwrap();
     assert_eq!(r["label"], "Alpha");
     let calls = h.calls();
-    assert!(matches!(&calls[0], Call::Activate { port: 9301, target } if target == "T1"), "{calls:?}");
+    assert!(
+        matches!(&calls[0], Call::Activate { port: 9301, target } if target == "T1"),
+        "{calls:?}"
+    );
 }
 
 #[test]
 fn nav_goto_reloads_the_rightmost_open_page() {
     let mut h = Harness::new();
     let k = seeded(&mut h);
-    h.store.put_state_text(state::CURRENT_CONTEXT, "work").unwrap();
-    h.rt.page_answers.insert("Page.navigate".into(), json!({"result": {}}));
-    let r = h.verb("/nav", json!({"cmd": "goto", "url": "b.test/next"})).unwrap();
+    h.store
+        .put_state_text(state::CURRENT_CONTEXT, "work")
+        .unwrap();
+    h.rt.page_answers
+        .insert("Page.navigate".into(), json!({"result": {}}));
+    let r = h
+        .verb("/nav", json!({"cmd": "goto", "url": "b.test/next"}))
+        .unwrap();
     assert_eq!(r["ok"], true);
     let calls = h.calls();
-    assert!(matches!(&calls[0], Call::Page { port, target, method }
-        if *port == 9301 && target == "T1" && method == "Page.navigate"), "{calls:?}");
+    assert!(
+        matches!(&calls[0], Call::Page { port, target, method }
+        if *port == 9301 && target == "T1" && method == "Page.navigate"),
+        "{calls:?}"
+    );
     let _ = k;
     let e = h.verb("/nav", json!({"cmd": "goto"})).unwrap_err();
     assert_eq!(e, "goto needs url");
@@ -938,19 +1487,24 @@ fn nav_history_step_jumps_to_the_adjacent_entry() {
     // currentIndex + delta; out-of-range answers an error (no guessing).
     let mut h = Harness::new();
     seeded(&mut h);
-    h.store.put_state_text(state::CURRENT_CONTEXT, "work").unwrap();
+    h.store
+        .put_state_text(state::CURRENT_CONTEXT, "work")
+        .unwrap();
     h.rt.page_answers.insert(
         "Page.getNavigationHistory".into(),
         // the seam hands back the envelope's `result` — the fake answers
         // at that level too (unwrapped), same as Real does
         json!({"currentIndex": 1, "entries": [{"id": 10}, {"id": 11}, {"id": 12}]}),
     );
-    h.rt.page_answers.insert("Page.navigateToHistoryEntry".into(), json!({"result": {}}));
+    h.rt.page_answers
+        .insert("Page.navigateToHistoryEntry".into(), json!({"result": {}}));
     let r = h.verb("/nav", json!({"cmd": "back"})).unwrap();
     assert_eq!(r["ok"], true);
     let calls = h.calls();
     assert_eq!(calls.len(), 2, "{calls:?}");
-    assert!(matches!(&calls[1], Call::Page { method, .. } if method == "Page.navigateToHistoryEntry"));
+    assert!(
+        matches!(&calls[1], Call::Page { method, .. } if method == "Page.navigateToHistoryEntry")
+    );
 
     // index 0 -> back lands on -1: out of range
     h.rt.page_answers.insert(
@@ -990,12 +1544,18 @@ fn col_remember_snaps_and_show_lists_bands() {
     assert_eq!(r["site"], "a.test");
     assert_eq!(r["proportion"], 0.5);
     assert_eq!(r["band"], "1/2");
-    let (_, row) = h.store.site_width("a.test").expect("store read").expect("row written");
+    let (_, row) = h
+        .store
+        .site_width("a.test")
+        .expect("store read")
+        .expect("row written");
     assert_eq!(row.proportion.0, 0.5);
 
     let show = h.verb("/col", json!({"action": "show"})).unwrap();
     assert_eq!(show["widths"][0]["site"], "a.test");
-    let filtered = h.verb("/col", json!({"action": "show", "site": "nomatch"})).unwrap();
+    let filtered = h
+        .verb("/col", json!({"action": "show", "site": "nomatch"}))
+        .unwrap();
     assert_eq!(filtered["widths"].as_array().unwrap().len(), 0);
 }
 
@@ -1006,12 +1566,16 @@ fn conf_reads_the_proxy_from_the_file_and_refuses_a_per_context_one() {
     // a row that only looks authoritative is how the setting vanished before.
     let mut h = Harness::new();
     seeded(&mut h); // work leaf, instance extensions=/e1
-    let e = h.verb("/conf", json!({"ctx": "work", "proxy": "127.0.0.1:7890"})).unwrap_err();
+    let e = h
+        .verb("/conf", json!({"ctx": "work", "proxy": "127.0.0.1:7890"}))
+        .unwrap_err();
     assert!(e.contains("config.kdl"), "{e}");
     assert!(e.contains("browser { proxy"), "{e}");
 
     // the leaf check still owns every other field
-    let e = h.verb("/conf", json!({"ctx": "nope", "extensions": "/e2"})).unwrap_err();
+    let e = h
+        .verb("/conf", json!({"ctx": "nope", "extensions": "/e2"}))
+        .unwrap_err();
     assert!(e.contains("not a situation leaf"), "{e}");
 
     // read: proxy from the launch setting (none in this harness), extensions
@@ -1021,10 +1585,19 @@ fn conf_reads_the_proxy_from_the_file_and_refuses_a_per_context_one() {
     assert_eq!(r["extensions"], "/e1");
 
     // extensions still write through, and only them
-    let r = h.verb("/conf", json!({"ctx": "work", "extensions": ""})).unwrap();
+    let r = h
+        .verb("/conf", json!({"ctx": "work", "extensions": ""}))
+        .unwrap();
     assert_eq!(r["extensions"], Value::Null, "empty clears");
-    let (_, inst) = h.store.instance_for_context("work").expect("store read").expect("row");
-    assert_eq!(inst.proxy, "http://p:1", "the row's proxy column is never touched");
+    let (_, inst) = h
+        .store
+        .instance_for_context("work")
+        .expect("store read")
+        .expect("row");
+    assert_eq!(
+        inst.proxy, "http://p:1",
+        "the row's proxy column is never touched"
+    );
 }
 
 #[test]
@@ -1035,7 +1608,10 @@ fn dev_switch_writes_the_slot_and_the_live_seam_flag() {
     let r = h.verb("/dev", json!({"on": "1"})).unwrap();
     assert_eq!(r["dev"], true);
     assert_eq!(h.store.state_text(state::DEV_MODE).unwrap(), "1");
-    assert!(h.rt.dev, "the live Real projection follows without a restart");
+    assert!(
+        h.rt.dev,
+        "the live Real projection follows without a restart"
+    );
     let r = h.verb("/dev", json!({})).unwrap();
     assert_eq!(r["dev"], true);
 }
@@ -1053,7 +1629,10 @@ fn tag_seed_is_idempotent_and_bumps_only_on_change() {
     let r = h.verb("/tag_seed", json!({})).unwrap();
     assert_eq!(r["seeded"], 0, "a re-run creates nothing");
     assert_eq!(h.store.epoch().unwrap(), e_before, "no-op stays silent");
-    assert!(h.calls().iter().all(|c| !matches!(c, Call::Notify(_))), "no notify for no writes");
+    assert!(
+        h.calls().iter().all(|c| !matches!(c, Call::Notify(_))),
+        "no notify for no writes"
+    );
 }
 
 #[test]
@@ -1061,21 +1640,48 @@ fn tag_set_assigns_removes_and_stays_silent_on_noops() {
     let mut h = Harness::new();
     let _k = seeded(&mut h);
     let pk = PageKey { id: 1 };
-    let work = h.store.tag_by_name("work").unwrap().into_iter().next().unwrap().0;
-    let r = h.verb("/tag_set", json!({"page_id": 1, "tag_id": work.id, "on": true})).unwrap();
+    let work = h
+        .store
+        .tag_by_name("work")
+        .unwrap()
+        .into_iter()
+        .next()
+        .unwrap()
+        .0;
+    let r = h
+        .verb(
+            "/tag_set",
+            json!({"page_id": 1, "tag_id": work.id, "on": true}),
+        )
+        .unwrap();
     assert_eq!(r["changed"], true);
     assert!(h.store.tags_of_page(&pk).unwrap().contains(&work));
 
     h.rt.take_calls();
-    let r = h.verb("/tag_set", json!({"page_id": 1, "tag_id": work.id, "on": true})).unwrap();
+    let r = h
+        .verb(
+            "/tag_set",
+            json!({"page_id": 1, "tag_id": work.id, "on": true}),
+        )
+        .unwrap();
     assert_eq!(r["changed"], false);
-    assert!(h.calls().iter().all(|c| !matches!(c, Call::Notify(_))), "idempotent add stays silent");
+    assert!(
+        h.calls().iter().all(|c| !matches!(c, Call::Notify(_))),
+        "idempotent add stays silent"
+    );
 
-    let r = h.verb("/tag_set", json!({"page_id": 1, "tag_id": work.id, "on": false})).unwrap();
+    let r = h
+        .verb(
+            "/tag_set",
+            json!({"page_id": 1, "tag_id": work.id, "on": false}),
+        )
+        .unwrap();
     assert_eq!(r["changed"], true);
     assert!(h.store.tags_of_page(&pk).unwrap().is_empty());
 
-    let e = h.verb("/tag_set", json!({"page_id": 999, "tag_id": work.id})).unwrap_err();
+    let e = h
+        .verb("/tag_set", json!({"page_id": 999, "tag_id": work.id}))
+        .unwrap_err();
     assert!(e.contains("page 999 not found"), "{e}");
 }
 
@@ -1148,11 +1754,11 @@ fn panel_focus_raises_the_existing_window_instead_of_spawning() {
     let _ = child.wait();
 
     assert_eq!(r["focused"], 42, "focus the window, do not spawn: {r}");
-    assert!(!calls.contains(&Call::Panel), "a second panel was spawned: {calls:?}");
-    assert_eq!(
-        calls,
-        vec![Call::Wm("focus 42".into())]
+    assert!(
+        !calls.contains(&Call::Panel),
+        "a second panel was spawned: {calls:?}"
     );
+    assert_eq!(calls, vec![Call::Wm("focus 42".into())]);
 }
 
 // ================= markdown export =================
@@ -1173,7 +1779,11 @@ fn export_verbs_resolve_rules_and_write_the_file() {
     let plain = h
         .verb("/export_rules", json!({"url": "https://example.com/a"}))
         .unwrap();
-    assert_eq!(plain["rules"]["images"], json!("keep"), "global rule applies");
+    assert_eq!(
+        plain["rules"]["images"],
+        json!("keep"),
+        "global rule applies"
+    );
     assert_eq!(plain["rules"]["minWidth"], json!(120));
     assert!(h.verb("/export_rules", json!({})).is_err(), "url required");
 
@@ -1199,12 +1809,13 @@ fn export_verbs_resolve_rules_and_write_the_file() {
     );
 
     // an empty body is refused instead of writing a frontmatter-only file
-    assert!(h
-        .verb(
+    assert!(
+        h.verb(
             "/export_md",
             json!({"url": "https://x.test", "title": "t", "markdown": "  \n"})
         )
-        .is_err());
+        .is_err()
+    );
 }
 
 // ================= history =================
@@ -1216,7 +1827,9 @@ fn open_records_history_visits_without_epoch_bump() {
     // is for collections the panel re-scans.
     let mut h = Harness::new();
     seeded(&mut h);
-    h.store.put_state_text(state::CURRENT_CONTEXT, "work").unwrap();
+    h.store
+        .put_state_text(state::CURRENT_CONTEXT, "work")
+        .unwrap();
     let epoch_before = h.store.epoch().unwrap();
 
     h.verb("/open", json!({"url": "https://b.test"})).unwrap();
@@ -1224,7 +1837,11 @@ fn open_records_history_visits_without_epoch_bump() {
     let rows = h.store.history_all().unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].visits, 2);
-    assert_eq!(h.store.epoch().unwrap(), epoch_before, "history writes do not bump the epoch");
+    assert_eq!(
+        h.store.epoch().unwrap(),
+        epoch_before,
+        "history writes do not bump the epoch"
+    );
 }
 
 #[test]
@@ -1234,8 +1851,11 @@ fn open_history_carry_from_reopen_of_watched_page() {
     // updates the history label).
     let mut h = Harness::new();
     seeded(&mut h);
-    h.store.put_state_text(state::CURRENT_CONTEXT, "work").unwrap();
-    h.verb("/open", json!({"url": "https://a.test/page"})).unwrap();
+    h.store
+        .put_state_text(state::CURRENT_CONTEXT, "work")
+        .unwrap();
+    h.verb("/open", json!({"url": "https://a.test/page"}))
+        .unwrap();
     let rows = h.store.history_all().unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].title, "Alpha");
@@ -1252,12 +1872,21 @@ fn visit_resolves_the_opening_verb_input_and_records_it() {
 
     let r = h.verb("/visit", json!({ "url": "bing" })).unwrap();
     assert_eq!(r["url"], "https://bing.com", "a bare word means its .com");
-    h.verb("/visit", json!({ "url": "https://bing.com" })).unwrap();
+    h.verb("/visit", json!({ "url": "https://bing.com" }))
+        .unwrap();
 
     let rows = h.store.history_all().unwrap();
-    assert_eq!(rows.len(), 1, "one row per address, visits accumulate: {rows:?}");
+    assert_eq!(
+        rows.len(),
+        1,
+        "one row per address, visits accumulate: {rows:?}"
+    );
     assert_eq!(rows[0].visits, 2);
-    assert_eq!(h.store.epoch().unwrap(), epoch_before, "history writes do not bump the epoch");
+    assert_eq!(
+        h.store.epoch().unwrap(),
+        epoch_before,
+        "history writes do not bump the epoch"
+    );
     assert!(h.calls().is_empty(), "no window is spawned by a visit");
     assert_eq!(h.verb("/visit", json!({})), Err("need url".into()));
 }
@@ -1268,10 +1897,16 @@ fn history_verb_ranks_by_fused_score() {
     let epoch_before = h.store.epoch().unwrap();
     // seed history directly on the store (visits semantics live in /open,
     // the verb under test is the read/rank surface).
-    h.store.history_bump("https://news.ycombinator.com", "Hacker News", 1).unwrap();
-    h.store.history_bump("https://github.com/orbsh", "orbsh GitHub", 1).unwrap();
+    h.store
+        .history_bump("https://news.ycombinator.com", "Hacker News", 1)
+        .unwrap();
+    h.store
+        .history_bump("https://github.com/orbsh", "orbsh GitHub", 1)
+        .unwrap();
     for _ in 0..3 {
-        h.store.history_bump("https://github.com/orbsh", "", 2).unwrap();
+        h.store
+            .history_bump("https://github.com/orbsh", "", 2)
+            .unwrap();
     }
 
     let r = h.verb("/history", json!({"query": "git"})).unwrap();
@@ -1282,7 +1917,9 @@ fn history_verb_ranks_by_fused_score() {
     // read-only verb: no epoch write
     assert_eq!(h.store.epoch().unwrap(), epoch_before);
     // limit clamps
-    let r = h.verb("/history", json!({"query": "", "limit": 1})).unwrap();
+    let r = h
+        .verb("/history", json!({"query": "", "limit": 1}))
+        .unwrap();
     assert_eq!(r["candidates"].as_array().unwrap().len(), 1);
 }
 
@@ -1300,20 +1937,33 @@ fn events_verb_pages_the_log_by_consumer_cursor() {
     assert_eq!(empty["events"].as_array().unwrap().len(), 0);
 
     // a live watcher-path observation + one tag write produce rows
-    h.store.sync_targets(
-        _k.id,
-        &[mudra_store::TargetInfo {
-            target_id: "T5".into(),
-            url: "https://e.test".into(),
-            title: "E".into(),
-            opener_id: String::new(),
-        }],
-        5000,
-        true,
-    ).unwrap();
+    h.store
+        .sync_targets(
+            _k.id,
+            &[mudra_store::TargetInfo {
+                target_id: "T5".into(),
+                url: "https://e.test".into(),
+                title: "E".into(),
+                opener_id: String::new(),
+            }],
+            5000,
+            true,
+        )
+        .unwrap();
     let pk = h.store.page_by_target("T5").unwrap().unwrap().0;
-    let t = mudra_store::TagKey { id: h.store.next_id(state::TAG_ID).unwrap() as u32 };
-    h.store.tags.put(&t, &Tag { name: "unread".into(), ..Default::default() }).unwrap();
+    let t = mudra_store::TagKey {
+        id: h.store.next_id(state::TAG_ID).unwrap() as u32,
+    };
+    h.store
+        .tags
+        .put(
+            &t,
+            &Tag {
+                name: "unread".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
     h.store.page_tag_toggle(&pk, &t, 6000).unwrap();
 
     let r = h.verb("/events", json!({"limit": 1})).unwrap();
@@ -1346,20 +1996,33 @@ fn events_tail_reads_the_newest_rows_and_reports_head() {
     assert_eq!(empty["head"], 0, "the head rides back on every response");
 
     // three rows through the live paths: page_open, tag_set, page_close
-    h.store.sync_targets(
-        k.id,
-        &[mudra_store::TargetInfo {
-            target_id: "T5".into(),
-            url: "https://e.test".into(),
-            title: "E".into(),
-            opener_id: String::new(),
-        }],
-        5000,
-        true,
-    ).unwrap();
+    h.store
+        .sync_targets(
+            k.id,
+            &[mudra_store::TargetInfo {
+                target_id: "T5".into(),
+                url: "https://e.test".into(),
+                title: "E".into(),
+                opener_id: String::new(),
+            }],
+            5000,
+            true,
+        )
+        .unwrap();
     let pk = h.store.page_by_target("T5").unwrap().unwrap().0;
-    let t = TagKey { id: h.store.next_id(state::TAG_ID).unwrap() as u32 };
-    h.store.tags.put(&t, &Tag { name: "unread".into(), ..Default::default() }).unwrap();
+    let t = TagKey {
+        id: h.store.next_id(state::TAG_ID).unwrap() as u32,
+    };
+    h.store
+        .tags
+        .put(
+            &t,
+            &Tag {
+                name: "unread".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
     h.store.page_tag_toggle(&pk, &t, 6000).unwrap();
     h.store.close_target(k.id, "T5", 7000).unwrap();
 
@@ -1371,7 +2034,10 @@ fn events_tail_reads_the_newest_rows_and_reports_head() {
         .iter()
         .map(|e| e["kind"].as_str().unwrap())
         .collect();
-    assert_eq!(kinds, ["mudra:page_open", "mudra:tag_set", "mudra:page_close"]);
+    assert_eq!(
+        kinds,
+        ["mudra:page_open", "mudra:tag_set", "mudra:page_close"]
+    );
 
     // the newest N, ascending; N is also the cap (not a hint)
     let tail2 = h.verb("/events", json!({ "tail": 2 })).unwrap();
@@ -1389,7 +2055,9 @@ fn events_tail_reads_the_newest_rows_and_reports_head() {
     assert_eq!(wide["events"].as_array().unwrap().len(), 3);
 
     // the cursor form is untouched and ignores tail-less defaults
-    let one = h.verb("/events", json!({ "cursor": 1, "limit": 1 })).unwrap();
+    let one = h
+        .verb("/events", json!({ "cursor": 1, "limit": 1 }))
+        .unwrap();
     assert_eq!(one["events"][0]["kind"], "mudra:tag_set");
     assert_eq!(one["head"], 3);
 }
@@ -1431,7 +2099,10 @@ fn hook_verbs_upsert_list_delete_and_reinject_into_live_pages() {
 
     // idempotent on the name: same id, no second row, code replaced
     let out = h
-        .verb("/hook_set", json!({ "name": "adfree", "code": "document.title='y';" }))
+        .verb(
+            "/hook_set",
+            json!({ "name": "adfree", "code": "document.title='y';" }),
+        )
         .unwrap();
     assert_eq!(out["created"], false);
     assert_eq!(out["id"].as_u64().unwrap(), id);
@@ -1444,19 +2115,30 @@ fn hook_verbs_upsert_list_delete_and_reinject_into_live_pages() {
     assert_eq!(hooks[0]["matches"], "a.test");
 
     // a disabled hook is listed but not injected
-    h.verb("/hook_set", json!({ "name": "off", "code": "1;", "enabled": 0 })).unwrap();
+    h.verb(
+        "/hook_set",
+        json!({ "name": "off", "code": "1;", "enabled": 0 }),
+    )
+    .unwrap();
     let _ = h.calls();
-    let out = h.verb("/hook_set", json!({ "name": "adfree", "code": "2;" })).unwrap();
+    let out = h
+        .verb("/hook_set", json!({ "name": "adfree", "code": "2;" }))
+        .unwrap();
     assert_eq!(out["injected"], 1, "only the enabled hook is pushed");
-    let pushed = h.calls().into_iter().filter_map(|c| match c {
-        Call::Page { method, .. } => Some(method),
-        _ => None,
-    }).count();
+    let pushed = h
+        .calls()
+        .into_iter()
+        .filter_map(|c| match c {
+            Call::Page { method, .. } => Some(method),
+            _ => None,
+        })
+        .count();
     assert_eq!(pushed, 2, "one source = two calls (arm + evaluate)");
 
     // hooks are panel-invisible: no epoch movement
     let e0 = h.store.epoch().unwrap();
-    h.verb("/hook_set", json!({ "name": "quiet", "code": "3;" })).unwrap();
+    h.verb("/hook_set", json!({ "name": "quiet", "code": "3;" }))
+        .unwrap();
     assert_eq!(h.store.epoch().unwrap(), e0);
 
     // delete removes it (and the second delete is a no-op)
@@ -1468,8 +2150,14 @@ fn hook_verbs_upsert_list_delete_and_reinject_into_live_pages() {
     assert_eq!(left["hooks"].as_array().unwrap().len(), 2); // off + quiet
 
     // the verb's own validation owns the missing fields
-    assert!(h.verb("/hook_set", json!({ "name": "x" })).is_err(), "code required");
-    assert!(h.verb("/hook_set", json!({ "code": "1;" })).is_err(), "name required");
+    assert!(
+        h.verb("/hook_set", json!({ "name": "x" })).is_err(),
+        "code required"
+    );
+    assert!(
+        h.verb("/hook_set", json!({ "code": "1;" })).is_err(),
+        "name required"
+    );
     assert!(h.verb("/hook_delete", json!({})).is_err());
 }
 
@@ -1479,7 +2167,9 @@ fn hook_verbs_upsert_list_delete_and_reinject_into_live_pages() {
 fn vault_opens_the_extension_popup_through_the_open_path() {
     let mut h = Harness::new();
     seeded(&mut h);
-    h.store.put_state_text(state::CURRENT_CONTEXT, "work").unwrap();
+    h.store
+        .put_state_text(state::CURRENT_CONTEXT, "work")
+        .unwrap();
     h.vault_dir = Some("/data/extensions/vault".into());
     h.rt.popup = Some("chrome-extension://abc/popup/index.html".into());
     let out = h.verb("/vault", json!({})).unwrap();
@@ -1501,7 +2191,9 @@ fn vault_opens_the_extension_popup_through_the_open_path() {
 fn vault_explains_what_is_missing_instead_of_opening_nothing() {
     let mut h = Harness::new();
     seeded(&mut h);
-    h.store.put_state_text(state::CURRENT_CONTEXT, "work").unwrap();
+    h.store
+        .put_state_text(state::CURRENT_CONTEXT, "work")
+        .unwrap();
 
     let err = h.verb("/vault", json!({})).unwrap_err();
     assert!(err.contains("extensions"), "{err}");
@@ -1525,13 +2217,19 @@ fn adblock_verbs_manage_the_rules_the_extension_pulls() {
     assert!(err.contains("||ads.example.com^"), "{err}");
 
     let out = h
-        .verb("/adblock_set", json!({"filter": "||ads.example^", "note": "network"}))
+        .verb(
+            "/adblock_set",
+            json!({"filter": "||ads.example^", "note": "network"}),
+        )
         .unwrap();
     assert_eq!(out["created"], json!(true));
     let id = out["id"].as_u64().unwrap();
 
     let again = h
-        .verb("/adblock_set", json!({"filter": "||ads.example^", "note": "renamed"}))
+        .verb(
+            "/adblock_set",
+            json!({"filter": "||ads.example^", "note": "renamed"}),
+        )
         .unwrap();
     assert_eq!(again["created"], json!(false));
     assert_eq!(again["id"].as_u64(), Some(id));
@@ -1543,8 +2241,11 @@ fn adblock_verbs_manage_the_rules_the_extension_pulls() {
     assert_eq!(rules[0]["enabled"], json!(1));
 
     // a disabled rule stays stored but leaves the extension-facing list
-    h.verb("/adblock_set", json!({"filter": "||quiet.example^", "enabled": 0}))
-        .unwrap();
+    h.verb(
+        "/adblock_set",
+        json!({"filter": "||quiet.example^", "enabled": 0}),
+    )
+    .unwrap();
     let enabled = h.store.ad_rules_enabled().unwrap();
     assert_eq!(enabled, vec!["||ads.example^"]);
 
@@ -1565,17 +2266,27 @@ fn console_open_jumps_to_a_page_that_already_shows_the_url() {
     // its window. No second window, no new instance, no `LaunchJoin`.
     let mut h = Harness::new();
     let k = seeded(&mut h);
-    h.store.put_state_text(state::CURRENT_CONTEXT, "work").unwrap();
+    h.store
+        .put_state_text(state::CURRENT_CONTEXT, "work")
+        .unwrap();
 
     let r = h
-        .verb("/open", json!({"url": "https://a.test/page/", "reuse": true}))
+        .verb(
+            "/open",
+            json!({"url": "https://a.test/page/", "reuse": true}),
+        )
         .unwrap();
     assert_eq!(r["mode"], "reused", "{r}");
     assert_eq!(r["reused"], json!(true));
-    assert_eq!(r["url"], "https://a.test/page", "the url answers with the page we landed on");
+    assert_eq!(
+        r["url"], "https://a.test/page",
+        "the url answers with the page we landed on"
+    );
     let calls = h.calls();
     assert!(
-        calls.iter().any(|c| matches!(c, Call::Activate { port: 9301, target } if target == "T1")),
+        calls
+            .iter()
+            .any(|c| matches!(c, Call::Activate { port: 9301, target } if target == "T1")),
         "the existing target is activated: {calls:?}"
     );
     assert!(
@@ -1583,15 +2294,24 @@ fn console_open_jumps_to_a_page_that_already_shows_the_url() {
         "and its window is raised: {calls:?}"
     );
     assert!(
-        !calls.iter().any(|c| matches!(c, Call::LaunchNew { .. } | Call::LaunchJoin { .. })),
+        !calls
+            .iter()
+            .any(|c| matches!(c, Call::LaunchNew { .. } | Call::LaunchJoin { .. })),
         "nothing was spawned: {calls:?}"
     );
-    assert_eq!(h.store.pages_of_instance(k.id, false).unwrap().len(), 1, "no twin row");
+    assert_eq!(
+        h.store.pages_of_instance(k.id, false).unwrap().len(),
+        1,
+        "no twin row"
+    );
 
     // a trailing slash is the same page to a person (the row kept one, the
     // console typed the other)
     let again = h
-        .verb("/open", json!({"url": "https://a.test/page", "reuse": true}))
+        .verb(
+            "/open",
+            json!({"url": "https://a.test/page", "reuse": true}),
+        )
         .unwrap();
     assert_eq!(again["mode"], "reused", "{again}");
 }
@@ -1600,12 +2320,22 @@ fn console_open_jumps_to_a_page_that_already_shows_the_url() {
 fn console_open_with_reuse_still_spawns_when_the_url_is_new() {
     let mut h = Harness::new();
     seeded(&mut h);
-    h.store.put_state_text(state::CURRENT_CONTEXT, "work").unwrap();
-    let r = h
-        .verb("/open", json!({"url": "https://elsewhere.test/x", "reuse": true}))
+    h.store
+        .put_state_text(state::CURRENT_CONTEXT, "work")
         .unwrap();
-    assert_eq!(r["mode"], "joined", "a live instance takes the new page: {r}");
-    assert!(matches!(&h.calls()[0], Call::LaunchJoin { url, .. } if url == "https://elsewhere.test/x"));
+    let r = h
+        .verb(
+            "/open",
+            json!({"url": "https://elsewhere.test/x", "reuse": true}),
+        )
+        .unwrap();
+    assert_eq!(
+        r["mode"], "joined",
+        "a live instance takes the new page: {r}"
+    );
+    assert!(
+        matches!(&h.calls()[0], Call::LaunchJoin { url, .. } if url == "https://elsewhere.test/x")
+    );
 }
 
 #[test]
@@ -1615,13 +2345,21 @@ fn console_open_reuse_ignores_a_closed_row_with_the_same_url() {
     // nothing was raised.
     let mut h = Harness::new();
     let k = seeded(&mut h);
-    h.store.put_state_text(state::CURRENT_CONTEXT, "work").unwrap();
+    h.store
+        .put_state_text(state::CURRENT_CONTEXT, "work")
+        .unwrap();
     h.store.close_target(k.id, "T1", 2000).unwrap();
 
     let r = h
-        .verb("/open", json!({"url": "https://a.test/page", "reuse": true}))
+        .verb(
+            "/open",
+            json!({"url": "https://a.test/page", "reuse": true}),
+        )
         .unwrap();
-    assert_ne!(r["mode"], "reused", "a closed row is not a jump target: {r}");
+    assert_ne!(
+        r["mode"], "reused",
+        "a closed row is not a jump target: {r}"
+    );
     assert!(
         matches!(&h.calls()[0], Call::LaunchJoin { url, .. } if url == "https://a.test/page"),
         "{:?}",

@@ -24,10 +24,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use futures_util::{SinkExt, StreamExt};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{broadcast, Mutex};
+use tokio::sync::{Mutex, broadcast};
 use tokio_tungstenite::tungstenite::Message;
 
 use mudra_store::{MudraStore, TargetInfo};
@@ -114,6 +114,9 @@ pub struct Daemon {
     /// mudrad spawns carries no CDP openerId, so the sender's page travels
     /// through here. In memory only — a lost entry costs one flat row.
     pub pending_parent: std::sync::Arc<std::sync::Mutex<Vec<crate::watch::PendingParent>>>,
+    /// `/reopen`'s click -> the row it must revive (the watcher takes it when
+    /// the target for that url arrives).
+    pub pending_revive: std::sync::Arc<std::sync::Mutex<Vec<crate::watch::PendingRevive>>>,
 }
 
 impl Daemon {
@@ -218,7 +221,10 @@ async fn handle_control_conn(mut sock: TcpStream, d: Arc<Daemon>) -> std::io::Re
     let want = buf[head_end + 4..].to_vec();
     let content_length = head
         .lines()
-        .find_map(|l| l.strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0)))
+        .find_map(|l| {
+            l.strip_prefix("content-length:")
+                .map(|v| v.trim().parse::<usize>().unwrap_or(0))
+        })
         .unwrap_or(0);
     let mut body = want;
     let mut sock = sock;
@@ -257,7 +263,13 @@ async fn handle_control_conn(mut sock: TcpStream, d: Arc<Daemon>) -> std::io::Re
         };
         let rules = merge_ad_rules(managed, crate::config::adblock_filters());
         let payload = json!({ "ok": true, "rules": rules });
-        return http_response(&mut sock, 200, payload.to_string().as_bytes(), "application/json").await;
+        return http_response(
+            &mut sock,
+            200,
+            payload.to_string().as_bytes(),
+            "application/json",
+        )
+        .await;
     }
     if method == "options" {
         // CORS preflight for the wasm panel: :9299 pages POST JSON to
@@ -276,7 +288,13 @@ async fn handle_control_conn(mut sock: TcpStream, d: Arc<Daemon>) -> std::io::Re
         return sock.flush().await;
     }
     if method != "post" {
-        return http_response(&mut sock, 404, br#"{"ok":false,"err":"not found"}"#, "application/json").await;
+        return http_response(
+            &mut sock,
+            404,
+            br#"{"ok":false,"err":"not found"}"#,
+            "application/json",
+        )
+        .await;
     }
 
     let req: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
@@ -286,7 +304,13 @@ async fn handle_control_conn(mut sock: TcpStream, d: Arc<Daemon>) -> std::io::Re
     // carrying it out (self-deadlock).
     let (req, blocked) = crate::host::intercept(&d, &path, req).await;
     if let Some(reply) = blocked {
-        return http_response(&mut sock, 200, reply.to_string().as_bytes(), "application/json").await;
+        return http_response(
+            &mut sock,
+            200,
+            reply.to_string().as_bytes(),
+            "application/json",
+        )
+        .await;
     }
     // The ask face is not a Controller verb: it holds no store lock, it WRITES to
     // one (the event row) and then waits on a guest, for up to the ask budget.
@@ -304,7 +328,13 @@ async fn handle_control_conn(mut sock: TcpStream, d: Arc<Daemon>) -> std::io::Re
                 (400, json!({ "ok": false, "err": err }))
             }
         };
-        return http_response(&mut sock, status, payload.to_string().as_bytes(), "application/json").await;
+        return http_response(
+            &mut sock,
+            status,
+            payload.to_string().as_bytes(),
+            "application/json",
+        )
+        .await;
     }
     let outcome = run_verb(&d, &path, req).await;
     let (status, payload) = match outcome {
@@ -320,7 +350,13 @@ async fn handle_control_conn(mut sock: TcpStream, d: Arc<Daemon>) -> std::io::Re
             (400, json!({"ok": false, "err": err}))
         }
     };
-    http_response(&mut sock, status, payload.to_string().as_bytes(), "application/json").await
+    http_response(
+        &mut sock,
+        status,
+        payload.to_string().as_bytes(),
+        "application/json",
+    )
+    .await
 }
 
 /// One verb against the shared store + runtime. Verbs are synchronous,
@@ -328,10 +364,8 @@ async fn handle_control_conn(mut sock: TcpStream, d: Arc<Daemon>) -> std::io::Re
 pub(crate) async fn run_verb(d: &Arc<Daemon>, path: &str, req: Value) -> Result<Value, String> {
     let mut store = d.store.lock().await;
     let mut rt = d.rt.lock().await;
-    let mut pending = d
-        .pending_parent
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let mut pending = d.pending_parent.lock().unwrap_or_else(|e| e.into_inner());
+    let mut revive = d.pending_revive.lock().unwrap_or_else(|e| e.into_inner());
     let out = {
         // Launch-only settings come from the config files, re-read here so an
         // edit takes effect on the next window without a daemon restart
@@ -354,6 +388,7 @@ pub(crate) async fn run_verb(d: &Arc<Daemon>, path: &str, req: Value) -> Result<
             store: &mut store,
             rt: &mut *rt,
             pending: &mut pending,
+            revive: &mut revive,
             vault_dir,
             proxy,
             config_default: &d.config_default,
@@ -432,7 +467,12 @@ fn find_sub(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }
 
-async fn http_response(sock: &mut TcpStream, status: u16, body: &[u8], ctype: &str) -> std::io::Result<()> {
+async fn http_response(
+    sock: &mut TcpStream,
+    status: u16,
+    body: &[u8],
+    ctype: &str,
+) -> std::io::Result<()> {
     let reason = match status {
         200 => "OK",
         400 => "Bad Request",
@@ -493,7 +533,10 @@ pub fn config_response(
             }
             (200, json!({"ok": true, "config": cfg}).to_string())
         }
-        Err(e) => (500, json!({"ok": false, "err": format!("config: {e}")}).to_string()),
+        Err(e) => (
+            500,
+            json!({"ok": false, "err": format!("config: {e}")}).to_string(),
+        ),
     }
 }
 
@@ -514,7 +557,11 @@ pub fn resolve_static_path(panel_root: &std::path::Path, path: &str) -> Option<s
     if path.contains("..") {
         return None;
     }
-    let rel = if path == "/" || path.is_empty() { "index.html" } else { path.trim_start_matches('/') };
+    let rel = if path == "/" || path.is_empty() {
+        "index.html"
+    } else {
+        path.trim_start_matches('/')
+    };
     Some(panel_root.join(rel))
 }
 
@@ -530,7 +577,10 @@ pub async fn serve_panel_static(d: Arc<Daemon>) -> std::io::Result<()> {
     }
 }
 
-async fn handle_static_conn(sock: &mut TcpStream, panel_root: &std::path::Path) -> std::io::Result<()> {
+async fn handle_static_conn(
+    sock: &mut TcpStream,
+    panel_root: &std::path::Path,
+) -> std::io::Result<()> {
     let mut buf = [0u8; 4096];
     let n = sock.read(&mut buf).await.unwrap_or(0);
     let head = String::from_utf8_lossy(&buf[..n]).to_string();
@@ -593,8 +643,7 @@ async fn ws_answer(d: &Arc<Daemon>, text: &str) -> Option<String> {
         let local = crate::config::local_config_path()
             .unwrap_or_else(|| std::path::PathBuf::from("/nonexistent"));
         let (status, payload) = config_response(&d.config_default, &user, &local);
-        serde_json::from_str::<Value>(&payload)
-            .unwrap_or_else(|_| json!({ "ok": status == 200 }))
+        serde_json::from_str::<Value>(&payload).unwrap_or_else(|_| json!({ "ok": status == 200 }))
     } else {
         // the intercept plane runs here too: a host rule that blocks a verb
         // must block it whichever transport asked
@@ -626,7 +675,9 @@ async fn ws_answer(d: &Arc<Daemon>, text: &str) -> Option<String> {
 }
 
 async fn handle_ws_conn(sock: TcpStream, d: Arc<Daemon>) {
-    let Ok(ws) = tokio_tungstenite::accept_async(sock).await else { return };
+    let Ok(ws) = tokio_tungstenite::accept_async(sock).await else {
+        return;
+    };
     let (mut sink, mut stream) = ws.split();
     // keepalive mirrors the Python server (ping 15s / timeout 10s) —
     // dead peers get reaped instead of piling CLOSE-WAIT
@@ -636,7 +687,11 @@ async fn handle_ws_conn(sock: TcpStream, d: Arc<Daemon>) {
     // panel that has the hello epoch and a later frame can order them.
     let mut delta_rx = d.delta_tx.subscribe();
     let hello = json!({"epoch": d.last_epoch.load(std::sync::atomic::Ordering::Relaxed)});
-    if sink.send(Message::Text(hello.to_string().into())).await.is_err() {
+    if sink
+        .send(Message::Text(hello.to_string().into()))
+        .await
+        .is_err()
+    {
         return;
     }
     loop {
@@ -703,7 +758,8 @@ async fn handle_ws_conn(sock: TcpStream, d: Arc<Daemon>) {
 /// snapshot (await only), short-locked write burst, then the event loop
 /// — await unlocked, step locked. Stream end = teardown.
 pub async fn watch_instance(d: Arc<Daemon>, instance_id: u32, port: u16, ctx: String) {
-    let conn = match crate::watch::connect_ready(port, 12, std::time::Duration::from_secs(1)).await {
+    let conn = match crate::watch::connect_ready(port, 12, std::time::Duration::from_secs(1)).await
+    {
         Some(c) => Arc::new(c),
         None => {
             eprintln!("[mudrad] instance {instance_id} never ready on :{port}; marking down");
@@ -719,6 +775,7 @@ pub async fn watch_instance(d: Arc<Daemon>, instance_id: u32, port: u16, ctx: St
     // /open's hand-offs: the only source of parent links for windows mudrad
     // spawns itself (CDP gives those no openerId)
     session.pending = Some(std::sync::Arc::clone(&d.pending_parent));
+    session.revive = Some(std::sync::Arc::clone(&d.pending_revive));
     let infos: Vec<TargetInfo> = match session.start(&conn).await {
         Ok(i) => i,
         Err(e) => {
@@ -812,7 +869,9 @@ pub async fn watch_instance(d: Arc<Daemon>, instance_id: u32, port: u16, ctx: St
                 let infos: Vec<TargetInfo> = rows
                     .iter()
                     .filter(|t| {
-                        t.get("id").and_then(Value::as_str).is_some_and(|id| created.iter().any(|c| c == id))
+                        t.get("id")
+                            .and_then(Value::as_str)
+                            .is_some_and(|id| created.iter().any(|c| c == id))
                     })
                     .map(cdp::target_info_of)
                     .collect();
@@ -821,7 +880,9 @@ pub async fn watch_instance(d: Arc<Daemon>, instance_id: u32, port: u16, ctx: St
                 let hooks = match hook_sources(&d).await {
                     Ok(h) => h,
                     Err(e) => {
-                        eprintln!("[watcher] {ctx}: hook read failed: {e} (injecting without hooks)");
+                        eprintln!(
+                            "[watcher] {ctx}: hook read failed: {e} (injecting without hooks)"
+                        );
                         Vec::new()
                     }
                 };
@@ -947,9 +1008,13 @@ impl ScriptMeta {
         let body = body.split("==/UserScript==").next().unwrap_or(body);
         for line in body.lines() {
             let line = line.trim();
-            let Some(rest) = line.strip_prefix("//") else { continue };
+            let Some(rest) = line.strip_prefix("//") else {
+                continue;
+            };
             let rest = rest.trim();
-            let Some(rest) = rest.strip_prefix('@') else { continue };
+            let Some(rest) = rest.strip_prefix('@') else {
+                continue;
+            };
             let (key, value) = rest
                 .split_once(char::is_whitespace)
                 .map(|(k, v)| (k, v.trim()))
@@ -1117,9 +1182,17 @@ pub fn hook_source(h: &mudra_store::Hook) -> String {
     let inc = if subs.is_empty() && regexes.is_empty() {
         "true".to_string()
     } else {
-        format!("({}||{})", or_join(subs, "false"), or_join(regexes, "false"))
+        format!(
+            "({}||{})",
+            or_join(subs, "false"),
+            or_join(regexes, "false")
+        )
     };
-    let exc = format!("({}||{})", or_join(ex_subs, "false"), or_join(ex_res, "false"));
+    let exc = format!(
+        "({}||{})",
+        or_join(ex_subs, "false"),
+        or_join(ex_res, "false")
+    );
 
     let run = match meta.run_at {
         RunAt::Start => "go()",
@@ -1174,22 +1247,38 @@ pub async fn inject_pages(port: u16, ctx: &str, infos: &[TargetInfo], hooks: &[S
         let Some(ws_url) = rows.iter().find_map(|r| {
             (r.get("id").and_then(Value::as_str) == Some(t.target_id.as_str())
                 && r.get("type").and_then(Value::as_str) == Some("page"))
-                .then(|| r.get("webSocketDebuggerUrl").and_then(Value::as_str).map(str::to_string))
-                .flatten()
+            .then(|| {
+                r.get("webSocketDebuggerUrl")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
+            .flatten()
         }) else {
             continue;
         };
-        let Ok(conn) = cdp::CdpConn::connect(&ws_url).await else { continue };
+        let Ok(conn) = cdp::CdpConn::connect(&ws_url).await else {
+            continue;
+        };
         let src = INJECT_JS.replace("__CTX__", ctx);
         let _ = conn
-            .call("Page.addScriptToEvaluateOnNewDocument", json!({"source": src.clone()}))
+            .call(
+                "Page.addScriptToEvaluateOnNewDocument",
+                json!({"source": src.clone()}),
+            )
             .await;
-        let _ = conn.call("Runtime.evaluate", json!({"expression": src})).await;
+        let _ = conn
+            .call("Runtime.evaluate", json!({"expression": src}))
+            .await;
         for hs in hooks {
             let _ = conn
-                .call("Page.addScriptToEvaluateOnNewDocument", json!({"source": hs.clone()}))
+                .call(
+                    "Page.addScriptToEvaluateOnNewDocument",
+                    json!({"source": hs.clone()}),
+                )
                 .await;
-            let _ = conn.call("Runtime.evaluate", json!({"expression": hs.clone()})).await;
+            let _ = conn
+                .call("Runtime.evaluate", json!({"expression": hs.clone()}))
+                .await;
         }
     }
 }
@@ -1233,7 +1322,14 @@ pub async fn scheduler(d: Arc<Daemon>) {
                             .flatten()
                             .filter(|(pid, _)| *pid != i.pid);
                         if let Some((pid, port)) = live {
-                            match store.launch_started(Some(&k), &i.profile, port as u32, pid, None, None) {
+                            match store.launch_started(
+                                Some(&k),
+                                &i.profile,
+                                port as u32,
+                                pid,
+                                None,
+                                None,
+                            ) {
                                 Ok(_) => {
                                     eprintln!(
                                         "[mudrad] scheduler: adopted {} ({}) on port {port}",
@@ -1347,34 +1443,53 @@ pub async fn run() -> Result<(), String> {
         config_default,
         nest,
         pending_parent: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+        pending_revive: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
     });
 
     // A dead control or panel socket leaves a daemon nobody can drive (and no
     // panel to drive it with): exiting non-zero is the only state a launcher
     // can act on, so the task reports and terminates the process.
-    { let d2 = Arc::clone(&d); tokio::spawn(async move {
-        if let Err(e) = serve_control(d2).await {
-            eprintln!("[mudrad] FATAL control server died: {e}");
-            std::process::exit(1);
-        }
-    }); }
-    { let d2 = Arc::clone(&d); tokio::spawn(async move {
-        if let Err(e) = serve_panel_static(d2).await {
-            eprintln!("[mudrad] FATAL static server died: {e}");
-            std::process::exit(1);
-        }
-    }); }
-    { let d2 = Arc::clone(&d); tokio::spawn(async move {
-        if let Err(e) = serve_panel_ws(d2).await {
-            eprintln!("[mudrad] FATAL ws server died: {e}");
-            std::process::exit(1);
-        }
-    }); }
-    { let d2 = Arc::clone(&d); tokio::spawn(async move { scheduler(d2).await }); }
-    { let d2 = Arc::clone(&d); tokio::spawn(async move { crate::host::supervise(d2).await }); }
+    {
+        let d2 = Arc::clone(&d);
+        tokio::spawn(async move {
+            if let Err(e) = serve_control(d2).await {
+                eprintln!("[mudrad] FATAL control server died: {e}");
+                std::process::exit(1);
+            }
+        });
+    }
+    {
+        let d2 = Arc::clone(&d);
+        tokio::spawn(async move {
+            if let Err(e) = serve_panel_static(d2).await {
+                eprintln!("[mudrad] FATAL static server died: {e}");
+                std::process::exit(1);
+            }
+        });
+    }
+    {
+        let d2 = Arc::clone(&d);
+        tokio::spawn(async move {
+            if let Err(e) = serve_panel_ws(d2).await {
+                eprintln!("[mudrad] FATAL ws server died: {e}");
+                std::process::exit(1);
+            }
+        });
+    }
+    {
+        let d2 = Arc::clone(&d);
+        tokio::spawn(async move { scheduler(d2).await });
+    }
+    {
+        let d2 = Arc::clone(&d);
+        tokio::spawn(async move { crate::host::supervise(d2).await });
+    }
     // the previous process's windows died with it (PDEATHSIG); re-open the
     // session the pages table still lists as open, so an update is a restart
-    { let d2 = Arc::clone(&d); tokio::spawn(async move { crate::resume::run(d2).await }); }
+    {
+        let d2 = Arc::clone(&d);
+        tokio::spawn(async move { crate::resume::run(d2).await });
+    }
 
     eprintln!("[mudrad] started");
     crate::os::platform().shutdown_signal().await;
@@ -1383,4 +1498,3 @@ pub async fn run() -> Result<(), String> {
     eprintln!("[mudrad] persisted, bye");
     Ok(())
 }
-

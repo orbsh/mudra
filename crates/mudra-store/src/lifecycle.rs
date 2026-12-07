@@ -98,7 +98,10 @@ impl MudraStore {
     /// `ORDER BY id DESC LIMIT 1` reuse rule that carries proxy/extensions
     /// across restarts).
     pub fn instance_for_context(&self, ctx: &str) -> StoreResult<Option<(InstanceKey, Instance)>> {
-        Ok(self.instance_by_profile(ctx)?.into_iter().max_by_key(|(k, _)| k.id))
+        Ok(self
+            .instance_by_profile(ctx)?
+            .into_iter()
+            .max_by_key(|(k, _)| k.id))
     }
 
     /// Idempotent seed of the initial tag forest (port of mudra.py
@@ -117,20 +120,36 @@ impl MudraStore {
             {
                 return Ok((k.id, false));
             }
-            let k = TagKey { id: s.next_id(state::TAG_ID)? as u32 };
-            s.tags.put(&k, &Tag { name: name.to_string(), parent_id: -1, ..Default::default() })?;
+            let k = TagKey {
+                id: s.next_id(state::TAG_ID)? as u32,
+            };
+            s.tags.put(
+                &k,
+                &Tag {
+                    name: name.to_string(),
+                    parent_id: -1,
+                    ..Default::default()
+                },
+            )?;
             Ok((k.id, true))
         };
-        let child = |s: &mut Self, parent: u32, name: &str, alias: &str, isolated: u8,
-                        required: u8, rank: i32| -> StoreResult<bool> {
-            if s
-                .tag_children(parent as i32)?
+        let child = |s: &mut Self,
+                     parent: u32,
+                     name: &str,
+                     alias: &str,
+                     isolated: u8,
+                     required: u8,
+                     rank: i32|
+         -> StoreResult<bool> {
+            if s.tag_children(parent as i32)?
                 .iter()
                 .any(|(_, t)| t.name == name)
             {
                 return Ok(false);
             }
-            let k = TagKey { id: s.next_id(state::TAG_ID)? as u32 };
+            let k = TagKey {
+                id: s.next_id(state::TAG_ID)? as u32,
+            };
             s.tags.put(
                 &k,
                 &Tag {
@@ -163,8 +182,15 @@ impl MudraStore {
             rating[10 + (i - 1) as usize] = child(self, quality, &star, "", 0, 0, i)?;
         }
         let mut pipeline = [false; 4];
-        for (j, (name, alias)) in [("to-read", "unread"), ("reading", "reading"),
-            ("distilled", "distilled"), ("archived", "archived")].iter().enumerate() {
+        for (j, (name, alias)) in [
+            ("to-read", "unread"),
+            ("reading", "reading"),
+            ("distilled", "distilled"),
+            ("archived", "archived"),
+        ]
+        .iter()
+        .enumerate()
+        {
             pipeline[j] = child(self, state_root, name, alias, 0, 0, 0)?;
         }
         Ok([c1, c2, c3, c4, c5, c6, c7, c8, c9, c10]
@@ -184,10 +210,15 @@ impl MudraStore {
         if let Some((k, _)) = self.instance_for_context(ctx)? {
             return Ok(k);
         }
-        let k = InstanceKey { id: self.next_id(state::INSTANCE_ID)? as u32 };
+        let k = InstanceKey {
+            id: self.next_id(state::INSTANCE_ID)? as u32,
+        };
         self.instances.put(
             &k,
-            &Instance { profile: ctx.to_string(), ..Default::default() },
+            &Instance {
+                profile: ctx.to_string(),
+                ..Default::default()
+            },
         )?;
         Ok(k)
     }
@@ -195,8 +226,15 @@ impl MudraStore {
     /// Persist per-context proxy/extensions on the instance row.
     /// `None` = leave untouched, `Some("")` = clear (Python's 'none'/
     /// 'default' spellings resolve to empty strings upstream).
-    pub fn instance_set_config(&mut self, k: &InstanceKey, proxy: Option<&str>, extensions: Option<&str>) -> StoreResult<()> {
-        let Some(mut row) = self.instances.get_row(k)? else { return Ok(()) };
+    pub fn instance_set_config(
+        &mut self,
+        k: &InstanceKey,
+        proxy: Option<&str>,
+        extensions: Option<&str>,
+    ) -> StoreResult<()> {
+        let Some(mut row) = self.instances.get_row(k)? else {
+            return Ok(());
+        };
         if let Some(v) = proxy {
             row.proxy = v.to_string();
         }
@@ -231,7 +269,9 @@ impl MudraStore {
                 return Ok(k.clone());
             }
         }
-        let k = InstanceKey { id: self.next_id(state::INSTANCE_ID)? as u32 };
+        let k = InstanceKey {
+            id: self.next_id(state::INSTANCE_ID)? as u32,
+        };
         self.instances.put(
             &k,
             &Instance {
@@ -271,7 +311,11 @@ impl MudraStore {
                 changed = true;
             }
         }
-        if changed { Ok(Some(self.bump_epoch()?)) } else { Ok(None) }
+        if changed {
+            Ok(Some(self.bump_epoch()?))
+        } else {
+            Ok(None)
+        }
     }
 
     /// Sync one batch of CDP targetInfos into the pages table — the port
@@ -285,13 +329,33 @@ impl MudraStore {
         ts: u64,
         observe: bool,
     ) -> StoreResult<Option<u64>> {
+        self.sync_targets_pref(instance_id, infos, ts, observe, None)
+    }
+
+    /// `sync_targets` with the row the caller already named.
+    ///
+    /// `/reopen` is a click on a row, not on a url: the user chose one of
+    /// possibly several closed rows that share a url, and that row — with its
+    /// parent, its position, its id — is the one that must come back. Matching
+    /// by url alone let a duplicate (or a newer closed sibling) win, which left
+    /// the clicked row closed while some other row opened.
+    pub fn sync_targets_pref(
+        &mut self,
+        instance_id: u32,
+        infos: &[TargetInfo],
+        ts: u64,
+        observe: bool,
+        revive: Option<(u64, &str)>,
+    ) -> StoreResult<Option<u64>> {
         if infos.is_empty() {
             return Ok(None);
         }
-        let mut t2page: std::collections::HashMap<&str, PageKey> =
-            std::collections::HashMap::new();
+        let mut t2page: std::collections::HashMap<&str, PageKey> = std::collections::HashMap::new();
         for info in infos {
-            let (key, _) = self.upsert_target(instance_id, info, ts, observe)?;
+            let prefer = revive
+                .filter(|(_, url)| *url == info.url.as_str())
+                .map(|(id, _)| id);
+            let (key, _) = self.upsert_target(instance_id, info, ts, observe, prefer)?;
             t2page.insert(info.target_id.as_str(), key);
         }
         // parent backfill: child's parent_id = the page that opened it,
@@ -353,7 +417,7 @@ impl MudraStore {
                     }
                 }
                 None => {
-                    self.upsert_target(instance_id, info, ts, false)?;
+                    self.upsert_target(instance_id, info, ts, false, None)?;
                     changed = true;
                 }
             }
@@ -368,7 +432,11 @@ impl MudraStore {
     /// reporting themselves as running: the panel draws open rows live and
     /// closed rows struck through, so a browser that died left its pages
     /// looking alive forever — with the title they were born with.
-    pub fn close_pages_of_instance(&mut self, instance_id: u32, ts: u64) -> StoreResult<Option<u64>> {
+    pub fn close_pages_of_instance(
+        &mut self,
+        instance_id: u32,
+        ts: u64,
+    ) -> StoreResult<Option<u64>> {
         let open = self.pages_of_instance(instance_id, true)?;
         let mut any = false;
         for (k, mut p) in open {
@@ -399,7 +467,40 @@ impl MudraStore {
         info: &TargetInfo,
         ts: u64,
         observe: bool,
+        prefer: Option<u64>,
     ) -> StoreResult<(PageKey, UpsertMode)> {
+        // (0) the caller named the row: a click on a closed page (`/reopen`)
+        // outranks any url match. Parent, position and id stay the row's own —
+        // that is the whole point of the click — and the instance follows
+        // whoever serves the context now, because the click can revive a row
+        // out of an instance that has already exited.
+        if let Some(id) = prefer {
+            let k = PageKey { id };
+            if let Some(mut row) = self.pages.get_row(&k)?
+                && row.deleted_at == 0
+                && (row.target_id != info.target_id || row.closed_at != 0)
+            {
+                row.instance_id = instance_id;
+                row.target_id = info.target_id.clone();
+                row.url = info.url.clone();
+                row.title = info.title.clone();
+                row.closed_at = 0;
+                row.opened_at = ts;
+                self.pages.put(&k, &row)?;
+                self.touch_page(k.id);
+                if observe {
+                    self.emit_page_event(
+                        "mudra:page_open",
+                        instance_id,
+                        k.id,
+                        &info.url,
+                        &info.title,
+                        ts,
+                    )?;
+                }
+                return Ok((k, UpsertMode::Revive));
+            }
+        }
         // (a) same instance + same target: refresh url/title, reopen.
         if let Some((k, mut row)) = self
             .pages_of_instance(instance_id, true)?
@@ -416,7 +517,14 @@ impl MudraStore {
             // link-click path changes url on the same target); a
             // title-only change is metadata, not an event.
             if observe && navigated {
-                self.emit_page_event("mudra:page_open", instance_id, k.id, &info.url, &info.title, ts)?;
+                self.emit_page_event(
+                    "mudra:page_open",
+                    instance_id,
+                    k.id,
+                    &info.url,
+                    &info.title,
+                    ts,
+                )?;
             }
             return Ok((k, UpsertMode::Refresh));
         }
@@ -436,7 +544,14 @@ impl MudraStore {
             self.pages.put(&k, &row)?;
             self.touch_page(k.id);
             if observe {
-                self.emit_page_event("mudra:page_open", instance_id, k.id, &info.url, &info.title, ts)?;
+                self.emit_page_event(
+                    "mudra:page_open",
+                    instance_id,
+                    k.id,
+                    &info.url,
+                    &info.title,
+                    ts,
+                )?;
             }
             return Ok((k, UpsertMode::Revive));
         }
@@ -448,7 +563,9 @@ impl MudraStore {
             .max()
             .map(|m| m + 1)
             .unwrap_or(0);
-        let k = PageKey { id: self.next_id(state::PAGE_ID)? };
+        let k = PageKey {
+            id: self.next_id(state::PAGE_ID)?,
+        };
         self.pages.put(
             &k,
             &Page {
@@ -463,7 +580,14 @@ impl MudraStore {
         )?;
         self.touch_page(k.id);
         if observe {
-            self.emit_page_event("mudra:page_open", instance_id, k.id, &info.url, &info.title, ts)?;
+            self.emit_page_event(
+                "mudra:page_open",
+                instance_id,
+                k.id,
+                &info.url,
+                &info.title,
+                ts,
+            )?;
         }
         Ok((k, UpsertMode::Insert))
     }
@@ -471,7 +595,12 @@ impl MudraStore {
     /// Mark a target closed (the single teardown path: an active close
     /// never DELETEs — the row survives with `closed_at` set). Port of
     /// `page_close_target` (UPDATE ... WHERE closed_at IS NULL).
-    pub fn close_target(&mut self, instance_id: u32, target_id: &str, ts: u64) -> StoreResult<Option<u64>> {
+    pub fn close_target(
+        &mut self,
+        instance_id: u32,
+        target_id: &str,
+        ts: u64,
+    ) -> StoreResult<Option<u64>> {
         let found = self
             .pages_of_instance(instance_id, false)?
             .into_iter()
@@ -510,9 +639,7 @@ impl MudraStore {
     pub fn delete_page(&mut self, page: &PageKey, ts: u64) -> StoreResult<u64> {
         match self.pages.get_row(page)? {
             None => Err(StoreError::Engine(format!("page {} not found", page.id))),
-            Some(p) if p.deleted_at != 0 => {
-                Err(StoreError::Engine("page is deleted".into()))
-            }
+            Some(p) if p.deleted_at != 0 => Err(StoreError::Engine("page is deleted".into())),
             Some(p) if p.closed_at == 0 => Err(StoreError::Engine(
                 "cannot delete an open page; close it first".into(),
             )),
@@ -547,7 +674,12 @@ impl MudraStore {
     /// (deleted tags filter out exactly like the Python `deleted=0`
     /// guard). Always bumps: a replace is a write even when the set ends
     /// up equal, keeping the invalidation contract one-write-one-bump.
-    pub fn page_tag_replace(&mut self, page: &PageKey, tag_ids: &[u32], ts: u64) -> StoreResult<u64> {
+    pub fn page_tag_replace(
+        &mut self,
+        page: &PageKey,
+        tag_ids: &[u32],
+        ts: u64,
+    ) -> StoreResult<u64> {
         let mut keep: Vec<TagKey> = Vec::new();
         for id in tag_ids {
             let tk = TagKey { id: *id };
@@ -578,7 +710,9 @@ impl MudraStore {
         {
             return Ok((k, false));
         }
-        let k = TagKey { id: self.next_id(state::TAG_ID)? as u32 };
+        let k = TagKey {
+            id: self.next_id(state::TAG_ID)? as u32,
+        };
         self.tags.put(
             &k,
             &Tag {
@@ -608,7 +742,14 @@ impl MudraStore {
         p.closed_at = ts;
         self.pages.put(page, &p)?;
         self.touch_page(page.id);
-        self.emit_page_event("mudra:page_close", p.instance_id, page.id, &p.url, &p.title, ts)?;
+        self.emit_page_event(
+            "mudra:page_close",
+            p.instance_id,
+            page.id,
+            &p.url,
+            &p.title,
+            ts,
+        )?;
         Ok(Some((p.target_id, self.bump_epoch()?)))
     }
 
@@ -619,7 +760,9 @@ impl MudraStore {
         let mut under_situation = false;
         for (_, t) in self.tag_by_name(name)? {
             if t.deleted == 0
-                && let Some(p) = self.tags.get_row(&TagKey { id: t.parent_id.max(0) as u32 })?
+                && let Some(p) = self.tags.get_row(&TagKey {
+                    id: t.parent_id.max(0) as u32,
+                })?
                 && p.name == "situation"
                 && p.parent_id == -1
             {
@@ -646,7 +789,9 @@ impl MudraStore {
             if t.parent_id == -1 || seen_guard > 64 {
                 break;
             }
-            cur = self.tags.get_row(&TagKey { id: t.parent_id as u32 })?;
+            cur = self.tags.get_row(&TagKey {
+                id: t.parent_id as u32,
+            })?;
             seen_guard += 1;
         }
         parts.reverse();

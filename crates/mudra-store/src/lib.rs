@@ -164,7 +164,11 @@ fn addressing_parts(url: &str, title: &str) -> (String, String) {
 /// A token is whatever was typed, one character included — that is what
 /// keeps recall free of a length floor.
 fn query_tokens(query: &str) -> Vec<String> {
-    query.to_lowercase().split_whitespace().map(str::to_string).collect()
+    query
+        .to_lowercase()
+        .split_whitespace()
+        .map(str::to_string)
+        .collect()
 }
 
 /// BM25 over the query's tokens, matched by substring containment in each
@@ -434,7 +438,9 @@ const LEG_DEPTH: usize = 1024;
 /// Best score first, then id — one definition for every ranked leg, so no leg's
 /// tiebreak can drift from another's.
 fn by_score(a: &(u64, f64), b: &(u64, f64)) -> std::cmp::Ordering {
-    b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal).then(a.0.cmp(&b.0))
+    b.1.partial_cmp(&a.1)
+        .unwrap_or(std::cmp::Ordering::Equal)
+        .then(a.0.cmp(&b.0))
 }
 
 /// Non-overlapping occurrences of `needle` in `hay`, counted as bytes.
@@ -564,7 +570,9 @@ fn site_parts(addr: &str) -> (String, String, u16, u16) {
     // house LAN, `.top`, `.shop`, and every new gTLD) and a list of them is
     // always one entry short. These few words are the closed vocabulary that
     // makes a suffix take two labels; anything else simply isn't compound.
-    const COMPOUND: &[&str] = &["com", "co", "net", "org", "gov", "edu", "ac", "or", "ne", "go"];
+    const COMPOUND: &[&str] = &[
+        "com", "co", "net", "org", "gov", "edu", "ac", "or", "ne", "go",
+    ];
     let (host, rest) = match addr.find('/') {
         Some(i) => (&addr[..i], &addr[i..]),
         None => (addr, ""),
@@ -834,7 +842,11 @@ impl HistoryIndex {
             // ghostty and a subsequence of github, both the same claim ("this is
             // a site I might mean") — splitting them by kind handed the top to
             // whichever spelling happened to be a prefix.
-            let site_q = if site_query { label_match(&ql, &qc, &r.site, abbrev) } else { 3 };
+            let site_q = if site_query {
+                label_match(&ql, &qc, &r.site, abbrev)
+            } else {
+                3
+            };
             let label_q = if site_query {
                 r.host
                     .split('.')
@@ -1062,16 +1074,16 @@ fn sim_chars(q: &[char], target: &str) -> f64 {
 // `__OkmIndex_<Row>_<index>`. Aliases give scan call sites readable
 // types; `Collection::scan::<I>` takes the marker as a type parameter.
 // `pub` so the wasm panel (frame-level scans) addresses the same markers.
+pub use __OkmIndex_AdRule_by_ad_filter as ByAdFilter;
+pub use __OkmIndex_History_by_url as ByHistoryUrl;
+pub use __OkmIndex_Hook_by_name as ByHookName;
 pub use __OkmIndex_Instance_by_profile as ByProfile;
 pub use __OkmIndex_Page_by_instance as ByInstance;
 pub use __OkmIndex_Page_by_parent as ByPageParent;
 pub use __OkmIndex_Page_by_target as ByTarget;
-pub use __OkmIndex_History_by_url as ByHistoryUrl;
 pub use __OkmIndex_SiteWidth_by_site as BySite;
 pub use __OkmIndex_Tag_by_name as ByTagName;
 pub use __OkmIndex_Tag_by_parent as ByTagParent;
-pub use __OkmIndex_Hook_by_name as ByHookName;
-pub use __OkmIndex_AdRule_by_ad_filter as ByAdFilter;
 
 // ================= engine-free byte layout =================
 
@@ -1242,7 +1254,9 @@ impl MudraStore {
     fn put_state_u64(&mut self, slot: u8, v: u64) -> StoreResult<()> {
         self.state.put(
             &StateKey { slot },
-            &State { value: Bytes(v.to_be_bytes().to_vec()) },
+            &State {
+                value: Bytes(v.to_be_bytes().to_vec()),
+            },
         )
     }
 
@@ -1279,7 +1293,9 @@ impl MudraStore {
     pub fn put_state_text(&mut self, slot: u8, text: &str) -> StoreResult<()> {
         self.state.put(
             &StateKey { slot },
-            &State { value: Bytes(text.as_bytes().to_vec()) },
+            &State {
+                value: Bytes(text.as_bytes().to_vec()),
+            },
         )
     }
 }
@@ -1332,8 +1348,15 @@ impl MudraStore {
             .collect::<okm_core::error::Result<Vec<_>>>()?
             .into_iter()
             .filter_map(|(_, pk, row)| {
-                row.filter(|p| include_deleted || p.deleted_at == 0)
-                    .map(|p| (pk.decoded, p))
+                // The index entry names a value the row may not carry any more:
+                // okm derives entries per document and lets the old one dangle
+                // when an indexed field moves (its `purge` exists for exactly
+                // that). A revived page can move instances, so the row decides —
+                // the entry is only the way in.
+                row.filter(|p| {
+                    p.instance_id == instance_id && (include_deleted || p.deleted_at == 0)
+                })
+                .map(|p| (pk.decoded, p))
             })
             .collect())
     }
@@ -1375,14 +1398,24 @@ impl MudraStore {
             .scan::<ByPageParent>(&parent_id.to_be_bytes())
             .collect::<okm_core::error::Result<Vec<_>>>()?
             .into_iter()
-            .filter_map(|(_, pk, row)| row.filter(|p| p.deleted_at == 0).map(|p| (pk.decoded, p)))
+            .filter_map(|(_, pk, row)| {
+                // same guard as `pages_of_instance`: the parent link moves
+                // (openerId backfill), the old entry stays
+                row.filter(|p| p.parent_id == parent_id && p.deleted_at == 0)
+                    .map(|p| (pk.decoded, p))
+            })
             .collect())
     }
 
     /// The live row whose CDP target id is exactly `target_id`. Consumers
     /// are CDP-driven (`/open {tabId}`, focus): a target that exists is
-    /// an open page, so closed rows do not match. A rebind of target_id
-    /// moves the index entry (see lifecycle `upsert_target`).
+    /// an open page, so closed rows do not match.
+    ///
+    /// A rebind of target_id does NOT move the index entry: okm writes one
+    /// entry per document per write and lets the previous one dangle, so a
+    /// revived row leaves its old target behind in the index. Hence the row
+    /// equality check below — without it a lookup for a target the row has
+    /// lost would still answer with that row.
     pub fn page_by_target(&self, target_id: &str) -> StoreResult<Option<(PageKey, Page)>> {
         Ok(self
             .pages
@@ -1390,7 +1423,7 @@ impl MudraStore {
             .collect::<okm_core::error::Result<Vec<_>>>()?
             .into_iter()
             .filter_map(|(_, pk, row)| {
-                row.filter(|p| p.closed_at == 0 && p.deleted_at == 0)
+                row.filter(|p| p.target_id == target_id && p.closed_at == 0 && p.deleted_at == 0)
                     .map(|p| (pk.decoded, p))
             })
             .max_by_key(|(_, p)| p.opened_at))
@@ -1444,8 +1477,11 @@ impl MudraStore {
                 )
             })
             .collect();
-        let at: std::collections::HashMap<u64, usize> =
-            rows.iter().enumerate().map(|(i, (k, _))| (k.id, i)).collect();
+        let at: std::collections::HashMap<u64, usize> = rows
+            .iter()
+            .enumerate()
+            .map(|(i, (k, _))| (k.id, i))
+            .collect();
         Ok(token_bm25(&view, &tokens)
             .into_iter()
             .map(|(id, _)| rows[at[&id]].clone())
@@ -1488,8 +1524,16 @@ impl MudraStore {
             row.proportion = q;
             self.site_widths.put(&k, &row)?;
         } else {
-            let k = SiteWidthKey { id: self.next_id(state::SITE_WIDTH_ID)? as u32 };
-            self.site_widths.put(&k, &SiteWidth { site: site.to_string(), proportion: q })?;
+            let k = SiteWidthKey {
+                id: self.next_id(state::SITE_WIDTH_ID)? as u32,
+            };
+            self.site_widths.put(
+                &k,
+                &SiteWidth {
+                    site: site.to_string(),
+                    proportion: q,
+                },
+            )?;
         }
         Ok(Some(self.bump_epoch()?))
     }
@@ -1529,7 +1573,9 @@ impl MudraStore {
                 self.sync_history_index(k.id, &row);
             }
             None => {
-                let k = HistoryKey { id: self.next_id(state::HISTORY_ID)? };
+                let k = HistoryKey {
+                    id: self.next_id(state::HISTORY_ID)?,
+                };
                 let row = History {
                     url: url.to_string(),
                     title: title.to_string(),
@@ -1576,7 +1622,9 @@ impl MudraStore {
                 Ok(false)
             }
             None => {
-                let k = HistoryKey { id: self.next_id(state::HISTORY_ID)? };
+                let k = HistoryKey {
+                    id: self.next_id(state::HISTORY_ID)?,
+                };
                 let row = History {
                     url: url.to_string(),
                     title: title.to_string(),
@@ -1697,7 +1745,11 @@ impl MudraStore {
         let id = self.next_id(state::EVENT_ID)?;
         self.events.put(
             &EventKey { id },
-            &Event { kind: kind.to_string(), args, at },
+            &Event {
+                kind: kind.to_string(),
+                args,
+                at,
+            },
         )?;
         Ok(id)
     }
@@ -1707,7 +1759,11 @@ impl MudraStore {
     /// has durably handled.
     pub fn events_since(&self, cursor: u64, limit: usize) -> StoreResult<Vec<(u64, Event)>> {
         let mut out = Vec::new();
-        for k in all_keys(&self.events)?.into_iter().filter(|k| k.id > cursor).take(limit) {
+        for k in all_keys(&self.events)?
+            .into_iter()
+            .filter(|k| k.id > cursor)
+            .take(limit)
+        {
             if let Some(e) = self.events.get_row(&k)? {
                 out.push((k.id, e));
             }
@@ -1763,7 +1819,9 @@ impl MudraStore {
                 Ok((k.id, false))
             }
             None => {
-                let k = HookKey { id: self.next_id(state::HOOK_ID)? };
+                let k = HookKey {
+                    id: self.next_id(state::HOOK_ID)?,
+                };
                 self.hooks.put(&k, &row)?;
                 Ok((k.id, true))
             }
@@ -1835,7 +1893,9 @@ impl MudraStore {
                 Ok((k.id, false))
             }
             None => {
-                let k = AdRuleKey { id: self.next_id(state::AD_RULE_ID)? };
+                let k = AdRuleKey {
+                    id: self.next_id(state::AD_RULE_ID)?,
+                };
                 self.ad_rules.put(&k, &row)?;
                 Ok((k.id, true))
             }
@@ -1910,7 +1970,11 @@ impl MudraStore {
         self.page_tags
             .scan_exact::<__OkmLead_PageTag_by_tag>(&tag.id.to_be_bytes()[..])
             .parts::<(parts::Key,)>()
-            .map(|hit| hit.map(|(pk,)| PageKey { id: pk.decoded.page }))
+            .map(|hit| {
+                hit.map(|(pk,)| PageKey {
+                    id: pk.decoded.page,
+                })
+            })
             .collect::<okm_core::error::Result<Vec<_>>>()
     }
 

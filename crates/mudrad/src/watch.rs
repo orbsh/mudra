@@ -28,11 +28,11 @@
 //!   sends the panel's invalidation frame (SCHEMA: push only as a hint,
 //!   data stays a pure KV read).
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use mudra_store::{MudraStore, TargetInfo, PageKey};
+use mudra_store::{MudraStore, PageKey, TargetInfo};
 
 use crate::cdp::{self, CdpConn};
 
@@ -44,6 +44,16 @@ pub struct PendingParent {
     pub port: u16,
     pub url: String,
     pub parent: u64,
+    pub ts: u64,
+}
+
+/// A `/reopen` click waiting for its target: the row the user named, and the
+/// url the new window was asked for, so the watcher can tell which arriving
+/// target is that click's answer.
+pub struct PendingRevive {
+    pub port: u16,
+    pub page: u64,
+    pub url: String,
     pub ts: u64,
 }
 
@@ -68,11 +78,7 @@ pub fn now_ms() -> u64 {
 /// is only real if a HUNG attempt (connect completes, response framing
 /// stalls) counts as a failure instead of parking the loop forever. The
 /// chromium-keeps-connection-open lesson is the reason this cap exists.
-pub async fn connect_ready(
-    port: u16,
-    attempts: u32,
-    delay: Duration,
-) -> Option<CdpConn> {
+pub async fn connect_ready(port: u16, attempts: u32, delay: Duration) -> Option<CdpConn> {
     for _ in 0..attempts {
         let attempt = async {
             let ws_url = cdp::browser_ws(port).await.ok()?;
@@ -109,6 +115,10 @@ pub struct WatchSession {
     /// `/open`'s hand-off queue (shared with the controller); a session
     /// without it just never assigns parent links by url.
     pub pending: Option<Arc<Mutex<Vec<PendingParent>>>>,
+    /// `/reopen`'s queue (shared with the controller): the row a click named,
+    /// so a target that arrives for it revives THAT row instead of whichever
+    /// closed row happens to share its url.
+    pub revive: Option<Arc<Mutex<Vec<PendingRevive>>>>,
     /// URL prefixes that never become pages (Chromium surfaces, extension
     /// UIs, `pages.exclude`). Filled by the daemon from config; the default
     /// is the built-in list, so a session built in a test hides the floor.
@@ -138,7 +148,11 @@ impl WatchSession {
             port,
             ctx: ctx.to_string(),
             pending: None,
-            hide: crate::pages::BUILTINS.iter().map(|s| (*s).to_string()).collect(),
+            revive: None,
+            hide: crate::pages::BUILTINS
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect(),
             discovery_enabled: false,
         }
     }
@@ -159,7 +173,13 @@ impl WatchSession {
 
     /// Phase 2 (writes only, no awaits): apply the baseline snapshot —
     /// inject per page (interception script), one batched sync, one bump.
-    pub fn apply_baseline<F, N>(&self, store: &mut MudraStore, infos: &[TargetInfo], inject: &mut F, notify: &mut N) -> Result<Option<u64>, String>
+    pub fn apply_baseline<F, N>(
+        &self,
+        store: &mut MudraStore,
+        infos: &[TargetInfo],
+        inject: &mut F,
+        notify: &mut N,
+    ) -> Result<Option<u64>, String>
     where
         F: FnMut(u16, &str, &str),
         N: FnMut(u64),
@@ -179,7 +199,17 @@ impl WatchSession {
         }
         // absence (an empty batch wrote nothing) stays `None`; a refused
         // write is the `Err` the caller must act on
-        let Some(epoch) = store.sync_targets(self.instance_id, &infos, now_ms(), false).map_err(serr)? else {
+        let revive = self.take_revive(&infos);
+        let Some(epoch) = store
+            .sync_targets_pref(
+                self.instance_id,
+                &infos,
+                now_ms(),
+                false,
+                revive.as_ref().map(|(id, url)| (*id, url.as_str())),
+            )
+            .map_err(serr)?
+        else {
             return Ok(None);
         };
         notify(epoch);
@@ -188,7 +218,13 @@ impl WatchSession {
 
     /// Apply one event envelope to the store (no awaits inside). The
     /// daemon feeds it while holding the store lock, then releases.
-    pub fn on_event<F, N>(&self, store: &mut MudraStore, ev: &Value, inject: &mut F, notify: &mut N) -> Result<Step, String>
+    pub fn on_event<F, N>(
+        &self,
+        store: &mut MudraStore,
+        ev: &Value,
+        inject: &mut F,
+        notify: &mut N,
+    ) -> Result<Step, String>
     where
         F: FnMut(u16, &str, &str),
         N: FnMut(u64),
@@ -196,7 +232,8 @@ impl WatchSession {
         let mut epochs = Vec::new();
         match ev.get("method").and_then(Value::as_str) {
             Some("Target.targetCreated") | Some("Target.targetInfoChanged") => {
-                let created = ev.get("method").and_then(Value::as_str) == Some("Target.targetCreated");
+                let created =
+                    ev.get("method").and_then(Value::as_str) == Some("Target.targetCreated");
                 let infos = ev
                     .get("params")
                     .and_then(|p| p.get("targetInfo"))
@@ -216,7 +253,17 @@ impl WatchSession {
                 if created {
                     inject(self.port, &infos[0].target_id, &self.ctx);
                 }
-                if let Some(e) = store.sync_targets(self.instance_id, &infos, now_ms(), true).map_err(serr)? {
+                let revive = self.take_revive(&infos);
+                if let Some(e) = store
+                    .sync_targets_pref(
+                        self.instance_id,
+                        &infos,
+                        now_ms(),
+                        true,
+                        revive.as_ref().map(|(id, url)| (*id, url.as_str())),
+                    )
+                    .map_err(serr)?
+                {
                     epochs.push(e);
                     notify(e);
                 }
@@ -230,7 +277,10 @@ impl WatchSession {
                     .and_then(|p| p.get("targetId"))
                     .and_then(Value::as_str)
                     .unwrap_or_default();
-                if let Some(e) = store.close_target(self.instance_id, target_id, now_ms()).map_err(serr)? {
+                if let Some(e) = store
+                    .close_target(self.instance_id, target_id, now_ms())
+                    .map_err(serr)?
+                {
                     epochs.push(e);
                     notify(e);
                 }
@@ -248,11 +298,29 @@ impl WatchSession {
     /// its parent from `sync_targets`, and guessing there would overwrite
     /// real knowledge with a url match. Never fatal: an unmatched or stale
     /// hand-off just leaves the row flat, which is what it used to be.
+    /// Take the `/reopen` click that this batch of arriving targets answers, if
+    /// any: same port, same url, recent. Stale entries are dropped here — the
+    /// queue has one reader and one writer, and its TTL is the same slack the
+    /// parent hand-off gets.
+    fn take_revive(&self, infos: &[TargetInfo]) -> Option<(u64, String)> {
+        let queue = self.revive.as_ref()?;
+        let mut q = queue.lock().unwrap_or_else(|e| e.into_inner());
+        let now = now_ms();
+        q.retain(|p| now.saturating_sub(p.ts) < PENDING_TTL_MS);
+        let hit = q
+            .iter()
+            .position(|p| p.port == self.port && infos.iter().any(|i| i.url == p.url))?;
+        let p = q.remove(hit);
+        Some((p.page, p.url))
+    }
+
     fn link_pending(&self, store: &mut MudraStore, info: &TargetInfo) -> Result<(), String> {
         if !info.opener_id.is_empty() {
             return Ok(());
         }
-        let Some(queue) = &self.pending else { return Ok(()) };
+        let Some(queue) = &self.pending else {
+            return Ok(());
+        };
         let parent = {
             let mut q = queue.lock().unwrap_or_else(|e| e.into_inner());
             let now = now_ms();
@@ -265,21 +333,30 @@ impl WatchSession {
         let Some((child, _)) = store.page_by_target(&info.target_id).map_err(serr)? else {
             return Ok(());
         };
-        store.set_parent_once(&child, &PageKey { id: parent }).map_err(serr)?;
+        store
+            .set_parent_once(&child, &PageKey { id: parent })
+            .map_err(serr)?;
         Ok(())
     }
 
     /// The unified teardown: instance down, all pages closed, one notify.
     /// Public so the daemon's stream-end branch (event loop exits) can
     /// call it without consuming the session.
-    pub fn teardown<N: FnMut(u64)>(store: &mut MudraStore, instance_id: u32, notify: &mut N) -> Result<(), String> {
+    pub fn teardown<N: FnMut(u64)>(
+        store: &mut MudraStore,
+        instance_id: u32,
+        notify: &mut N,
+    ) -> Result<(), String> {
         let ts = now_ms();
         if let Some(epoch) = store.mark_down(instance_id, ts).map_err(serr)? {
             notify(epoch);
         }
         // no browser, no open pages: leaving the rows "running" is what made a
         // dead page keep a live-looking row (with the title it was born with)
-        if let Some(epoch) = store.close_pages_of_instance(instance_id, ts).map_err(serr)? {
+        if let Some(epoch) = store
+            .close_pages_of_instance(instance_id, ts)
+            .map_err(serr)?
+        {
             notify(epoch);
         }
         Ok(())

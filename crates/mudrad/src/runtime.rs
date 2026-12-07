@@ -22,10 +22,9 @@ pub fn devtools_get(port: u16, path: &str) -> Result<String, String> {
         .map_err(|e| format!("connect {port}: {e}"))?;
     sock.set_read_timeout(Some(Duration::from_secs(5)))
         .map_err(|e| e.to_string())?;
-    let req = format!(
-        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
-    );
-    sock.write_all(req.as_bytes()).map_err(|e| format!("{path}: {e}"))?;
+    let req = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+    sock.write_all(req.as_bytes())
+        .map_err(|e| format!("{path}: {e}"))?;
     let mut buf = Vec::new();
     let mut tmp = [0u8; 4096];
     loop {
@@ -41,9 +40,14 @@ pub fn devtools_get(port: u16, path: &str) -> Result<String, String> {
                 buf.extend_from_slice(&tmp[..n]);
             }
             crate::cdp::BodyState::ToEof => {
-                sock.read_to_end(&mut buf).map_err(|e| format!("{path}: {e}"))?;
+                sock.read_to_end(&mut buf)
+                    .map_err(|e| format!("{path}: {e}"))?;
                 let text = String::from_utf8_lossy(&buf);
-                return Ok(text.split_once("\r\n\r\n").map(|(_, x)| x).unwrap_or("").to_string());
+                return Ok(text
+                    .split_once("\r\n\r\n")
+                    .map(|(_, x)| x)
+                    .unwrap_or("")
+                    .to_string());
             }
         }
     }
@@ -60,10 +64,9 @@ pub fn devtools_json(port: u16, path: &str) -> Result<serde_json::Value, String>
         .map_err(|e| format!("connect {port}: {e}"))?;
     sock.set_read_timeout(Some(Duration::from_secs(5)))
         .map_err(|e| e.to_string())?;
-    let req = format!(
-        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
-    );
-    sock.write_all(req.as_bytes()).map_err(|e| format!("{path}: {e}"))?;
+    let req = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+    sock.write_all(req.as_bytes())
+        .map_err(|e| format!("{path}: {e}"))?;
     let mut buf = Vec::new();
     let mut tmp = [0u8; 4096];
     let body: Vec<u8> = loop {
@@ -77,9 +80,13 @@ pub fn devtools_json(port: u16, path: &str) -> Result<serde_json::Value, String>
                 buf.extend_from_slice(&tmp[..n]);
             }
             crate::cdp::BodyState::ToEof => {
-                sock.read_to_end(&mut buf).map_err(|e| format!("{path}: {e}"))?;
+                sock.read_to_end(&mut buf)
+                    .map_err(|e| format!("{path}: {e}"))?;
                 let text = String::from_utf8_lossy(&buf);
-                let b = text.split_once("\r\n\r\n").map(|(_, x)| x).unwrap_or(text.as_ref());
+                let b = text
+                    .split_once("\r\n\r\n")
+                    .map(|(_, x)| x)
+                    .unwrap_or(text.as_ref());
                 break b.as_bytes().to_vec();
             }
         }
@@ -94,9 +101,22 @@ pub fn devtools_json(port: u16, path: &str) -> Result<serde_json::Value, String>
 /// `Fake` (see tests/control_test.rs).
 pub trait Runtime {
     /// Launch a NEW debug-port instance; returns the child pid.
-    fn launch_new(&mut self, ctx: &str, url: &str, port: u16, proxy: Option<&str>, extensions: Option<&str>) -> Result<u32, String>;
+    fn launch_new(
+        &mut self,
+        ctx: &str,
+        url: &str,
+        port: u16,
+        proxy: Option<&str>,
+        extensions: Option<&str>,
+    ) -> Result<u32, String>;
     /// Join a live instance (--app window, no debug port).
-    fn launch_join(&mut self, ctx: &str, url: &str, proxy: Option<&str>, extensions: Option<&str>) -> Result<(), String>;
+    fn launch_join(
+        &mut self,
+        ctx: &str,
+        url: &str,
+        proxy: Option<&str>,
+        extensions: Option<&str>,
+    ) -> Result<(), String>;
     /// Ask chromium to close a target; the watcher's destroyed event
     /// performs the row teardown (single close path, like Python).
     fn close_target(&mut self, port: u16, target_id: &str) -> Result<(), String>;
@@ -118,8 +138,13 @@ pub trait Runtime {
     /// screenshot seam's established "no page" answer). The nav verbs
     /// (goto/back/forward/reload) ride this; the blocking client keeps
     /// the seam sync under the same store-lock discipline as screenshot.
-    fn page_command(&mut self, port: u16, target_id: &str, method: &str,
-                    params: serde_json::Value) -> Result<Option<serde_json::Value>, String>;
+    fn page_command(
+        &mut self,
+        port: u16,
+        target_id: &str,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Result<Option<serde_json::Value>, String>;
     /// "This verb wrote" — the control layer's report, which the fake
     /// records and tests assert. The panel push does NOT ride it: the daemon
     /// publishes one delta per write burst from the site holding the store
@@ -181,7 +206,14 @@ pub struct Real {
 }
 
 impl Real {
-    fn launch(&self, ctx: &str, url: &str, port: Option<u16>, proxy: Option<&str>, extensions: Option<&str>) -> Result<u32, String> {
+    fn launch(
+        &self,
+        ctx: &str,
+        url: &str,
+        port: Option<u16>,
+        proxy: Option<&str>,
+        extensions: Option<&str>,
+    ) -> Result<u32, String> {
         let profile = self.profiles_dir.join(ctx);
         // The extension's script caches are per-profile, so a source edit
         // silently half-lands: the page's content script is re-read while the
@@ -221,16 +253,22 @@ impl Real {
     /// MaybeTlsStream (no way to set the timeout), so for a plain ws://
     /// devtools url we open the socket ourselves and hand it to
     /// `tungstenite::client`. Ok(None) = the target is not a live page.
-    fn cdp_command(&self, port: u16, target_id: &str, method: &str,
-                   params: serde_json::Value) -> Result<Option<serde_json::Value>, String> {
+    fn cdp_command(
+        &self,
+        port: u16,
+        target_id: &str,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Result<Option<serde_json::Value>, String> {
         use tungstenite::{Message, client};
         let url = match devtools_json(port, "/json").ok().and_then(|v| {
             v.as_array().and_then(|rows| {
-                rows.iter().find(|t| {
-                    t["id"].as_str() == Some(target_id) && t["type"].as_str() == Some("page")
-                })
-                .and_then(|t| t["webSocketDebuggerUrl"].as_str())
-                .map(str::to_string)
+                rows.iter()
+                    .find(|t| {
+                        t["id"].as_str() == Some(target_id) && t["type"].as_str() == Some("page")
+                    })
+                    .and_then(|t| t["webSocketDebuggerUrl"].as_str())
+                    .map(str::to_string)
             })
         }) {
             Some(u) => u,
@@ -245,8 +283,9 @@ impl Real {
         let (host, p) = host_port
             .rsplit_once(':')
             .ok_or_else(|| format!("ws url lacks port: {host_port}"))?;
-        let sock = std::net::TcpStream::connect((host, p.parse::<u16>().map_err(|e| e.to_string())?))
-            .map_err(|e| format!("cdp {method} connect: {e}"))?;
+        let sock =
+            std::net::TcpStream::connect((host, p.parse::<u16>().map_err(|e| e.to_string())?))
+                .map_err(|e| format!("cdp {method} connect: {e}"))?;
         sock.set_read_timeout(Some(Duration::from_secs(10)))
             .map_err(|e| format!("cdp {method} timeout set: {e}"))?;
         sock.set_write_timeout(Some(Duration::from_secs(5)))
@@ -261,7 +300,9 @@ impl Real {
         loop {
             let msg = ws.read().map_err(|e| format!("cdp {method} recv: {e}"))?;
             let Message::Text(t) = msg else { continue };
-            let Ok(v) = serde_json::from_str::<serde_json::Value>(&t) else { continue };
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(&t) else {
+                continue;
+            };
             if v["id"].as_u64() != Some(1) {
                 continue;
             }
@@ -272,11 +313,24 @@ impl Real {
 }
 
 impl Runtime for Real {
-    fn launch_new(&mut self, ctx: &str, url: &str, port: u16, proxy: Option<&str>, extensions: Option<&str>) -> Result<u32, String> {
+    fn launch_new(
+        &mut self,
+        ctx: &str,
+        url: &str,
+        port: u16,
+        proxy: Option<&str>,
+        extensions: Option<&str>,
+    ) -> Result<u32, String> {
         self.launch(ctx, url, Some(port), proxy, extensions)
     }
 
-    fn launch_join(&mut self, ctx: &str, url: &str, proxy: Option<&str>, extensions: Option<&str>) -> Result<(), String> {
+    fn launch_join(
+        &mut self,
+        ctx: &str,
+        url: &str,
+        proxy: Option<&str>,
+        extensions: Option<&str>,
+    ) -> Result<(), String> {
         self.launch(ctx, url, None, proxy, extensions).map(|_| ())
     }
 
@@ -297,8 +351,9 @@ impl Runtime for Real {
             .ok()
             .and_then(|v| {
                 v.as_array().map(|rows| {
-                    rows.iter()
-                        .any(|t| t["id"].as_str() == Some(target_id) && t["type"].as_str() == Some("page"))
+                    rows.iter().any(|t| {
+                        t["id"].as_str() == Some(target_id) && t["type"].as_str() == Some("page")
+                    })
                 })
             })
             .unwrap_or(false)
@@ -346,17 +401,27 @@ impl Runtime for Real {
         // standing alone, mudrad's control plane has no panel attached.
     }
 
-    fn page_command(&mut self, port: u16, target_id: &str, method: &str,
-                    params: serde_json::Value) -> Result<Option<serde_json::Value>, String> {
-        Ok(self.cdp_command(port, target_id, method, params)?
+    fn page_command(
+        &mut self,
+        port: u16,
+        target_id: &str,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Result<Option<serde_json::Value>, String> {
+        Ok(self
+            .cdp_command(port, target_id, method, params)?
             .map(|v| v["result"].clone()))
     }
 
     fn screenshot(&mut self, port: u16, target_id: &str) -> Result<Option<String>, String> {
         // Port of ctl.screenshot over the shared single-command runner:
         // base64 PNG -> data URL.
-        let result = self.cdp_command(port, target_id, "Page.captureScreenshot",
-            serde_json::json!({"format": "png"}))?;
+        let result = self.cdp_command(
+            port,
+            target_id,
+            "Page.captureScreenshot",
+            serde_json::json!({"format": "png"}),
+        )?;
         Ok(result
             .as_ref()
             .and_then(|v| v["result"]["data"].as_str())
@@ -391,7 +456,12 @@ impl Runtime for Real {
     fn list_targets(&mut self, port: u16) -> Result<Vec<serde_json::Value>, String> {
         let v = devtools_json(port, "/json")?;
         Ok(v.as_array()
-            .map(|rows| rows.iter().filter(|t| t["type"].as_str() == Some("page")).cloned().collect())
+            .map(|rows| {
+                rows.iter()
+                    .filter(|t| t["type"].as_str() == Some("page"))
+                    .cloned()
+                    .collect()
+            })
             .unwrap_or_default())
     }
 

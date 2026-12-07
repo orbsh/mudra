@@ -5,7 +5,13 @@
 //! changes with the head-starting cursor (§4), and `host:invoke` routed to
 //! `run_verb` with the canonical `ok` reply key (§5).
 //! Run: `cargo test -p mudrad --test host_live_test`.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unwrap_in_result, clippy::panic_in_result_fn)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unwrap_in_result,
+    clippy::panic_in_result_fn
+)]
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -58,6 +64,7 @@ async fn test_daemon(home: &std::path::Path) -> Arc<mudrad::daemon::Daemon> {
         config_default: home.join("config.kdl"),
         nest,
         pending_parent: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+        pending_revive: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
     })
 }
 
@@ -93,12 +100,13 @@ async fn a_real_extension_handshakes_receives_fanout_and_invokes_a_verb() {
     // (v1 boundary — no history replay) says it never reaches this session
     {
         let mut store = d.store.lock().await;
-        store.emit_event(
-            "mudra:page_open",
-            json!({ "url": "https://before.test" }).to_string(),
-            1,
-        )
-        .expect("event appended");
+        store
+            .emit_event(
+                "mudra:page_open",
+                json!({ "url": "https://before.test" }).to_string(),
+                1,
+            )
+            .expect("event appended");
     }
 
     // the session under test: spawn → handshake → deliver loop
@@ -132,8 +140,7 @@ async fn a_real_extension_handshakes_receives_fanout_and_invokes_a_verb() {
     );
 
     // the same session answering the other way: allow, and nothing blocks
-    let (verdict, by) =
-        mudrad::host::before_navigate(&d.host, "https://fine.test/", "inbox").await;
+    let (verdict, by) = mudrad::host::before_navigate(&d.host, "https://fine.test/", "inbox").await;
     assert_eq!(verdict, mudrad::host::Verdict::Allow);
     assert_eq!(by, None);
 
@@ -147,13 +154,12 @@ async fn a_real_extension_handshakes_receives_fanout_and_invokes_a_verb() {
     assert_eq!(blocked["blocked"], true);
     assert_eq!(blocked["by"], "probe");
 
-    let (req, blocked) = mudrad::host::intercept(
-        &d,
-        "/open",
-        json!({ "url": "https://redirect-me.test/x" }),
-    )
-    .await;
-    assert!(blocked.is_none(), "a redirect executes, it does not short-circuit");
+    let (req, blocked) =
+        mudrad::host::intercept(&d, "/open", json!({ "url": "https://redirect-me.test/x" })).await;
+    assert!(
+        blocked.is_none(),
+        "a redirect executes, it does not short-circuit"
+    );
     assert_eq!(req["url"], "https://safe.test/");
 
     let (_, blocked) = mudrad::host::intercept(
@@ -175,12 +181,13 @@ async fn a_real_extension_handshakes_receives_fanout_and_invokes_a_verb() {
     // the live event, then the epoch change that triggers the pull
     {
         let mut store = d.store.lock().await;
-        store.emit_event(
-            "mudra:page_open",
-            json!({ "url": "https://live.test" }).to_string(),
-            2,
-        )
-        .expect("event appended");
+        store
+            .emit_event(
+                "mudra:page_open",
+                json!({ "url": "https://live.test" }).to_string(),
+                2,
+            )
+            .expect("event appended");
     }
     // the wake the daemon would publish after a page write: the fan-out only
     // needs the signal, its own pull is cursor-based
@@ -197,7 +204,10 @@ async fn a_real_extension_handshakes_receives_fanout_and_invokes_a_verb() {
         .await
         .expect("the guest must receive the delivered call");
     assert!(seen.contains("live.test"), "seen: {seen}");
-    assert!(!seen.contains("before.test"), "no history replay; seen: {seen}");
+    assert!(
+        !seen.contains("before.test"),
+        "no history replay; seen: {seen}"
+    );
 
     // §5 round trip: the host_reply came back through run_verb with the
     // canonical `ok` key and the real event log behind it
@@ -229,7 +239,8 @@ async fn a_real_extension_handshakes_receives_fanout_and_invokes_a_verb() {
 async fn ask_starts_the_guest_writes_the_row_and_returns_its_answer() {
     let dir = tempfile::tempdir().unwrap();
     let d = test_daemon(dir.path()).await;
-    d.host.set_decls(vec![mudrad::host::Decl::new("probe", fixture_guest())]);
+    d.host
+        .set_decls(vec![mudrad::host::Decl::new("probe", fixture_guest())]);
 
     let began = std::time::Instant::now();
     let (id, answer) = mudrad::host::ask(
@@ -306,7 +317,10 @@ for _ in sys.stdin:
     assert!(d.host.is_live("idler"));
     tokio::time::sleep(Duration::from_millis(2600)).await;
     assert!(!d.host.is_live("idler"), "the idle window reaps it");
-    assert!(mudrad::host::ensure(&d, "idler").await, "and demand brings it back");
+    assert!(
+        mudrad::host::ensure(&d, "idler").await,
+        "and demand brings it back"
+    );
 }
 
 /// A relative `cmd` is resolved against the directory of the config file that

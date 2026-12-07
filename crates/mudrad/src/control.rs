@@ -9,7 +9,7 @@
 //! writes state returns the bumped epoch through `Runtime::notify` —
 //! the panel's invalidation hint cannot drift from the write.
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use mudra_store::{MudraStore, all_keys, state};
 
@@ -34,6 +34,9 @@ pub struct Controller<'a, R: Runtime> {
     /// page carries no CDP openerId, so the page-tree parent link travels
     /// through this queue instead (see `watch::PendingParent`).
     pub pending: &'a mut Vec<crate::watch::PendingParent>,
+    /// `/reopen`'s click -> the row the arriving target must revive. The
+    /// watcher reads it; without it a click only means "some row with this url".
+    pub revive: &'a mut Vec<crate::watch::PendingRevive>,
     /// The extension `mudra vault` opens: `<data>/extensions/<name>`, resolved
     /// per request (a dir added later needs no restart). `None` = nothing
     /// installed there, and the verb says so instead of opening nothing.
@@ -126,8 +129,15 @@ impl<'a, R: Runtime> Controller<'a, R> {
     }
 
     fn current_ctx(&self) -> Result<String, String> {
-        let t = self.store.state_text(state::CURRENT_CONTEXT).map_err(serr)?;
-        if t.is_empty() { Ok("inbox".into()) } else { Ok(t) } // DEFAULT_CONTEXT
+        let t = self
+            .store
+            .state_text(state::CURRENT_CONTEXT)
+            .map_err(serr)?;
+        if t.is_empty() {
+            Ok("inbox".into())
+        } else {
+            Ok(t)
+        } // DEFAULT_CONTEXT
     }
 
     /// tabId -> owning ctx: the extension's chrome tabId is not a CDP
@@ -169,7 +179,11 @@ impl<'a, R: Runtime> Controller<'a, R> {
     /// prefix. First open row when the reader has twins of one address.
     fn page_by_url(&self, url: &str) -> Result<Option<u64>, String> {
         fn norm(u: &str) -> &str {
-            u.split('#').next().unwrap_or(u).trim().trim_end_matches('/')
+            u.split('#')
+                .next()
+                .unwrap_or(u)
+                .trim()
+                .trim_end_matches('/')
         }
         let want = norm(url);
         if want.is_empty() {
@@ -189,12 +203,15 @@ impl<'a, R: Runtime> Controller<'a, R> {
         Ok(None)
     }
 
-    fn running_instances(&self) -> Result<Vec<(mudra_store::InstanceKey, mudra_store::Instance)>, String> {
+    fn running_instances(
+        &self,
+    ) -> Result<Vec<(mudra_store::InstanceKey, mudra_store::Instance)>, String> {
         let mut out = Vec::new();
         for k in all_keys(&self.store.instances).map_err(serr)? {
             if let Some(i) = self.store.instances.get_row(&k).map_err(serr)?
                 && i.running == 1
-                && spawn::pid_alive(i.pid) // zombie-safe
+                && spawn::pid_alive(i.pid)
+            // zombie-safe
             {
                 out.push((k, i));
             }
@@ -207,7 +224,9 @@ impl<'a, R: Runtime> Controller<'a, R> {
     /// — and later its whole context — is gone, so liveness must not decide
     /// what the list contains. Closing the last window stops the instance, and
     /// a running-only scan made the list go blank exactly then.
-    fn all_instances(&self) -> Result<Vec<(mudra_store::InstanceKey, mudra_store::Instance)>, String> {
+    fn all_instances(
+        &self,
+    ) -> Result<Vec<(mudra_store::InstanceKey, mudra_store::Instance)>, String> {
         let mut out = Vec::new();
         for k in all_keys(&self.store.instances).map_err(serr)? {
             if let Some(i) = self.store.instances.get_row(&k).map_err(serr)? {
@@ -219,7 +238,10 @@ impl<'a, R: Runtime> Controller<'a, R> {
 
     /// The live instance row for a context (running=1 AND pid actually
     /// alive — the join-path blood lesson: DB flags drift, /proc decides).
-    fn alive_instance_for(&self, ctx: &str) -> Result<Option<(mudra_store::InstanceKey, mudra_store::Instance)>, String> {
+    fn alive_instance_for(
+        &self,
+        ctx: &str,
+    ) -> Result<Option<(mudra_store::InstanceKey, mudra_store::Instance)>, String> {
         Ok(self
             .store
             .instance_for_context(ctx)
@@ -252,7 +274,11 @@ impl<'a, R: Runtime> Controller<'a, R> {
             return Err("need url".into());
         }
         let url = spawn::normalize_url(raw);
-        let ctx = match body.get("ctx").and_then(Value::as_str).filter(|c| !c.is_empty()) {
+        let ctx = match body
+            .get("ctx")
+            .and_then(Value::as_str)
+            .filter(|c| !c.is_empty())
+        {
             Some(c) => c.to_string(),
             None => {
                 let by_tab = self.ctx_for_tab(
@@ -277,7 +303,10 @@ impl<'a, R: Runtime> Controller<'a, R> {
                 if tab.is_empty() {
                     None
                 } else {
-                    self.store.page_by_target(&tab).map_err(serr)?.map(|(k, _)| k.id)
+                    self.store
+                        .page_by_target(&tab)
+                        .map_err(serr)?
+                        .map(|(k, _)| k.id)
                 }
             };
             match by_tab {
@@ -330,12 +359,22 @@ impl<'a, R: Runtime> Controller<'a, R> {
             }
         }
         // alive? join. dead? new instance reusing the old row's config.
-        let alive = inst.as_ref().filter(|(_, i)| i.running == 1 && spawn::pid_alive(i.pid));
+        let alive = inst
+            .as_ref()
+            .filter(|(_, i)| i.running == 1 && spawn::pid_alive(i.pid));
         if let Some((_, i)) = alive {
             let (port, ext) = (i.port as u16, or_none(&i.extensions));
-            self.rt.launch_join(&ctx, &url, self.proxy.as_deref(), ext).map_err(|e| e.to_string())?;
-            let title = self.store.page_title_for_url(&url).map_err(serr)?.unwrap_or_default();
-            self.store.history_bump(&url, &title, crate::watch::now_ms()).map_err(serr)?;
+            self.rt
+                .launch_join(&ctx, &url, self.proxy.as_deref(), ext)
+                .map_err(|e| e.to_string())?;
+            let title = self
+                .store
+                .page_title_for_url(&url)
+                .map_err(serr)?
+                .unwrap_or_default();
+            self.store
+                .history_bump(&url, &title, crate::watch::now_ms())
+                .map_err(serr)?;
             self.hand_off_parent(parent, port, &url);
             return Ok(json!({"mode": "joined", "port": port, "ctx": ctx}));
         }
@@ -361,8 +400,14 @@ impl<'a, R: Runtime> Controller<'a, R> {
             self.rt
                 .launch_join(&ctx, &url, self.proxy.as_deref(), ext.as_deref())
                 .map_err(|e| e.to_string())?;
-            let title = self.store.page_title_for_url(&url).map_err(serr)?.unwrap_or_default();
-            self.store.history_bump(&url, &title, crate::watch::now_ms()).map_err(serr)?;
+            let title = self
+                .store
+                .page_title_for_url(&url)
+                .map_err(serr)?
+                .unwrap_or_default();
+            self.store
+                .history_bump(&url, &title, crate::watch::now_ms())
+                .map_err(serr)?;
             self.hand_off_parent(parent, port, &url);
             return Ok(json!({ "mode": "adopted", "port": port, "pid": pid, "ctx": ctx }));
         }
@@ -374,15 +419,30 @@ impl<'a, R: Runtime> Controller<'a, R> {
             .and_then(|(_, i)| or_none(&i.extensions).map(str::to_string));
         let reuse = inst.as_ref().map(|(k, _)| k.clone());
         let port = spawn::free_port(9200, 200).map_err(|e| e.to_string())?;
-        let pid = self.rt.launch_new(&ctx, &url, port, proxy.as_deref(), ext.as_deref())?;
+        let pid = self
+            .rt
+            .launch_new(&ctx, &url, port, proxy.as_deref(), ext.as_deref())?;
         self.store
-            .launch_started(reuse.as_ref(), &ctx, port as u32, pid, proxy.as_deref(), ext.as_deref())
+            .launch_started(
+                reuse.as_ref(),
+                &ctx,
+                port as u32,
+                pid,
+                proxy.as_deref(),
+                ext.as_deref(),
+            )
             .map_err(serr)?;
         // remembered site width: spawn side effect (blocking, 3s budget)
-        if let Some((_, sw)) = self.store.site_width(&mudra_store::url_site(&url)).map_err(serr)? {
+        if let Some((_, sw)) = self
+            .store
+            .site_width(&mudra_store::url_site(&url))
+            .map_err(serr)?
+        {
             self.rt.apply_site_width(pid, sw.proportion.0);
         }
-        self.store.history_bump(&url, "", crate::watch::now_ms()).map_err(serr)?;
+        self.store
+            .history_bump(&url, "", crate::watch::now_ms())
+            .map_err(serr)?;
         self.hand_off_parent(parent, port, &url);
         Ok(json!({"mode": "new", "port": port, "pid": pid, "ctx": ctx}))
     }
@@ -400,8 +460,14 @@ impl<'a, R: Runtime> Controller<'a, R> {
             return Err("need url".into());
         }
         let url = spawn::normalize_url(raw);
-        let title = self.store.page_title_for_url(&url).map_err(serr)?.unwrap_or_default();
-        self.store.history_bump(&url, &title, crate::watch::now_ms()).map_err(serr)?;
+        let title = self
+            .store
+            .page_title_for_url(&url)
+            .map_err(serr)?
+            .unwrap_or_default();
+        self.store
+            .history_bump(&url, &title, crate::watch::now_ms())
+            .map_err(serr)?;
         Ok(json!({ "url": url }))
     }
 
@@ -452,8 +518,14 @@ impl<'a, R: Runtime> Controller<'a, R> {
     /// the status bar; `path` is absolute.
     pub fn export_md(&mut self, body: &Value) -> Result<Value, String> {
         let url = body.get("url").and_then(Value::as_str).unwrap_or_default();
-        let title = body.get("title").and_then(Value::as_str).unwrap_or_default();
-        let markdown = body.get("markdown").and_then(Value::as_str).unwrap_or_default();
+        let title = body
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let markdown = body
+            .get("markdown")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         if markdown.trim().is_empty() {
             return Err("export: empty markdown".into());
         }
@@ -476,7 +548,10 @@ impl<'a, R: Runtime> Controller<'a, R> {
     /// test or a failed config read gets, and it keeps Chromium's own windows
     /// hidden rather than showing them.
     fn builtin_exclusions() -> Vec<String> {
-        crate::pages::BUILTINS.iter().map(|s| (*s).to_string()).collect()
+        crate::pages::BUILTINS
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect()
     }
 
     /// POST /history {query?, limit?} — address-bar candidates: the store's
@@ -484,8 +559,15 @@ impl<'a, R: Runtime> Controller<'a, R> {
     /// subsequence similarity x visits x recency, fused with RRF).
     /// Read-only: no epoch, no runtime call.
     pub fn history(&self, body: &Value) -> Result<Value, String> {
-        let query = body.get("query").and_then(Value::as_str).unwrap_or_default();
-        let limit = body.get("limit").and_then(Value::as_u64).unwrap_or(10).clamp(1, 50) as usize;
+        let query = body
+            .get("query")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let limit = body
+            .get("limit")
+            .and_then(Value::as_u64)
+            .unwrap_or(10)
+            .clamp(1, 50) as usize;
         let cands = self.store.history_search(query, limit).map_err(serr)?;
         Ok(json!({"candidates": cands
             .iter()
@@ -515,7 +597,10 @@ impl<'a, R: Runtime> Controller<'a, R> {
             }
             None => (
                 body.get("cursor").and_then(Value::as_u64).unwrap_or(0),
-                body.get("limit").and_then(Value::as_u64).unwrap_or(100).clamp(1, 500) as usize,
+                body.get("limit")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(100)
+                    .clamp(1, 500) as usize,
             ),
         };
         let rows = self.store.events_since(cursor, limit).map_err(serr)?;
@@ -536,15 +621,22 @@ impl<'a, R: Runtime> Controller<'a, R> {
             return Err("need url".into());
         }
         let url = spawn::normalize_url(raw);
-        let ctx = match body.get("ctx").and_then(Value::as_str).filter(|c| !c.is_empty()) {
+        let ctx = match body
+            .get("ctx")
+            .and_then(Value::as_str)
+            .filter(|c| !c.is_empty())
+        {
             Some(c) => c.to_string(),
             None => self.current_ctx()?,
         };
         let (_, inst) = self
             .alive_instance_for(&ctx)?
             .ok_or(format!("ctx {ctx:?} not running; use open first"))?;
-        self.rt.launch_join(&ctx, &url, self.proxy.as_deref(), or_none(&inst.extensions))?;
-        self.store.history_bump(&url, "", crate::watch::now_ms()).map_err(serr)?;
+        self.rt
+            .launch_join(&ctx, &url, self.proxy.as_deref(), or_none(&inst.extensions))?;
+        self.store
+            .history_bump(&url, "", crate::watch::now_ms())
+            .map_err(serr)?;
         Ok(json!({"mode": "joined", "port": inst.port, "ctx": ctx}))
     }
 
@@ -559,7 +651,11 @@ impl<'a, R: Runtime> Controller<'a, R> {
     /// any extension mudra ships and fails loudly rather than opening a blank
     /// window when either is missing.
     fn vault(&mut self, body: &Value) -> Result<Value, String> {
-        let ctx = match body.get("ctx").and_then(Value::as_str).filter(|c| !c.is_empty()) {
+        let ctx = match body
+            .get("ctx")
+            .and_then(Value::as_str)
+            .filter(|c| !c.is_empty())
+        {
             Some(c) => c.to_string(),
             None => self.current_ctx()?,
         };
@@ -581,11 +677,18 @@ impl<'a, R: Runtime> Controller<'a, R> {
     /// POST /close_page {query, ctx?} — close the CDP target only; the
     /// watcher's destroyed event performs the row teardown (single path).
     pub fn close_page(&mut self, body: &Value) -> Result<Value, String> {
-        let query = body.get("query").and_then(Value::as_str).unwrap_or_default();
+        let query = body
+            .get("query")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         if query.is_empty() {
             return Err("need query".into());
         }
-        let ctx = match body.get("ctx").and_then(Value::as_str).filter(|c| !c.is_empty()) {
+        let ctx = match body
+            .get("ctx")
+            .and_then(Value::as_str)
+            .filter(|c| !c.is_empty())
+        {
             Some(c) => c.to_string(),
             None => self.current_ctx()?,
         };
@@ -605,7 +708,11 @@ impl<'a, R: Runtime> Controller<'a, R> {
 
     /// POST /close_ctx {ctx?} — SIGTERM the instance; watcher teardown follows.
     pub fn close_ctx(&mut self, body: &Value) -> Result<Value, String> {
-        let ctx = match body.get("ctx").and_then(Value::as_str).filter(|c| !c.is_empty()) {
+        let ctx = match body
+            .get("ctx")
+            .and_then(Value::as_str)
+            .filter(|c| !c.is_empty())
+        {
             Some(c) => c.to_string(),
             None => self.current_ctx()?,
         };
@@ -619,7 +726,11 @@ impl<'a, R: Runtime> Controller<'a, R> {
     /// POST /ctx {ctx} — switch the current context (situation leaf check
     /// in the store; bump notifies the panel header).
     pub fn set_ctx(&mut self, body: &Value) -> Result<Value, String> {
-        let ctx = body.get("ctx").and_then(Value::as_str).filter(|c| !c.is_empty()).unwrap_or_default();
+        let ctx = body
+            .get("ctx")
+            .and_then(Value::as_str)
+            .filter(|c| !c.is_empty())
+            .unwrap_or_default();
         match self.store.set_context(ctx).map_err(serr)? {
             Some(epoch) => {
                 self.rt.notify(epoch);
@@ -659,7 +770,10 @@ impl<'a, R: Runtime> Controller<'a, R> {
             .filter(|(_, p)| p.closed_at == 0 && p.url.starts_with(prefix))
             .max_by_key(|(k, _)| k.id)
             .ok_or("page not open in this ctx")?;
-        let added = self.store.page_tag_toggle(&pk, &tk, crate::watch::now_ms()).map_err(serr)?;
+        let added = self
+            .store
+            .page_tag_toggle(&pk, &tk, crate::watch::now_ms())
+            .map_err(serr)?;
         self.rt.notify(self.store.epoch().map_err(serr)?);
         Ok(json!({"tag": tag_name, "action": if added { "added" } else { "removed" }}))
     }
@@ -668,7 +782,13 @@ impl<'a, R: Runtime> Controller<'a, R> {
     pub fn tags(&mut self, body: &Value) -> Result<Value, String> {
         let parent = body.get("parent").and_then(Value::as_str);
         let children = match parent {
-            Some(name) => match self.store.tag_by_name(name).map_err(serr)?.into_iter().next() {
+            Some(name) => match self
+                .store
+                .tag_by_name(name)
+                .map_err(serr)?
+                .into_iter()
+                .next()
+            {
                 Some((k, _)) => self.store.tag_children(k.id as i32).map_err(serr)?,
                 None => Vec::new(),
             },
@@ -679,7 +799,10 @@ impl<'a, R: Runtime> Controller<'a, R> {
 
     /// POST /pages {ctx?} — open-page list (across contexts).
     pub fn pages(&mut self, body: &Value) -> Result<Value, String> {
-        let ctx = body.get("ctx").and_then(Value::as_str).filter(|c| !c.is_empty());
+        let ctx = body
+            .get("ctx")
+            .and_then(Value::as_str)
+            .filter(|c| !c.is_empty());
         let exclude = if self.excluded.is_empty() {
             Self::builtin_exclusions()
         } else {
@@ -722,7 +845,9 @@ impl<'a, R: Runtime> Controller<'a, R> {
         let inst = self
             .store
             .instances
-            .get_row(&mudra_store::InstanceKey { id: page.instance_id })
+            .get_row(&mudra_store::InstanceKey {
+                id: page.instance_id,
+            })
             .map_err(serr)?
             .filter(|i| i.running == 1 && spawn::pid_alive(i.pid))
             .ok_or("instance down")?;
@@ -751,14 +876,21 @@ impl<'a, R: Runtime> Controller<'a, R> {
         if step == 0 {
             return Err("step 0 is not a hop".into());
         }
-        let here = match body.get("page_id").and_then(Value::as_u64).filter(|id| *id != 0) {
+        let here = match body
+            .get("page_id")
+            .and_then(Value::as_u64)
+            .filter(|id| *id != 0)
+        {
             Some(id) => Some(id),
             None => {
                 let tab = tab_text(body.get("tabId"));
                 let by_tab = if tab.is_empty() {
                     None
                 } else {
-                    self.store.page_by_target(&tab).map_err(serr)?.map(|(k, _)| k.id)
+                    self.store
+                        .page_by_target(&tab)
+                        .map_err(serr)?
+                        .map(|(k, _)| k.id)
                 };
                 // The extension's identity is a chrome tab id, which is not a
                 // CDP target id, so the store lookup above usually answers
@@ -775,7 +907,11 @@ impl<'a, R: Runtime> Controller<'a, R> {
         };
         let ring: Vec<u64> = self.pages(&json!({}))?["pages"]
             .as_array()
-            .map(|a| a.iter().filter_map(|p| p.get("id").and_then(Value::as_u64)).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|p| p.get("id").and_then(Value::as_u64))
+                    .collect()
+            })
             .unwrap_or_default();
         if ring.len() < 2 {
             return Err("only one open page".into());
@@ -796,7 +932,11 @@ impl<'a, R: Runtime> Controller<'a, R> {
 
     /// POST /ctx_status {tabId?, url?} — the extension bar data source.
     pub fn ctx_status(&mut self, body: &Value) -> Result<Value, String> {
-        let url = body.get("url").and_then(Value::as_str).unwrap_or_default().to_string();
+        let url = body
+            .get("url")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
         let tab_id = tab_text(body.get("tabId"));
         let role = if url.starts_with(&format!("http://127.0.0.1:{PANEL_PORT}/")) {
             "console"
@@ -860,9 +1000,11 @@ impl<'a, R: Runtime> Controller<'a, R> {
         let contexts: Vec<String> = rows
             .iter()
             .position(|(_, t)| t.parent_id == -1 && t.name == "situation")
-            .and_then(|i| by_parent.get(&(rows[i].0.id as i64)).map(|kids| {
-                kids.iter().map(|&k| rows[k].1.name.clone()).collect()
-            }))
+            .and_then(|i| {
+                by_parent
+                    .get(&(rows[i].0.id as i64))
+                    .map(|kids| kids.iter().map(|&k| rows[k].1.name.clone()).collect())
+            })
             .unwrap_or_default();
         Ok(json!({
             "forest": roots,
@@ -883,7 +1025,11 @@ impl<'a, R: Runtime> Controller<'a, R> {
         // running-only scan blanked the panel at exactly that moment. The CLI
         // and the extension still pass a ctx and get the old single-context
         // answer.
-        let ctx = body.get("ctx").and_then(Value::as_str).filter(|c| !c.is_empty()).map(str::to_string);
+        let ctx = body
+            .get("ctx")
+            .and_then(Value::as_str)
+            .filter(|c| !c.is_empty())
+            .map(str::to_string);
         // `q` is the database search behind the panel's Enter: the store's
         // page recall (the matcher /focus and the bar's history filter use).
         // Every keystroke before that is filtered on the client.
@@ -919,8 +1065,10 @@ impl<'a, R: Runtime> Controller<'a, R> {
         // Both joins run once per request, not per row: every index probe pays
         // the engine's iterator setup (O(keyspace)) whatever it returns, so a
         // probe per page turned this read quadratic in the archive.
-        let mut by_inst: std::collections::HashMap<u32, Vec<(mudra_store::PageKey, mudra_store::Page)>> =
-            std::collections::HashMap::new();
+        let mut by_inst: std::collections::HashMap<
+            u32,
+            Vec<(mudra_store::PageKey, mudra_store::Page)>,
+        > = std::collections::HashMap::new();
         for (k, p) in self.store.live_pages().map_err(serr)? {
             by_inst.entry(p.instance_id).or_default().push((k, p));
         }
@@ -958,9 +1106,16 @@ impl<'a, R: Runtime> Controller<'a, R> {
         let ids: Vec<u32> = body
             .get("tag_ids")
             .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(|v| v.as_u64().map(|n| n as u32)).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_u64().map(|n| n as u32))
+                    .collect()
+            })
             .unwrap_or_default();
-        let epoch = self.store.page_tag_replace(&pk, &ids, crate::watch::now_ms()).map_err(serr)?;
+        let epoch = self
+            .store
+            .page_tag_replace(&pk, &ids, crate::watch::now_ms())
+            .map_err(serr)?;
         self.rt.notify(epoch);
         Ok(json!({"page_id": page_id, "tag_ids": ids}))
     }
@@ -1021,8 +1176,10 @@ impl<'a, R: Runtime> Controller<'a, R> {
             Some(v) => v.min(1) as u8,
             None => existing.as_ref().map(|h| h.enabled).unwrap_or(1),
         };
-        let (id, created) =
-            self.store.hook_upsert(name, &matches, &code, enabled, crate::watch::now_ms()).map_err(serr)?;
+        let (id, created) = self
+            .store
+            .hook_upsert(name, &matches, &code, enabled, crate::watch::now_ms())
+            .map_err(serr)?;
         let injected = self.reinject_hooks()?;
         Ok(json!({ "id": id, "created": created, "enabled": enabled, "injected": injected }))
     }
@@ -1168,12 +1325,16 @@ impl<'a, R: Runtime> Controller<'a, R> {
         let mut injected = 0u32;
         for (_k, inst) in self.running_instances()? {
             let port = inst.port as u16;
-            let Ok(targets) = self.rt.list_targets(port) else { continue };
+            let Ok(targets) = self.rt.list_targets(port) else {
+                continue;
+            };
             for t in targets {
                 if t.get("type").and_then(Value::as_str) != Some("page") {
                     continue;
                 }
-                let Some(tid) = t.get("id").and_then(Value::as_str) else { continue };
+                let Some(tid) = t.get("id").and_then(Value::as_str) else {
+                    continue;
+                };
                 for src in &sources {
                     let _ = self.rt.page_command(
                         port,
@@ -1207,7 +1368,11 @@ impl<'a, R: Runtime> Controller<'a, R> {
         }
         // port order: closed_at first (Python UPDATEs, then closes the
         // target) — a live port/target is best effort like Python's guard
-        if let Some((target_id, _epoch)) = self.store.close_page(&pk, crate::watch::now_ms()).map_err(serr)? {
+        if let Some((target_id, _epoch)) = self
+            .store
+            .close_page(&pk, crate::watch::now_ms())
+            .map_err(serr)?
+        {
             let live = match self.store.pages.get_row(&pk).map_err(serr)? {
                 Some(p) => self
                     .store
@@ -1243,14 +1408,35 @@ impl<'a, R: Runtime> Controller<'a, R> {
         let ctx = self
             .store
             .instances
-            .get_row(&mudra_store::InstanceKey { id: page.instance_id })
+            .get_row(&mudra_store::InstanceKey {
+                id: page.instance_id,
+            })
             .map_err(serr)?
             .map(|i| i.profile)
             .filter(|c| !c.is_empty())
             .ok_or(format!("page {page_id} has no context instance"))?;
         let url = page.url.clone();
-        self.open(&json!({"url": url, "ctx": ctx}))?;
-        Ok(json!({"opened": page_id}))
+        let parent = page.parent_id;
+        let answer = self.open(&json!({ "url": url.clone(), "ctx": ctx }))?;
+        let port = answer.get("port").and_then(Value::as_u64).unwrap_or(0) as u16;
+        if port > 0 {
+            // The click names the row. Handing it to the watcher means the
+            // arriving target revives THIS row — same id, same parent, same
+            // position — instead of whichever closed row happens to share the
+            // url (a page reopened twice, a child and its flat duplicate).
+            self.revive.push(crate::watch::PendingRevive {
+                port,
+                page: page_id,
+                url: crate::spawn::normalize_url(&url),
+                ts: crate::watch::now_ms(),
+            });
+            // If the row cannot come back (deleted meanwhile, url rewritten on
+            // the way), the new row still keeps the tree shape it had.
+            if parent != 0 {
+                self.hand_off_parent(Some(parent), port, &url);
+            }
+        }
+        Ok(json!({"opened": page_id, "port": port}))
     }
 
     /// POST /delete {page_id} — soft delete, closed rows only (the
@@ -1259,7 +1445,10 @@ impl<'a, R: Runtime> Controller<'a, R> {
     pub fn delete(&mut self, body: &Value) -> Result<Value, String> {
         let page_id = body.get("page_id").and_then(Value::as_u64).unwrap_or(0);
         let pk = mudra_store::PageKey { id: page_id };
-        let epoch = self.store.delete_page(&pk, crate::watch::now_ms()).map_err(serr)?;
+        let epoch = self
+            .store
+            .delete_page(&pk, crate::watch::now_ms())
+            .map_err(serr)?;
         self.rt.notify(epoch);
         Ok(json!({"deleted": page_id}))
     }
@@ -1334,11 +1523,17 @@ impl<'a, R: Runtime> Controller<'a, R> {
     /// passthrough, port of `mudra targets`; no DB read — the answer is
     /// whatever chromium says right now).
     pub fn targets(&mut self, body: &Value) -> Result<Value, String> {
-        let ctx = match body.get("ctx").and_then(Value::as_str).filter(|c| !c.is_empty()) {
+        let ctx = match body
+            .get("ctx")
+            .and_then(Value::as_str)
+            .filter(|c| !c.is_empty())
+        {
             Some(c) => c.to_string(),
             None => self.current_ctx()?,
         };
-        let (_, inst) = self.alive_instance_for(&ctx)?.ok_or(format!("ctx {ctx:?} not running"))?;
+        let (_, inst) = self
+            .alive_instance_for(&ctx)?
+            .ok_or(format!("ctx {ctx:?} not running"))?;
         let rows = self.rt.list_targets(inst.port as u16)?;
         Ok(json!({"targets": rows.iter().map(|t| json!({
             "targetId": t["id"], "title": t["title"], "url": t["url"],
@@ -1351,15 +1546,24 @@ impl<'a, R: Runtime> Controller<'a, R> {
     /// still live in CDP, then the exact same path as /focus_page (CDP
     /// activate + WM bring-forward).
     pub fn focus(&mut self, body: &Value) -> Result<Value, String> {
-        let query = body.get("query").and_then(Value::as_str).unwrap_or_default();
+        let query = body
+            .get("query")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         if query.is_empty() {
             return Err("need query".into());
         }
-        let ctx = match body.get("ctx").and_then(Value::as_str).filter(|c| !c.is_empty()) {
+        let ctx = match body
+            .get("ctx")
+            .and_then(Value::as_str)
+            .filter(|c| !c.is_empty())
+        {
             Some(c) => c.to_string(),
             None => self.current_ctx()?,
         };
-        let (ik, inst) = self.alive_instance_for(&ctx)?.ok_or(format!("ctx {ctx:?} not running"))?;
+        let (ik, inst) = self
+            .alive_instance_for(&ctx)?
+            .ok_or(format!("ctx {ctx:?} not running"))?;
         let port = inst.port as u16;
         // the two filters the caller owns sit on top of the ranking: this
         // ctx's open rows, and targets that are still live. The ranking
@@ -1389,7 +1593,11 @@ impl<'a, R: Runtime> Controller<'a, R> {
         let hit = hit.ok_or(format!("no page matching {query:?}"))?;
         self.focus_page(&json!({ "page_id": hit.0.id }))?;
         // the label mirrors Python's print: title, falling back to url
-        let label = if hit.1.title.is_empty() { hit.1.url.clone() } else { hit.1.title.clone() };
+        let label = if hit.1.title.is_empty() {
+            hit.1.url.clone()
+        } else {
+            hit.1.title.clone()
+        };
         Ok(json!({ "focused": hit.0.id, "label": label }))
     }
 
@@ -1408,15 +1616,24 @@ impl<'a, R: Runtime> Controller<'a, R> {
                 }
                 ("Page.navigate", json!({"url": spawn::normalize_url(raw)}))
             }
-            "back" | "forward" => ("mudra.history", json!({"delta": if cmd == "back" { -1 } else { 1 } })),
+            "back" | "forward" => (
+                "mudra.history",
+                json!({"delta": if cmd == "back" { -1 } else { 1 } }),
+            ),
             "reload" => ("Page.reload", json!({"ignoreCache": false})),
             other => return Err(format!("unknown nav cmd {other:?}")),
         };
-        let ctx = match body.get("ctx").and_then(Value::as_str).filter(|c| !c.is_empty()) {
+        let ctx = match body
+            .get("ctx")
+            .and_then(Value::as_str)
+            .filter(|c| !c.is_empty())
+        {
             Some(c) => c.to_string(),
             None => self.current_ctx()?,
         };
-        let (ik, inst) = self.alive_instance_for(&ctx)?.ok_or(format!("ctx {ctx:?} not running"))?;
+        let (ik, inst) = self
+            .alive_instance_for(&ctx)?
+            .ok_or(format!("ctx {ctx:?} not running"))?;
         let page = self
             .store
             .pages_of_instance(ik.id, false)
@@ -1432,7 +1649,12 @@ impl<'a, R: Runtime> Controller<'a, R> {
             // just fail on the chromium side, no clamping guesswork)
             let hist = self
                 .rt
-                .page_command(inst.port as u16, &page.target_id, "Page.getNavigationHistory", json!({}))?
+                .page_command(
+                    inst.port as u16,
+                    &page.target_id,
+                    "Page.getNavigationHistory",
+                    json!({}),
+                )?
                 .ok_or("page not live")?;
             // page_command answers the envelope's `result` object (the
             // seam strips the {id,result} wrapper once — indexing
@@ -1444,9 +1666,12 @@ impl<'a, R: Runtime> Controller<'a, R> {
                 return Err("history step out of range".into());
             }
             let entry = &entries[next as usize];
-            self.rt
-                .page_command(inst.port as u16, &page.target_id, "Page.navigateToHistoryEntry",
-                    json!({"entryId": entry["id"]}))?;
+            self.rt.page_command(
+                inst.port as u16,
+                &page.target_id,
+                "Page.navigateToHistoryEntry",
+                json!({"entryId": entry["id"]}),
+            )?;
             json!({"ok": true})
         } else {
             self.rt
@@ -1468,14 +1693,20 @@ impl<'a, R: Runtime> Controller<'a, R> {
     pub fn page_action(&mut self, body: &Value) -> Result<Value, String> {
         let op = body.get("op").and_then(Value::as_str).unwrap_or_default();
         let url = body.get("url").and_then(Value::as_str).unwrap_or_default();
-        let ctx = match body.get("ctx").and_then(Value::as_str).filter(|c| !c.is_empty()) {
+        let ctx = match body
+            .get("ctx")
+            .and_then(Value::as_str)
+            .filter(|c| !c.is_empty())
+        {
             Some(c) => c.to_string(),
             None => self.current_ctx()?,
         };
         if op == "close" {
             return self.close_page(&json!({"ctx": ctx, "query": url}));
         }
-        let (ik, inst) = self.alive_instance_for(&ctx)?.ok_or(format!("ctx {ctx:?} not running"))?;
+        let (ik, inst) = self
+            .alive_instance_for(&ctx)?
+            .ok_or(format!("ctx {ctx:?} not running"))?;
         let page = self
             .store
             .pages_of_instance(ik.id, false)
@@ -1515,7 +1746,8 @@ impl<'a, R: Runtime> Controller<'a, R> {
                 let psrc = snap.workspace_of(wid).map(|w| w.reference.clone());
                 self.rt.wm().move_to_workspace(wid, &src)?;
                 if let (Some(f), Some(p)) = (fwin, psrc)
-                    && f != wid {
+                    && f != wid
+                {
                     self.rt.wm().move_to_workspace(f, &p)?;
                 }
                 Ok(json!({"swapped": url}))
@@ -1528,12 +1760,23 @@ impl<'a, R: Runtime> Controller<'a, R> {
     /// a workspace (cmd_move port: one move per window; the focus-then-move
     /// dance some WMs need lives in the backend, not here).
     pub fn move_ctx(&mut self, body: &Value) -> Result<Value, String> {
-        let ctx = body.get("ctx").and_then(Value::as_str).filter(|c| !c.is_empty()).unwrap_or_default().to_string();
-        let workspace = body.get("workspace").and_then(Value::as_str).unwrap_or_default().to_string();
+        let ctx = body
+            .get("ctx")
+            .and_then(Value::as_str)
+            .filter(|c| !c.is_empty())
+            .unwrap_or_default()
+            .to_string();
+        let workspace = body
+            .get("workspace")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
         if workspace.is_empty() {
             return Err("need workspace".into());
         }
-        let (_, inst) = self.alive_instance_for(&ctx)?.ok_or(format!("ctx {ctx:?} not running"))?;
+        let (_, inst) = self
+            .alive_instance_for(&ctx)?
+            .ok_or(format!("ctx {ctx:?} not running"))?;
         let snap = self.rt.wm().snapshot()?;
         let wids: Vec<u64> = snap.windows_of(inst.pid).map(|w| w.id).collect();
         if wids.is_empty() {
@@ -1587,7 +1830,9 @@ impl<'a, R: Runtime> Controller<'a, R> {
             if let Some(i) = self.store.instances.get_row(&k).map_err(serr)?
                 && i.running == 1
                 && i.pid == pid
-                && inst.as_ref().is_none_or(|(ik, _): &(mudra_store::InstanceKey, mudra_store::Instance)| k.id > ik.id)
+                && inst.as_ref().is_none_or(
+                    |(ik, _): &(mudra_store::InstanceKey, mudra_store::Instance)| k.id > ik.id,
+                )
             {
                 inst = Some((k, i));
             }
@@ -1623,7 +1868,11 @@ impl<'a, R: Runtime> Controller<'a, R> {
     /// a routing rule — which sing-box already owns. A `proxy` in the body is
     /// therefore refused, not ignored.
     pub fn conf(&mut self, body: &Value) -> Result<Value, String> {
-        let ctx = body.get("ctx").and_then(Value::as_str).filter(|c| !c.is_empty()).unwrap_or_default();
+        let ctx = body
+            .get("ctx")
+            .and_then(Value::as_str)
+            .filter(|c| !c.is_empty())
+            .unwrap_or_default();
         if ctx.is_empty() {
             return Err("need ctx".into());
         }
@@ -1658,8 +1907,15 @@ impl<'a, R: Runtime> Controller<'a, R> {
         let extensions = body.get("extensions").and_then(Value::as_str);
         let k = self.store.config_row(ctx).map_err(serr)?;
         // proxy: None = untouched (and it stays untouched forever now)
-        self.store.instance_set_config(&k, None, extensions).map_err(serr)?;
-        let row = self.store.instances.get_row(&k).map_err(serr)?.ok_or("row vanished")?;
+        self.store
+            .instance_set_config(&k, None, extensions)
+            .map_err(serr)?;
+        let row = self
+            .store
+            .instances
+            .get_row(&k)
+            .map_err(serr)?
+            .ok_or("row vanished")?;
         Ok(json!({
             "ctx": ctx,
             "proxy": self.proxy.clone().map(Value::from).unwrap_or(Value::Null),
@@ -1674,7 +1930,9 @@ impl<'a, R: Runtime> Controller<'a, R> {
     pub fn dev(&mut self, body: &Value) -> Result<Value, String> {
         match body.get("on") {
             Some(v) => {
-                let on = v.as_bool().unwrap_or_else(|| v.as_str().is_some_and(|s| matches!(s, "1" | "on" | "true")));
+                let on = v.as_bool().unwrap_or_else(|| {
+                    v.as_str().is_some_and(|s| matches!(s, "1" | "on" | "true"))
+                });
                 self.store
                     .put_state_text(mudra_store::state::DEV_MODE, if on { "1" } else { "0" })
                     .map_err(serr)?;
@@ -1735,7 +1993,11 @@ impl<'a, R: Runtime> Controller<'a, R> {
                     if let Some(i) = self.store.instances.get_row(&k).map_err(serr)?
                         && i.running == 1
                         && i.pid == pid
-                        && inst.as_ref().is_none_or(|(ik, _): &(mudra_store::InstanceKey, mudra_store::Instance)| k.id > ik.id)
+                        && inst.as_ref().is_none_or(
+                            |(ik, _): &(mudra_store::InstanceKey, mudra_store::Instance)| {
+                                k.id > ik.id
+                            },
+                        )
                     {
                         inst = Some((k, i));
                     }
@@ -1746,7 +2008,9 @@ impl<'a, R: Runtime> Controller<'a, R> {
                     .list_targets(inst.1.port as u16)?
                     .into_iter()
                     .find(|t| !title.is_empty() && t["title"].as_str() == Some(title.as_str()))
-                    .ok_or_else(|| format!("no CDP page matching focused window title {title:?}"))?;
+                    .ok_or_else(|| {
+                        format!("no CDP page matching focused window title {title:?}")
+                    })?;
                 let tid = target["id"].as_str().unwrap_or_default();
                 self.store
                     .page_by_target(tid)
@@ -1762,7 +2026,11 @@ impl<'a, R: Runtime> Controller<'a, R> {
             self.store.unlink_page_tag(&pk, &tk).map_err(serr)?;
             self.rt.notify(self.store.bump_epoch().map_err(serr)?);
         }
-        let label = if page.title.is_empty() { page.url.clone() } else { page.title.clone() };
+        let label = if page.title.is_empty() {
+            page.url.clone()
+        } else {
+            page.title.clone()
+        };
         Ok(json!({
             "page_id": pk.id, "tag_id": tag_id, "tag": tag.name,
             "label": label, "on": on, "changed": on != current,
@@ -1776,7 +2044,9 @@ impl<'a, R: Runtime> Controller<'a, R> {
         if !matches!(kind, "mru" | "mtime" | "rating") {
             return Err(format!("unknown sort kind {kind:?}"));
         }
-        self.store.put_state_text(mudra_store::state::SORT, kind).map_err(serr)?;
+        self.store
+            .put_state_text(mudra_store::state::SORT, kind)
+            .map_err(serr)?;
         Ok(json!({"sort": kind}))
     }
 
@@ -1788,7 +2058,11 @@ impl<'a, R: Runtime> Controller<'a, R> {
     /// window. status: is a panel window up right now (live cmdline
     /// probe, not the last-known pid).
     pub fn panel(&mut self, body: &Value) -> Result<Value, String> {
-        match body.get("action").and_then(Value::as_str).unwrap_or("focus") {
+        match body
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or("focus")
+        {
             "status" => {
                 let snap = self.rt.wm().snapshot()?;
                 let up = snap
@@ -1868,7 +2142,11 @@ fn build_kid(rows: &ForestRows, by_parent: &KidMap, i: usize, prefix: &str) -> V
     let path = format!("{prefix}::{}", t.name);
     let children: Vec<Value> = by_parent
         .get(&(k.id as i64))
-        .map(|kids| kids.iter().map(|&c| build_kid(rows, by_parent, c, &path)).collect())
+        .map(|kids| {
+            kids.iter()
+                .map(|&c| build_kid(rows, by_parent, c, &path))
+                .collect()
+        })
         .unwrap_or_default();
     json!({
         "id": k.id, "name": t.name, "alias": t.alias, "path": path,
@@ -1884,7 +2162,11 @@ fn build_root(rows: &ForestRows, by_parent: &KidMap, i: usize) -> Value {
     let (k, t) = &rows[i];
     let children: Vec<Value> = by_parent
         .get(&(k.id as i64))
-        .map(|kids| kids.iter().map(|&c| build_kid(rows, by_parent, c, &t.name)).collect())
+        .map(|kids| {
+            kids.iter()
+                .map(|&c| build_kid(rows, by_parent, c, &t.name))
+                .collect()
+        })
         .unwrap_or_default();
     json!({
         "id": k.id, "name": t.name, "alias": t.alias, "root": true,
@@ -1900,7 +2182,11 @@ pub(crate) fn root_of(store: &mudra_store::MudraStore, tag_id: u32) -> Result<Op
     let mut id = tag_id;
     // a cycle is a broken tree, not an answer
     for _ in 0..64 {
-        let Some(t) = store.tags.get_row(&mudra_store::TagKey { id }).map_err(serr)? else {
+        let Some(t) = store
+            .tags
+            .get_row(&mudra_store::TagKey { id })
+            .map_err(serr)?
+        else {
             return Ok(None);
         };
         if t.deleted != 0 {
@@ -1916,7 +2202,10 @@ pub(crate) fn root_of(store: &mudra_store::MudraStore, tag_id: u32) -> Result<Op
 
 /// The root subtree a delta carries: `Some` when `root_id` names a live root
 /// (the panel replaces the node with this id, or inserts it).
-pub(crate) fn root_subtree(store: &mudra_store::MudraStore, root_id: u32) -> Result<Option<Value>, String> {
+pub(crate) fn root_subtree(
+    store: &mudra_store::MudraStore,
+    root_id: u32,
+) -> Result<Option<Value>, String> {
     let (rows, by_parent) = forest_rows(store)?;
     Ok(rows
         .iter()
@@ -1970,13 +2259,23 @@ pub(crate) fn row_for_page(
     else {
         return Ok(None);
     };
-    Ok(Some(page_row(pk, &p, &inst, tags.get(&id).cloned().unwrap_or_default())))
+    Ok(Some(page_row(
+        pk,
+        &p,
+        &inst,
+        tags.get(&id).cloned().unwrap_or_default(),
+    )))
 }
 
 /// Column-width snap bands (niri preset-column-widths gradient; the
 /// Python wm.SNAP_BANDS port). Returns (ratio band, human fraction).
 pub fn snap_column_width(ratio: f64) -> (f64, &'static str) {
-    const BANDS: [(f64, &str); 4] = [(1.0 / 3.0, "1/3"), (0.5, "1/2"), (2.0 / 3.0, "2/3"), (1.0, "1")];
+    const BANDS: [(f64, &str); 4] = [
+        (1.0 / 3.0, "1/3"),
+        (0.5, "1/2"),
+        (2.0 / 3.0, "2/3"),
+        (1.0, "1"),
+    ];
     BANDS
         .into_iter()
         .min_by(|a, b| (a.0 - ratio).abs().total_cmp(&(b.0 - ratio).abs()))
