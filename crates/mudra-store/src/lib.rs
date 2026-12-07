@@ -1311,27 +1311,38 @@ impl MudraStore {
 #[cfg(feature = "engine")]
 impl MudraStore {
     /// Children of a tag node, rank-ordered (root: `parent_id == -1`).
-    /// Soft-deleted nodes drop out here — the tree column never shows them.
+    /// Soft-deleted nodes drop out here — the tree column never shows them —
+    /// and so does a row whose `parent_id` no longer says so: an index entry
+    /// is left behind when the indexed field moves (`tag_move`), so the entry
+    /// is only an entry; the row is the truth.
     pub fn tag_children(&self, parent_id: i32) -> StoreResult<Vec<(TagKey, Tag)>> {
         let mut rows: Vec<(TagKey, Tag)> = self
             .tags
             .scan::<ByTagParent>(&parent_id.to_be_bytes())
             .collect::<okm_core::error::Result<Vec<_>>>()?
             .into_iter()
-            .filter_map(|(_, pk, row)| row.filter(|t| t.deleted == 0).map(|t| (pk.decoded, t)))
+            .filter_map(|(_, pk, row)| {
+                row.filter(|t| t.deleted == 0 && t.parent_id == parent_id)
+                    .map(|t| (pk.decoded, t))
+            })
             .collect();
         rows.sort_by_key(|(_, t)| t.rank);
         Ok(rows)
     }
 
-    /// Rows addressed by bare tag name (the `/tags` API semantics).
+    /// Rows addressed by bare tag name (the `/tags` API semantics). The row
+    /// must still carry that name: a rename leaves the old index entry behind,
+    /// and answering it would report a tag under a name it no longer has.
     pub fn tag_by_name(&self, name: &str) -> StoreResult<Vec<(TagKey, Tag)>> {
         Ok(self
             .tags
             .scan::<ByTagName>(name.as_bytes())
             .collect::<okm_core::error::Result<Vec<_>>>()?
             .into_iter()
-            .filter_map(|(_, pk, row)| row.filter(|t| t.deleted == 0).map(|t| (pk.decoded, t)))
+            .filter_map(|(_, pk, row)| {
+                row.filter(|t| t.deleted == 0 && t.name == name)
+                    .map(|t| (pk.decoded, t))
+            })
             .collect())
     }
 

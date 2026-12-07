@@ -2389,3 +2389,47 @@ fn console_open_reuse_ignores_a_closed_row_with_the_same_url() {
         h.calls()
     );
 }
+
+// ================= tags surface =================
+
+#[test]
+fn tag_crud_verbs_create_rename_move_and_delete() {
+    let mut h = Harness::new();
+    seeded(&mut h);
+    let sit = h.store.tag_by_name("situation").unwrap()[0].0.clone();
+    let work = h.store.tag_by_name("work").unwrap()[0].0.clone();
+
+    // a child under `situation`
+    let made = h
+        .verb("/create_tag", json!({"name": "personal", "parent_id": sit.id}))
+        .unwrap();
+    let personal = made["id"].as_u64().unwrap() as u32;
+    assert!(h.store.tag_by_name("personal").unwrap().iter().any(|(k, _)| k.id == personal));
+
+    // rename in place
+    h.verb("/tag_rename", json!({"tag_id": personal, "name": "private"}))
+        .unwrap();
+    assert!(h.store.tag_by_name("private").unwrap().iter().any(|(k, _)| k.id == personal));
+    assert!(h.store.tag_by_name("personal").unwrap().is_empty());
+    // a sibling already called `work` is a refusal, and the name survives it
+    assert!(h
+        .verb("/tag_rename", json!({"tag_id": personal, "name": "work"}))
+        .is_err());
+    assert_eq!(h.store.tag_by_name("private").unwrap().len(), 1);
+
+    // re-parent under `work`
+    h.verb("/tag_move", json!({"tag_id": personal, "parent_id": work.id}))
+        .unwrap();
+    let (_, moved) = h.store.tag_by_name("private").unwrap()[0].clone();
+    assert_eq!(moved.parent_id, work.id as i32);
+    // a move into its own subtree is refused (it would cut the subtree loose)
+    assert!(h
+        .verb("/tag_move", json!({"tag_id": work.id, "parent_id": personal}))
+        .is_err());
+
+    // deleting a node takes its subtree, and leaves the parent alone
+    h.verb("/tag_delete", json!({"tag_id": work.id})).unwrap();
+    assert!(h.store.tag_by_name("work").unwrap().is_empty());
+    assert!(h.store.tag_by_name("private").unwrap().is_empty());
+    assert_eq!(h.store.tag_by_name("situation").unwrap().len(), 1);
+}

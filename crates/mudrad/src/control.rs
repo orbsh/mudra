@@ -103,6 +103,9 @@ impl<'a, R: Runtime> Controller<'a, R> {
             "/col" => self.col(body),
             "/conf" => self.conf(body),
             "/dev" => self.dev(body),
+            "/tag_rename" => self.tag_rename(body),
+            "/tag_delete" => self.tag_delete(body),
+            "/tag_move" => self.tag_move(body),
             "/tag_seed" => self.tag_seed(),
             "/tag_set" => self.tag_set(body),
             // ns 9: the page-side rule path (Hook collection) — JS as data,
@@ -1159,6 +1162,56 @@ impl<'a, R: Runtime> Controller<'a, R> {
             self.rt.notify(self.store.epoch().map_err(serr)?);
         }
         Ok(json!({"id": k.id}))
+    }
+
+    /// POST /tag_rename {tag_id, name} — the tag surface's in-place rename.
+    /// A sibling already holding that name is an error, not a merge.
+    pub fn tag_rename(&mut self, body: &Value) -> Result<Value, String> {
+        let id = body
+            .get("tag_id")
+            .and_then(Value::as_u64)
+            .ok_or("tag_id required")? as u32;
+        let name = body.get("name").and_then(Value::as_str).ok_or("name required")?;
+        let epoch = self
+            .store
+            .tag_rename(&mudra_store::TagKey { id }, name)
+            .map_err(serr)?;
+        self.rt.notify(epoch);
+        Ok(json!({"tag_id": id, "name": name}))
+    }
+
+    /// POST /tag_delete {tag_id} — soft-delete the subtree and unlink it from
+    /// every page it was on.
+    pub fn tag_delete(&mut self, body: &Value) -> Result<Value, String> {
+        let id = body
+            .get("tag_id")
+            .and_then(Value::as_u64)
+            .ok_or("tag_id required")? as u32;
+        let epoch = self
+            .store
+            .tag_delete(&mudra_store::TagKey { id })
+            .map_err(serr)?;
+        self.rt.notify(epoch);
+        Ok(json!({"tag_id": id}))
+    }
+
+    /// POST /tag_move {tag_id, parent_id} — re-parent (the tree's drag).
+    /// `-1` makes it a root.
+    pub fn tag_move(&mut self, body: &Value) -> Result<Value, String> {
+        let id = body
+            .get("tag_id")
+            .and_then(Value::as_u64)
+            .ok_or("tag_id required")? as u32;
+        let parent = body
+            .get("parent_id")
+            .and_then(Value::as_i64)
+            .ok_or("parent_id required")? as i32;
+        let epoch = self
+            .store
+            .tag_move(&mudra_store::TagKey { id }, parent)
+            .map_err(serr)?;
+        self.rt.notify(epoch);
+        Ok(json!({"tag_id": id, "parent_id": parent}))
     }
 
     /// POST /hook_set {name, code?, matches?, enabled?} — the Hook collection's

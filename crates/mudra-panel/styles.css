@@ -194,3 +194,29 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 .hk-f { display: flex; align-items: center; gap: 6px; }
 .hk-in { flex: 1; background: var(--chip); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; font-family: inherit; font-size: 12px; }
 .hk-code-in { background: var(--chip); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; min-height: 120px; font-family: monospace; font-size: 12px; resize: vertical; }
+
+/* ---- tags: the forest as a left-to-right tree ---- */
+/* Nodes are absolutely placed and the edges are one SVG behind them: a tag
+   tree's shape is the information, so the layout is computed (leaves in order,
+   a parent on the mean of its children) instead of left to the flow. */
+.tagmap { position: relative; height: 100%; overflow: auto; padding: 10px; }
+.tagmap-canvas { position: relative; }
+.tagmap-edges { position: absolute; left: 0; top: 0; pointer-events: none; }
+.tedge { fill: none; stroke: var(--line); stroke-width: 1.4; }
+.tnode {
+  position: absolute; height: 24px; display: flex; align-items: center; gap: 4px;
+  padding: 0 6px; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 5px; font-size: 12px; color: var(--fg); cursor: grab;
+  box-sizing: border-box;
+}
+.tnode .nm { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tnode.rank { color: var(--muted); border-style: dashed; }
+.tnode.drop { outline: 2px solid var(--sel); outline-offset: 1px; }
+.tnode .ops { display: none; gap: 2px; flex: 0 0 auto; }
+.tnode:hover .ops { display: flex; }
+.tnode .top { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 11px; padding: 0 2px; }
+.tnode .top:hover { color: var(--fg); }
+.tnode .del:hover { color: var(--red); }
+.tn-edit { width: 100%; font: inherit; border: 1px solid var(--sel); border-radius: 3px; padding: 0 3px; }
+.tagmap-err { color: var(--red); font-size: 12px; padding: 2px 8px; }
+.tagmap-empty { color: var(--muted); padding: 12px; }

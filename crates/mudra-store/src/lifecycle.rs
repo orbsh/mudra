@@ -726,6 +726,113 @@ impl MudraStore {
         Ok((k, true))
     }
 
+    /// Rename a tag in place. The name is the sibling identity (`create_tag`
+    /// upserts on it), so a name another sibling already holds is refused
+    /// here rather than silently merging two tags into one.
+    pub fn tag_rename(&mut self, tag: &TagKey, name: &str) -> StoreResult<u64> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(StoreError::Engine("tag name required".into()));
+        }
+        let mut t = self
+            .tags
+            .get_row(tag)?
+            .filter(|t| t.deleted == 0)
+            .ok_or_else(|| StoreError::Engine(format!("tag {} not found", tag.id)))?;
+        if t.name == name {
+            return self.epoch();
+        }
+        if self
+            .tag_children(t.parent_id)?
+            .into_iter()
+            .any(|(k, s)| k.id != tag.id && s.name == name)
+        {
+            return Err(StoreError::Engine(format!(
+                "a sibling is already called {name}"
+            )));
+        }
+        t.name = name.to_string();
+        self.tags.put(tag, &t)?;
+        self.touch_tag(tag.id);
+        self.bump_epoch()
+    }
+
+    /// Soft-delete a tag and its subtree, and unlink every one of them from
+    /// its pages: a tag the forest stops showing must not stay attached to
+    /// rows (the panel would keep drawing a capsule nothing can resolve).
+    pub fn tag_delete(&mut self, tag: &TagKey) -> StoreResult<u64> {
+        let mut stack = vec![tag.clone()];
+        let mut victims: Vec<TagKey> = Vec::new();
+        while let Some(k) = stack.pop() {
+            let Some(row) = self.tags.get_row(&k)? else {
+                continue;
+            };
+            if row.deleted != 0 {
+                continue;
+            }
+            for (kid, _) in self.tag_children(k.id as i32)? {
+                stack.push(kid);
+            }
+            victims.push(k);
+        }
+        if victims.is_empty() {
+            return self.epoch();
+        }
+        for k in &victims {
+            if let Some(mut row) = self.tags.get_row(k)? {
+                row.deleted = 1;
+                self.tags.put(k, &row)?;
+                self.touch_tag(k.id);
+            }
+            for pk in self.pages_of_tag(k)? {
+                self.unlink_page_tag(&pk, k)?;
+            }
+        }
+        self.bump_epoch()
+    }
+
+    /// Re-parent a tag (the tree's drag). Moving a tag inside its own subtree
+    /// would cut that subtree out of the tree, and a name the destination
+    /// already holds would merge two tags by accident: both are refused.
+    pub fn tag_move(&mut self, tag: &TagKey, parent: i32) -> StoreResult<u64> {
+        let mut t = self
+            .tags
+            .get_row(tag)?
+            .filter(|t| t.deleted == 0)
+            .ok_or_else(|| StoreError::Engine(format!("tag {} not found", tag.id)))?;
+        if t.parent_id == parent {
+            return self.epoch();
+        }
+        let mut cur = parent;
+        while cur != -1 {
+            if cur == tag.id as i32 {
+                return Err(StoreError::Engine(
+                    "a tag cannot be moved under itself".into(),
+                ));
+            }
+            match self.tags.get_row(&TagKey { id: cur as u32 })? {
+                Some(row) if row.deleted == 0 => cur = row.parent_id,
+                _ => {
+                    return Err(StoreError::Engine(format!("parent tag {cur} not found")));
+                }
+            }
+        }
+        if self
+            .tag_children(parent)?
+            .into_iter()
+            .any(|(k, s)| k.id != tag.id && s.name == t.name)
+        {
+            return Err(StoreError::Engine(format!(
+                "the destination already holds the name {}",
+                t.name
+            )));
+        }
+        t.parent_id = parent;
+        self.tags.put(tag, &t)?;
+        self.touch_tag(tag.id);
+        self.bump_epoch()
+    }
+
     /// Close a page by row id (the panel's `close` op, port of
     /// ops.close_page): set closed_at AND ask the machine to close the
     /// target. The watcher's destroyed event may also arrive and re-mark
