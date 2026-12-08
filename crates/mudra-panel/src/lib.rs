@@ -95,6 +95,46 @@ struct Axis {
 /// pulled one index the same — the panel never re-derives a tree shape.
 type ForestIndex = (HashMap<u32, Arc<TagNode>>, Vec<(u32, String)>);
 
+/// What the tree is ordered by. Newest-first is the default because a browser
+/// window list is about "what am I doing now"; the three numbers are there for
+/// the other question — "what did I decide matters".
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SortKey {
+    Recent,
+    Importance,
+    Urgency,
+    Rating,
+}
+
+impl SortKey {
+    fn code(self) -> u8 {
+        match self {
+            Self::Recent => 0,
+            Self::Importance => 1,
+            Self::Urgency => 2,
+            Self::Rating => 3,
+        }
+    }
+    fn from_code(c: u8) -> Self {
+        match c {
+            1 => Self::Importance,
+            2 => Self::Urgency,
+            3 => Self::Rating,
+            _ => Self::Recent,
+        }
+    }
+    /// The row's value for this key — the one comparison `build` needs, so the
+    /// ranking lives in one place instead of a branch per key.
+    fn of(self, p: &PageInfo) -> u8 {
+        match self {
+            Self::Recent => 0,
+            Self::Importance => p.importance,
+            Self::Urgency => p.urgency,
+            Self::Rating => p.rating,
+        }
+    }
+}
+
 fn index_forest(roots: &[TagNode]) -> ForestIndex {
     fn walk(n: &TagNode, map: &mut HashMap<u32, Arc<TagNode>>, plain: &mut Vec<(u32, String)>) {
         map.insert(n.id, Arc::new(n.clone()));
@@ -178,6 +218,14 @@ pub fn App() -> impl IntoView {
     // never changes which rows the server sent; Enter replaces them.
     let (qtext, set_qtext) = signal(String::new());
     let (qrun, set_qrun) = signal(String::new());
+    let (sort_by, set_sort_by) = {
+        let (c, _i, _u, _r) = ui.tree_state();
+        signal(SortKey::from_code(c))
+    };
+    let (thr, set_thr) = {
+        let (_c, i, u, r) = ui.tree_state();
+        signal((i, u, r))
+    };
     let (roots, set_roots) = signal(Roots::default());
     let (by_id, set_by_id) = signal(IdMap::default());
     let (leaves, set_leaves) = signal(Leaves::default());
@@ -360,18 +408,25 @@ pub fn App() -> impl IntoView {
             let list = pages.get();
             let fl = filters.get();
             let coll = collapsed.get();
+            let order = sort_by.get();
+            let (ti, tu, tr) = thr.get();
             let text = qtext.get().trim().to_lowercase();
             // one visibility rule, applied to tags AND text; the text reads
             // the same three fields the bar's `:open` filter matches on
+            // "at least n" per number: 0 is off. A hidden ancestor does not
+            // hide a match — build() re-roots what survives.
             let hit = |p: &PageInfo| {
                 (fl.is_empty() || fl.iter().all(|t| p.tag_ids.contains(t)))
+                    && p.importance >= ti
+                    && p.urgency >= tu
+                    && p.rating >= tr
                     && (text.is_empty()
                         || format!("{} {} {}", p.title, p.url, p.ctx)
                             .to_lowercase()
                             .contains(&text))
             };
             let visible: Vec<u64> = list.iter().filter(|p| hit(p)).map(|p| p.id).collect();
-            fn build(pid: u64, list: &Pages, vis: &[u64], coll: &[u64]) -> Vec<Node> {
+            fn build(pid: u64, list: &Pages, vis: &[u64], coll: &[u64], order: SortKey) -> Vec<Node> {
                 let mut rows: Vec<Arc<PageInfo>> = list
                     .iter()
                     .filter(|p| vis.contains(&p.id))
@@ -386,16 +441,22 @@ pub fn App() -> impl IntoView {
                     })
                     .cloned()
                     .collect();
-                // newest first, always — the sort toggle is gone
-                rows.sort_by_key(|p| std::cmp::Reverse(p.opened_at));
+                // the chosen order, newest as the tiebreak: two rows with the
+                // same number still read top-down by recency
+                rows.sort_by(|a, b| {
+                    order
+                        .of(b)
+                        .cmp(&order.of(a))
+                        .then_with(|| b.opened_at.cmp(&a.opened_at))
+                });
                 rows.into_iter()
                     .map(|p| {
-                        let kids = build(p.id, list, vis, coll);
+                        let kids = build(p.id, list, vis, coll, order);
                         Node { open: !coll.contains(&p.id), p, kids }
                     })
                     .collect()
             }
-            set_tree.update(|t| *t = build(0, &list, &visible, &coll));
+            set_tree.update(|t| *t = build(0, &list, &visible, &coll, order));
         });
     }
 
@@ -628,6 +689,38 @@ pub fn App() -> impl IntoView {
                     // `Fn` (rebuilt on every mount), so each mount takes a
                     // fresh clone instead of moving the component's
                     let ui = ui.clone();
+                    let thr_btns = (0usize..3)
+                        .map(|k| {
+                            let ui = ui.clone();
+                            let glyph = ["!!", "!", "★"][k];
+                            let cur = move || {
+                                let v = thr.get();
+                                [v.0, v.1, v.2][k]
+                            };
+                            let on = move || cur() > 0;
+                            view! {
+                                <button
+                                    class="thr"
+                                    class:on=on
+                                    title="only pages at or above n — click to raise, past 5 clears"
+                                    on:click=move |_| {
+                                        let (i, u, r) = thr.get_untracked();
+                                        let mut v = [i, u, r];
+                                        v[k] = if v[k] >= 5 { 0 } else { v[k] + 1 };
+                                        let next = (v[0], v[1], v[2]);
+                                        set_thr.set(next);
+                                        ui.save_tree_state(sort_by.get_untracked().code(), next);
+                                    }
+                                >
+                                    {glyph}
+                                    <Show when=on fallback=|| ()>
+                                        <b>{move || cur()}</b>
+                                    </Show>
+                                </button>
+                            }
+                            .into_any()
+                        })
+                        .collect::<Vec<_>>();
                     view! {
                         <div class="hdr-row filters">
                         <input
@@ -707,6 +800,38 @@ pub fn App() -> impl IntoView {
                                 }
                             />
                         </div>
+                        // the three numbers as view controls: "at least n",
+                        // and what the tree is ordered by. A page that fails a
+                        // threshold is hidden, but a hidden ancestor never
+                        // takes a matching child with it (build re-roots what
+                        // survives) — the row you were looking for cannot
+                        // disappear behind a row that did not match.
+                        <span class="rankctl">
+                            {thr_btns}
+                            <select
+                                class="sortsel"
+                                title="what the tree is ordered by (newest breaks ties)"
+                                prop:value=move || sort_by.get().code().to_string()
+                                on:change={
+                                    let ui = ui.clone();
+                                    move |ev: leptos::ev::Event| {
+                                        let next = ev
+                                            .target()
+                                            .and_then(|t| t.dyn_ref::<web_sys::HtmlSelectElement>().cloned())
+                                            .and_then(|s| s.value().parse::<u8>().ok())
+                                            .map(SortKey::from_code)
+                                            .unwrap_or(SortKey::Recent);
+                                        set_sort_by.set(next);
+                                        ui.save_tree_state(next.code(), thr.get_untracked());
+                                    }
+                                }
+                            >
+                                <option value="0">"sort: recent"</option>
+                                <option value="1">"sort: importance"</option>
+                                <option value="2">"sort: urgency"</option>
+                                <option value="3">"sort: rating"</option>
+                            </select>
+                        </span>
                         </div>
                     }
                 }

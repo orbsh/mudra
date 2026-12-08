@@ -1,7 +1,8 @@
 //! Panel-local UI state on the browser's localStorage: `filters` / `collapsed`
-//! survive reload. The sort toggle is gone with the panel's sort button (the
-//! tree is always newest-first) and the text filter is deliberately not
-//! persisted — a filter you cannot see is a view you cannot explain.
+//! / `tree` (sort key + the three rank thresholds) survive reload. The text
+//! filter is deliberately not persisted — a filter you cannot see is a view you
+//! cannot explain. (The rank thresholds ARE persisted: they show their number
+//! on the button that set them, so the view stays explainable.)
 //!
 //! Two keys of UI state are a CACHE, not a dataset: this holds `web_sys::Storage`
 //! directly and writes fixed-width big-endian bytes as hex. It used to go through
@@ -23,6 +24,8 @@
 
 const K_FILTERS: &str = "ui/filters";
 const K_COLLAPSED: &str = "ui/collapsed";
+/// One fixed record: sort key, then the three "at least n" thresholds.
+const K_TREE: &str = "ui/tree";
 
 /// The same two names as the withdrawn engine wrote them — standard base64 of the key
 /// bytes, which is what `b64_encode(b"ui/filters")` produced. Spelled out as constants so
@@ -92,6 +95,15 @@ impl UiState {
         })
     }
 
+    /// `(sort code, importance ≥, urgency ≥, rating ≥)`. A short or absent
+    /// record is all defaults: the tree is newest-first with no threshold.
+    pub fn tree_state(&self) -> (u8, u8, u8, u8) {
+        match self.get(K_TREE) {
+            Some(b) if b.len() >= 4 => (b[0], b[1], b[2], b[3]),
+            _ => (0, 0, 0, 0),
+        }
+    }
+
     fn fixed<T>(&self, bytes: Option<Vec<u8>>, width: usize, dec: impl Fn(&[u8]) -> T) -> Vec<T> {
         let Some(b) = bytes else { return Vec::new() };
         // a torn tail (length not a multiple of the entry width) drops
@@ -110,6 +122,10 @@ impl UiState {
             v.extend_from_slice(&id.to_be_bytes());
         }
         self.put(K_FILTERS, v);
+    }
+
+    pub fn save_tree_state(&self, sort: u8, thr: (u8, u8, u8)) {
+        self.put(K_TREE, vec![sort, thr.0, thr.1, thr.2]);
     }
 
     pub fn save_collapsed(&self, ids: &[u64]) {
@@ -272,6 +288,16 @@ mod tests {
         ui.save_filters(&[1, 2]);
         ui.save_collapsed(&[9]);
         assert!(ui.filters().is_empty()); // writes dropped: defaults hold
+    }
+
+    /// The tree record is four bytes (sort + three thresholds); a build with
+    /// no store answers all-defaults and drops the write, like every other key.
+    #[test]
+    fn tree_state_is_all_defaults_without_a_store() {
+        let ui = UiState::open();
+        assert_eq!(ui.tree_state(), (0, 0, 0, 0));
+        ui.save_tree_state(3, (1, 5, 2));
+        assert_eq!(ui.tree_state(), (0, 0, 0, 0), "writes dropped: defaults hold");
     }
 
     #[test]

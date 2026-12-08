@@ -61,6 +61,25 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 .hdr .q { background: var(--chip); color: var(--fg); border: 1px solid var(--line); border-radius: 6px;
           padding: 4px 8px; font-size: 12px; width: 22em; min-width: 10em; flex: 0 1 22em; }
 .hdr .q:focus { outline: none; border-color: var(--sel); }
+
+/* ---- the numbers as view controls: thresholds + sort ---- */
+/* Pushed to the right end of the filter row: reading/filtering happens on the
+   left, "what am I looking at" is a mode and belongs with the other modes. */
+.rankctl { display: flex; align-items: center; gap: 4px; margin-left: auto; flex: 0 0 auto; }
+.rankctl .thr {
+  height: var(--cap-h); padding: 0 5px; display: inline-flex; align-items: center; gap: 1px;
+  font-size: 10px; line-height: 1; color: var(--muted); cursor: pointer;
+  background: transparent; border: 1px solid var(--line); border-radius: 5px;
+}
+.rankctl .thr:hover { color: var(--fg); border-color: var(--sel); }
+.rankctl .thr.on { color: var(--sel); border-color: var(--sel); background: var(--panel); }
+.rankctl .thr b { font-weight: 600; }
+.rankctl .sortsel {
+  height: var(--cap-h); font-size: 11px; color: var(--fg); background: var(--chip);
+  border: 1px solid var(--line); border-radius: 5px; padding: 0 2px; cursor: pointer;
+}
+.rankctl .sortsel:focus { outline: none; border-color: var(--sel); }
+
 .count { color: var(--muted); }
 .b { background: var(--chip); border: 1px solid var(--line); color: var(--fg); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
 .b:hover { border-color: var(--sel); }
