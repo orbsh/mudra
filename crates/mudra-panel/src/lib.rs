@@ -1095,43 +1095,60 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
     // row-2: the page's three numbers + one capsule per plain tag + ＋
     let by_id_row = cx.by_id;
     let rank_set = Arc::clone(&cx.set_rank);
-    let rank_pips = {
-        let mut groups = Vec::new();
-        for (axis, glyph, label, cur) in [
-            ("importance", "!!", "importance", p.importance),
-            ("urgency", "!", "urgency", p.urgency),
-            ("rating", "★", "your rating", p.rating),
+    // the three numbers as one icon each: ★ importance, 🚨 urgency, ♥ the
+    // reader's rating. The score rides the icon as a small badge, and the
+    // ladder you pick from appears on hover — five copies of the same glyph,
+    // so "how much" reads as "how many of these" instead of abstract dots.
+    let ranks = {
+        let set = Arc::clone(&cx.set_rank);
+        let mut out = Vec::new();
+        for (axis, glyph, class, label, cur) in [
+            ("importance", "★", "imp", "importance", p.importance),
+            ("urgency", "🚨", "urg", "urgency", p.urgency),
+            ("rating", "♥", "rate", "your rating", p.rating),
         ] {
-            let set = Arc::clone(&rank_set);
-            let pips = (1u8..=5)
+            let has = {
+                let c = cur;
+                move || c > 0
+            };
+            let picks = (1u8..=5)
                 .map(|n| {
                     let set = Arc::clone(&set);
                     view! {
                         <button
-                            class=("rk-pip", true)
+                            class=("rk-pick", true)
                             class=("on", n <= cur)
                             title=format!("{label} {n}")
                             on:click=move |e: leptos::ev::MouseEvent| {
                                 e.stop_propagation();
-                                // the same level again clears the axis, so a
-                                // value can always be taken back
+                                // the level you already hold clears the number
                                 set(page_id, axis, if n == cur { 0 } else { n });
                             }
-                        ></button>
+                        >{glyph}</button>
                     }
                 })
                 .collect::<Vec<_>>();
-            groups.push(view! {
-                <span class="rk-pips" title=label>
-                    <span class="rk-g">{glyph}</span>{pips}
+            out.push(view! {
+                <span class=format!("rk {class}") class=("has", cur > 0)>
+                    // the icon is the anchor, not a button: the ladder is the
+                    // control, and a click here would have to guess a level
+                    <span
+                        class="rk-btn"
+                        title=format!("{label}: {} of 5 — hover to score", cur)
+                    >
+                        <span class="rk-g">{glyph}</span>
+                        <Show when=has fallback=|| ()>
+                            <b class="rk-n">{cur}</b>
+                        </Show>
+                    </span>
+                    <span class="rk-bar">{picks}</span>
                 </span>
             });
         }
-        groups
+        out
     };
     let row2 = view! {
         <div class="tags">
-            {rank_pips}
             <For
                 each={
                     let cur_tags = std::sync::Arc::clone(&cur_tags);
@@ -1276,7 +1293,7 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
                         // (twisty, state glyph, tag chips, rank pips) are not
                         if let Some(t) = e.target()
                             && let Some(el) = t.dyn_ref::<leptos::web_sys::Element>()
-                            && el.closest("button, .tags, .axis, .menu").ok().flatten().is_some()
+                            && el.closest("button, .tags, .axis, .menu, .rk").ok().flatten().is_some()
                         {
                             return;
                         }
@@ -1284,7 +1301,7 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
                     }}>
                 // the page's tags live on the link's own line: a page is one
                 // line (its `＋` under the title read as a second page)
-                <div class="row1">{twbtn}{state}{link}{meta}{row2}</div>
+                <div class="row1">{twbtn}{state}{link}{meta}{ranks}{row2}</div>
             </div>
             <div class="kids">
                 <For
