@@ -147,10 +147,10 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
         background: var(--chip); border: 1px solid var(--line); border-radius: 12px; padding: 0 6px; flex: 0 0 auto; }
 
 /* ---- the page's own numbers: one icon each, the score on it ---- */
-/* ★ importance, 🚨 urgency, ♥ the reader's rating. The badge is the number;
-   the ladder appears on hover as five copies of the same glyph, so a level
-   reads as "how many of these" instead of an abstract dot count. The icon
-   itself is not a control: clicking it would have to guess a level. */
+/* star importance, explosion urgency, heart the reader's rating (inline SVG,
+   see `rank_svg`). The ladder appears on hover as five copies of the same
+   mark, so a level reads as "how many of these" instead of a dot count. The
+   mark itself is not a control: clicking it would have to guess a level. */
 .rk { position: relative; display: inline-flex; align-items: center; flex: 0 0 auto; }
 .rk.imp { --axis: var(--on); }
 .rk.urg { --axis: #cc241d; }
@@ -160,14 +160,15 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
   width: 13px; height: 14px; padding: 0; font-size: 13px; line-height: 1;
   cursor: default; user-select: none;
 }
-.rk-g { color: var(--muted); filter: grayscale(1); opacity: 0.6; }
-/* scored: the glyph takes its axis colour (a text glyph needs `color`; the
-   alarm is an emoji and gets its colour back by dropping the filter) */
-.rk.has .rk-g { color: var(--axis); filter: none; opacity: 1; }
+/* the marks are inline SVG in `currentColor`, so one colour rule drives the
+   icon and the ladder and no glyph is at another's mercy for size */
+.rk-g { color: var(--muted); opacity: 0.55; }
+.rk-g svg { width: 13px; height: 13px; display: block; }
+.rk.has .rk-g { color: var(--axis); opacity: 1; }
 /* the score sits IN the icon, not on its corner: the glyph and its number are
    one mark, and the eye reads "how much of this" without a second stop. The
-   halo is the glyph's own colour, so a beige digit survives a solid star and a
-   busy siren alike. */
+   halo is the mark's own colour, so a beige digit survives a solid star and a
+   spiky blast alike. */
 .rk-n {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   font-size: 8px; font-weight: 700; line-height: 1; color: var(--bg);
@@ -188,11 +189,12 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 .rk-bar::before { content: ""; position: absolute; left: 0; right: 0; top: -7px; height: 7px; }
 .rk:hover .rk-bar, .rk-bar:hover { display: flex; }
 .rk-pick {
-  background: none; border: none; padding: 2px 3px; font-size: 15px; line-height: 1;
-  cursor: pointer; color: var(--axis); filter: grayscale(1); opacity: 0.55;
+  background: none; border: none; padding: 2px 3px; cursor: pointer;
+  color: var(--axis); opacity: 0.4;
 }
-.rk-pick.on { filter: none; opacity: 1; }
-.rk-pick:hover { opacity: 1; transform: scale(1.15); }
+.rk-pick svg { width: 15px; height: 15px; display: block; }
+.rk-pick.on { opacity: 1; }
+.rk-pick:hover { opacity: 1; transform: scale(1.12); }
 
 /* ---- capsule: multi-segment path ---- */
 /* One capsule style, two hosts: the tag path after a page title and the

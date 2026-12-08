@@ -95,6 +95,40 @@ struct Axis {
 /// pulled one index the same — the panel never re-derives a tree shape.
 type ForestIndex = (HashMap<u32, Arc<TagNode>>, Vec<(u32, String)>);
 
+
+/// The three marks as inline SVG, not characters: a text glyph's ink size is the
+/// font's business (the heart drew small, the emoji drew wide), and an emoji's
+/// colour cannot be set from CSS at all. `currentColor` everywhere, so one
+/// `color` rule drives both the icon and the ladder. Star and heart are Lucide
+/// paths (ISC), filled; the flag is two of our own shapes.
+fn rank_svg(kind: &'static str) -> impl IntoView {
+    // a flag on a pole: urgency is "act on this now", and the pole hangs off
+    // the left edge while the cloth covers the centre — the score has to land
+    // on ink, not beside it. Two shapes, no library.
+    let pole = "M3.4 2.6h1.7v18.8H3.4z";
+    let cloth = "M5.1 3.6c4.6-1.1 9.4 1 14.1.2v11.4c-4.7.8-9.5-1.3-14.1-.2z";
+    // a solid five-point star: importance. Lucide's outline, filled.
+    let star = "M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.12 2.12 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.12 2.12 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.12 2.12 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.12 2.12 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.12 2.12 0 0 0 1.597-1.16z";
+    let heart = "M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5z";
+    match kind {
+        "imp" => view! {
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d=star fill="currentColor"/></svg>
+        }
+        .into_any(),
+        "rate" => view! {
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d=heart fill="currentColor"/></svg>
+        }
+        .into_any(),
+        _ => view! {
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d=pole fill="currentColor"/>
+                <path d=cloth fill="currentColor"/>
+            </svg>
+        }
+        .into_any(),
+    }
+}
+
 /// What the tree is ordered by. Newest-first is the default because a browser
 /// window list is about "what am I doing now"; the three numbers are there for
 /// the other question — "what did I decide matters".
@@ -1102,10 +1136,10 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
     let ranks = {
         let set = Arc::clone(&cx.set_rank);
         let mut out = Vec::new();
-        for (axis, glyph, class, label, cur) in [
-            ("importance", "★", "imp", "importance", p.importance),
-            ("urgency", "🚨", "urg", "urgency", p.urgency),
-            ("rating", "♥", "rate", "your rating", p.rating),
+        for (axis, class, label, cur) in [
+            ("importance", "imp", "importance", p.importance),
+            ("urgency", "urg", "urgency", p.urgency),
+            ("rating", "rate", "your rating", p.rating),
         ] {
             let has = {
                 let c = cur;
@@ -1124,7 +1158,7 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
                                 // the level you already hold clears the number
                                 set(page_id, axis, if n == cur { 0 } else { n });
                             }
-                        >{glyph}</button>
+                        >{rank_svg(class)}</button>
                     }
                 })
                 .collect::<Vec<_>>();
@@ -1136,7 +1170,7 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
                         class="rk-btn"
                         title=format!("{label}: {} of 5 — hover to score", cur)
                     >
-                        <span class="rk-g">{glyph}</span>
+                        <span class="rk-g">{rank_svg(class)}</span>
                         <Show when=has fallback=|| ()>
                             <b class="rk-n">{cur}</b>
                         </Show>
