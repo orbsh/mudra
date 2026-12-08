@@ -164,32 +164,35 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 /* scored: the glyph takes its axis colour (a text glyph needs `color`; the
    alarm is an emoji and gets its colour back by dropping the filter) */
 .rk.has .rk-g { color: var(--axis); filter: none; opacity: 1; }
-/* the score, small and on the glyph's corner: a filled icon is "scored", the
-   number says how much without a second look at the bar */
+/* the score sits IN the icon, not on its corner: the glyph and its number are
+   one mark, and the eye reads "how much of this" without a second stop. The
+   halo is the glyph's own colour, so a beige digit survives a solid star and a
+   busy siren alike. */
 .rk-n {
-  /* on the glyph's lower-right corner, not beside it: the icon and its number
-     have to read as one mark, so the badge is small enough to sit inside the
-     glyph's box and lean on it */
-  position: absolute; right: -2px; bottom: -2px; font-size: 7px; font-weight: 700;
-  line-height: 1.3; padding: 0 1px; border-radius: 4px; min-width: 6px; text-align: center;
-  color: var(--bg); background: var(--axis);
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  font-size: 8px; font-weight: 700; line-height: 1; color: var(--bg);
+  text-shadow: 0 0 1px var(--axis), 0 0 2px var(--axis), 0 0 2px var(--axis);
+  pointer-events: none;
 }
 .rk-bar {
-  display: none; position: absolute; top: 100%; left: -4px; margin-top: 2px; z-index: 6;
-  padding: 3px 4px; gap: 2px; background: var(--panel);
-  border: 1px solid var(--line); border-radius: 6px;
-  box-shadow: 0 2px 7px rgba(0, 0, 0, 0.18);
+  display: none; position: absolute; top: 100%; left: -6px; z-index: 30;
+  padding: 4px 5px; gap: 1px;
+  /* opaque: the row paints --panel on hover, and a panel of the same colour
+     reads as a hole in the row instead of a floating one */
+  background: var(--bg);
+  border: 1px solid var(--line); border-radius: 7px;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.22);
 }
+/* the 6px the pointer crosses on its way down: without it the panel closes the
+   moment you leave the icon */
+.rk-bar::before { content: ""; position: absolute; left: 0; right: 0; top: -7px; height: 7px; }
 .rk:hover .rk-bar, .rk-bar:hover { display: flex; }
 .rk-pick {
-  background: none; border: none; padding: 1px 2px; font-size: 14px; line-height: 1;
+  background: none; border: none; padding: 2px 3px; font-size: 15px; line-height: 1;
   cursor: pointer; color: var(--axis); filter: grayscale(1); opacity: 0.55;
 }
 .rk-pick.on { filter: none; opacity: 1; }
 .rk-pick:hover { opacity: 1; transform: scale(1.15); }
-.rk { cursor: pointer; filter: grayscale(1); opacity: .5; font-size: 13px; line-height: 1; }
-.rk.on { filter: none; opacity: 1; }
-.rk:hover { transform: scale(1.15); }
 
 /* ---- capsule: multi-segment path ---- */
 /* One capsule style, two hosts: the tag path after a page title and the
