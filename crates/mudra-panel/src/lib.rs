@@ -1162,10 +1162,22 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
     // slot becomes 🗑 once the row is closed — that click is the only delete
     // path from this list (the old pair kept them side by side, which read as
     // two independent verbs for one state machine)
+    // A pinned row cannot be deleted at all — the store refuses it (lifecycle::delete_page). The
+    // glyph says so: the tear is gone and only the frame is left, and the button is disabled, so
+    // the picture never promises a verb that will come back as an error.
+    let pinned_now = p.pinned;
     let state_path = if closed { "/delete" } else { "/close" };
+    let hint = if pinned_now {
+        "pinned — unpin to delete"
+    } else if closed {
+        "Delete from the list"
+    } else {
+        "Close window"
+    };
     let state = view! {
         <button class="act"
-            title={if closed { "Delete from the list" } else { "Close window" }}
+            title=hint
+            disabled=pinned_now
             on:click={move |e: leptos::ev::MouseEvent| {
                 e.stop_propagation();
                 let path = state_path;
@@ -1174,7 +1186,47 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
                     let _ = http::verb(path, body).await;
                 });
             }}
-        >{if closed { "🗑" } else { "⨯" }}</button>
+        >{if pinned_now {
+            // The frame the tear would have been in: same 12×14 silhouette, no sawtooth. Reading
+            // "this page is here and is not going anywhere" without a second metaphor.
+            view! {
+                <svg
+                    viewBox="0 0 24 24"
+                    aria-hidden="true"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.2"
+                    stroke-linejoin="round"
+                >
+                    <path d="M6 19V5H18V19Z"/>
+                </svg>
+            }
+            .into_any()
+        } else if closed {
+            // A page torn out along its top edge: the row IS a page, and the sawtooth says this one was
+            // taken out of the pad — which is what "delete from the list" is. Two teeth, not four: at
+            // 16px a fine tear collapses into a thick straight line, so the tear is drawn as one whole
+            // tooth and one half — it enters on a corner, breaks at one peak, and leaves halfway up the
+            // last slope, the way a tear that runs off the page does. The body is 12 wide by 11 tall,
+            // 14 with the teeth: taller than that and it reads as a tag, shorter and the teeth turn it
+            // into a hat. Stroke 1.2, lighter than the check's 2.6, so the frame stays a frame.
+            view! {
+                <svg
+                    viewBox="0 0 24 24"
+                    aria-hidden="true"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.2"
+                    stroke-linejoin="round"
+                    stroke-linecap="round"
+                >
+                    <path d="M6 19V8L9.5 5L13 8L16.5 5L18 6.5V19Z"/>
+                </svg>
+            }
+            .into_any()
+        } else {
+            view! { "⨯" }.into_any()
+        }}</button>
     };
     // ▾/▸ collapse twisty (local UI state: persisted to localStorage,
     // never to the store — the node owns business data, the panel owns
@@ -1255,9 +1307,13 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
     let read_set = Arc::clone(&cx.set_state);
     let read_mark = {
         let glyph = match mark_state {
+            // A ring around a dot: the mark that says "this one is fixed in place" without drawing
+            // a pin's head and point, which at 11px read as a small ugly cross. The stroke is lighter
+            // than the check's (2.6) so the three states weigh the same.
             "pinned" => view! {
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M3.6 3.2h16.8v2.4H3.6z M10.4 5.6h3.2v8.8h-3.2z M10.4 14.4h3.2L12 20.8z"/>
+                <svg viewBox="0 0 24 24" aria-hidden="true" fill="none">
+                    <circle cx="12" cy="12" r="8.4" stroke="currentColor" stroke-width="1.9"/>
+                    <circle cx="12" cy="12" r="2.4" fill="currentColor"/>
                 </svg>
             }
             .into_any(),

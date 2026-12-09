@@ -152,7 +152,11 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 .tw { background: none; border: none; color: var(--muted); width: 16px; text-align: center; cursor: pointer; font-size: 11px; padding: 0; flex-shrink: 0; }
 .link { color: var(--sel); text-decoration: none; cursor: pointer; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .link:hover { text-decoration: underline; }
-.act { background: none; border: none; cursor: pointer; font-size: 11px; padding: 0; width: 16px; flex-shrink: 0; color: var(--muted); text-align: center; }
+.act { background: none; border: none; cursor: pointer; font-size: 11px; padding: 0; width: 16px; flex-shrink: 0; color: var(--muted); text-align: center; display: inline-flex; align-items: center; justify-content: center; }
+/* the two glyphs are one set now: the close is a 11px character, the torn sheet an inline SVG */
+.act svg { width: 16px; height: 16px; display: block; }
+/* a pinned row's slot is a state, not a verb: no pointer, because nothing happens */
+.act:disabled { cursor: default; }
 .act:hover { color: var(--fg, #3c3836); }
 .act.del:disabled { opacity: 0.25; cursor: default; }
 .act.del:disabled:hover { color: var(--muted); }
