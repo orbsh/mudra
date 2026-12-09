@@ -129,6 +129,12 @@ fn rank_fuse<K, S>(
     label: &'static str,
     chip_class: &'static str,
     axis_class: &'static str,
+    // `tint`: the colour of the mark and of the run it lights — ONE colour for both, and a SEMANTIC
+    // one rather than the UI's accent: importance is amber the way a mark is amber, urgency red the
+    // way a warning is red. Any CSS colour is taken (`var(--on)`, `#cc241d`, `oklch(...)`), because a
+    // new semantics may bring its own. Declared at the call site, not in the stylesheet: the
+    // stylesheet knows how the mark is drawn, the page knows what the number means.
+    tint: &'static str,
     horizontal: bool,
     cur: K,
     set: S,
@@ -202,9 +208,14 @@ where
     let chip = format!("{chip_class} {axis_class}");
 
     view! {
-        // the axis class rides on the root too: the card is a sibling of the chip, and it has to
-        // inherit the same `--axis` the chip's marks take their colour from
-        <span class=format!("fuse {axis_class}") on:mouseenter=open on:mouseleave=close>
+        // the colour rides on the root as `--tint`: the card is a sibling of the chip, so one
+        // declaration here reaches both the reading and the run
+        <span
+            class=format!("fuse {axis_class}")
+            style=format!("--tint: {tint}")
+            on:mouseenter=open
+            on:mouseleave=close
+        >
             // the hold keeps the line's layout: hidden, never removed, or the bar would shift
             <span
                 class=chip.clone()
@@ -843,9 +854,12 @@ pub fn App() -> impl IntoView {
                     let ui = ui.clone();
                     // The same chip the row's meta line carries, opened downwards: the header has
                     // one row of pixels to spare, and the card hangs from the mark.
-                    let thr_btns = [("imp", "importance", 0usize), ("urg", "urgency", 1usize)]
+                    let thr_btns = [
+                        ("imp", "importance", 0usize, "var(--on)"),
+                        ("urg", "urgency", 1usize, "#cc241d"),
+                    ]
                         .into_iter()
-                        .map(|(kind, label, k)| {
+                        .map(|(kind, label, k, tint)| {
                             let ui = ui.clone();
                             let cur = move || {
                                 let v = thr.get();
@@ -856,6 +870,7 @@ pub fn App() -> impl IntoView {
                                 label,
                                 "thr",
                                 "",
+                                tint,
                                 false,
                                 cur,
                                 move |v: Option<u8>| {
@@ -1396,9 +1411,11 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
     let ranks = {
         let set = Arc::clone(&cx.set_rank);
         let mut out = Vec::new();
-        for (axis, class, label, cur) in [
-            ("importance", "imp", "importance", p.importance),
-            ("urgency", "urg", "urgency", p.urgency),
+        // importance is amber the way a mark is amber, urgency red the way a warning is red: the
+        // colour says what the number is ABOUT, so it belongs to the call site, not to the stylesheet
+        for (axis, class, label, cur, tint) in [
+            ("importance", "imp", "importance", p.importance, "var(--on)"),
+            ("urgency", "urg", "urgency", p.urgency, "#cc241d"),
         ] {
             let set = Arc::clone(&set);
             out.push(rank_fuse(
@@ -1406,6 +1423,7 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
                 label,
                 "rk",
                 class,
+                tint,
                 true,
                 move || cur,
                 move |v: Option<u8>| set(page_id, axis, v.unwrap_or(0)),

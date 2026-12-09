@@ -72,7 +72,7 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
   background: transparent; border: 1px solid var(--line); border-radius: 5px;
 }
 .rankctl .thr:hover { color: var(--fg); border-color: var(--sel); }
-.rankctl .thr.on { color: var(--sel); border-color: var(--sel); background: var(--panel); }
+.rankctl .thr.on { color: var(--tint); border-color: var(--tint); background: var(--panel); }
 .rankctl .thr b { font-weight: 600; }
 .rankctl .thr svg { width: 13px; height: 13px; display: block; }
 
@@ -102,14 +102,14 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
   color: var(--muted); display: flex; justify-content: center;
 }
 .fuse-pick svg { width: 13px; height: 13px; display: block; }
-.fuse-pick.lit { color: var(--axis, var(--sel)); }
+.fuse-pick.lit { color: var(--tint); }
 
 /* the chip in the card is the same box as the chip in the line; only the edge belongs to the card,
    and the pointer resting on it must not light a ring inside it */
 .fuse-card > .thr { border-color: transparent; border-radius: 6px 6px 0 0; }
 .fuse-card.row > .thr { border-radius: 6px 0 0 6px; }
 .fuse-card > .thr:hover { border-color: transparent; color: var(--muted); }
-.fuse-card > .thr.on { color: var(--sel); border-color: var(--sel); background: transparent; }
+.fuse-card > .thr.on { color: var(--tint); border-color: var(--tint); background: transparent; }
 .rankctl .sortsel {
   height: var(--cap-h); font-size: 11px; color: var(--fg); background: var(--chip);
   border: 1px solid var(--line); border-radius: 5px; padding: 0 2px; cursor: pointer;
@@ -224,15 +224,14 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 /* star importance, flag urgency (inline SVG, see `rank_svg`). The mark carries its value inside it
    and a hover card opens from it — down in the header, right in a row. One component, `rank_fuse`:
    the card lists five FIXED candidates and the one you hold is the one that clears it. */
+/* The colour of a mark is `--tint`, set by `rank_fuse` from the call site: the stylesheet knows how
+   the mark is drawn, the page knows what the number means. */
 .rk { position: relative; display: inline-flex; align-items: center; flex: 0 0 auto; }
-.rk.imp { --axis: var(--on); }
-.rk.urg { --axis: #cc241d; }
-.rk.rate { --axis: #b16286; }
 
 /* the mark: the glyph, with the number inside it */
 .g { position: relative; display: inline-flex; align-items: center; color: inherit; }
 .rk .g { color: var(--muted); }
-.rk.on .g { color: var(--axis); }
+.rk.on .g { color: var(--tint); }
 .g svg { width: 13px; height: 13px; display: block; }
 
 /* The number is the page showing through the mark, not a second colour on top of it; the halo is
@@ -240,7 +239,7 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 .mark-n {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   font-size: 8px; font-weight: 700; line-height: 1; color: var(--bg);
-  text-shadow: 0 0 1px var(--axis, var(--sel)), 0 0 2px var(--axis, var(--sel));
+  text-shadow: 0 0 1px var(--tint), 0 0 2px var(--tint);
   pointer-events: none;
 }
 
