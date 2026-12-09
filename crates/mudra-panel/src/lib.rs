@@ -138,6 +138,9 @@ where
     S: Fn(Option<u8>) + Clone + Send + Sync + 'static,
 {
     let (at, set_at) = signal(Option::<(f64, f64)>::None);
+    // Which candidate the pointer is on, as an index: the fill counts from the chip outwards, so it
+    // follows the order the marks are laid in and not their values.
+    let (hover, set_hover) = signal(Option::<usize>::None);
     // bound here, not inline: `when=move || cur() > 0` puts a `>` inside the tag, and the macro
     // reads it as the end of the tag
     let has = move || cur() > 0;
@@ -161,13 +164,17 @@ where
         let set = set.clone();
         move || {
             (1u8..=5)
-                .map(|n| {
+                .enumerate()
+                .map(|(i, n)| {
                     let set = set.clone();
                     view! {
                         <button
                             class="fuse-pick"
-                            class:on=move || cur() == n
+                            // The marks carry no number: "how much" is how many of them are lit, and
+                            // the lit run is the one from the chip out to the pointer.
+                            class:lit=move || i < hover.get().map_or(cur() as usize, |h| h + 1)
                             title=format!("{label} {n}")
+                            on:mouseenter=move |_: leptos::ev::MouseEvent| set_hover.set(Some(i))
                             on:click=move |e: leptos::ev::MouseEvent| {
                                 e.stop_propagation();
                                 set(if cur() == n { None } else { Some(n) });
@@ -175,7 +182,6 @@ where
                             }
                         >
                             {rank_svg(kind)}
-                            <b class="mark-n">{n}</b>
                         </button>
                     }
                     .into_any()
@@ -215,7 +221,12 @@ where
                 style:top=move || format!("{:.1}px", at.get().map_or(0.0, |p| p.1))
             >
                 <span class=chip.clone() class=(("on"), move || cur() > 0)>{head_card}</span>
-                <span class="fuse-list">{picks}</span>
+                <span
+                    class="fuse-list"
+                    on:mouseleave=move |_: leptos::ev::MouseEvent| set_hover.set(None)
+                >
+                    {picks}
+                </span>
             </span>
         </span>
     }
