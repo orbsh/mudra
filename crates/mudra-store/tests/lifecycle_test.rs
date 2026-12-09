@@ -386,6 +386,30 @@ fn delete_page_requires_closed_and_deletes_once() {
     assert!(s.delete_page(&PageKey { id: 999 }, 1800).is_err()); // unknown
 }
 
+#[test]
+fn a_pinned_page_cannot_be_deleted() {
+    // Contract: the pin is the reader's "keep". A closed row that is pinned still
+    // refuses the delete, and the refusal is a no-op (no epoch bump) — the panel
+    // draws that refusal as a plain frame instead of the torn page, so the picture
+    // and the store agree. Unpinning hands the row back to the list.
+    let (_d, mut s) = open_tmp();
+    s.sync_targets(7, &[info("P1", "https://p.test", "P", "")], 1000, true)
+        .unwrap();
+    let (k, _) = s.page_by_target("P1").unwrap().unwrap();
+    s.close_target(7, "P1", 1100).unwrap();
+    s.set_mark(k.id, PageMark::Pinned, 1200).unwrap();
+
+    let before = s.epoch().unwrap();
+    assert!(s.delete_page(&k, 1300).is_err(), "a pinned page must not be deletable");
+    assert_eq!(s.epoch().unwrap(), before, "a refused delete must not bump");
+    assert_eq!(s.pages.get_row(&k).unwrap().unwrap().deleted_at, 0);
+
+    s.set_mark(k.id, PageMark::Unread, 1400).unwrap();
+    let after = s.delete_page(&k, 1500).unwrap();
+    assert_eq!(s.epoch().unwrap(), after);
+    assert_eq!(s.pages.get_row(&k).unwrap().unwrap().deleted_at, 1500);
+}
+
 // ================= instance lifecycle plumbing =================
 
 #[test]

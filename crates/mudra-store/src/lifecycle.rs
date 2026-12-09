@@ -632,9 +632,16 @@ impl MudraStore {
     /// re-implement it (ops.py's "cannot delete an open page" error).
     /// Success always writes, so the new epoch is returned directly.
     pub fn delete_page(&mut self, page: &PageKey, ts: u64) -> StoreResult<u64> {
+        // The mark lives in the page's state blob, not on the row, so it is read here rather
+        // than inferred: a pinned row is one the reader said "keep", and deleting it is the one
+        // thing the pin exists to stop.
+        let mark = self.page_state(page.id)?;
         match self.pages.get_row(page)? {
             None => Err(StoreError::Engine(format!("page {} not found", page.id))),
             Some(p) if p.deleted_at != 0 => Err(StoreError::Engine("page is deleted".into())),
+            Some(_) if mark.is_pinned() => Err(StoreError::Engine(
+                "cannot delete a pinned page; unpin it first".into(),
+            )),
             Some(p) if p.closed_at == 0 => Err(StoreError::Engine(
                 "cannot delete an open page; close it first".into(),
             )),
