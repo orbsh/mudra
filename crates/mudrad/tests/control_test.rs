@@ -2497,7 +2497,8 @@ fn read_state_is_a_deliberate_act_and_the_open_log_counts_opens() {
     assert!(!after_open.read(), "opening is not finishing");
     assert_eq!(after_open.opens.count(), 1, "one window, one instant");
 
-    h.verb("/set_read", json!({"page_id": 1, "read": true})).unwrap();
+    h.verb("/set_state", json!({"page_id": 1, "state": "read"}))
+        .unwrap();
     let done = h.store.page_state(1).unwrap();
     assert!(done.read());
     assert!(done.done != 0);
@@ -2511,7 +2512,8 @@ fn read_state_is_a_deliberate_act_and_the_open_log_counts_opens() {
     assert_eq!(twice.done, done.done, "the finish survives a reopen");
 
     // the toggle goes back
-    h.verb("/set_read", json!({"page_id": 1, "read": false})).unwrap();
+    h.verb("/set_state", json!({"page_id": 1, "state": "unread"}))
+        .unwrap();
     let unread = h.store.page_state(1).unwrap();
     assert!(!unread.read());
     assert_eq!(unread.opens.count(), 2, "clearing read keeps the log");
@@ -2536,6 +2538,71 @@ fn read_state_is_a_deliberate_act_and_the_open_log_counts_opens() {
         ],
         "the panel gets the log itself, oldest first"
     );
+}
+
+#[test]
+fn a_pin_freezes_the_log_and_ignores_a_close() {
+    let mut h = Harness::new();
+    seeded(&mut h);
+    let opened = h.store.page_state(1).unwrap();
+    let first = opened.opens.last().unwrap();
+
+    h.verb("/set_state", json!({"page_id": 1, "state": "pinned"}))
+        .unwrap();
+    let pinned = h.store.page_state(1).unwrap();
+    assert!(pinned.is_pinned());
+    assert!(pinned.pinned >= first, "the pin is stamped with its moment");
+
+    // the row says so, and its time is the pin's
+    let rows = h.verb("/ctx_pages", json!({"ctx": "work"})).unwrap();
+    let row = rows["pages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == 1)
+        .cloned()
+        .expect("page 1 is live");
+    assert_eq!(row["pinned"], true);
+    assert_eq!(row["pin_at"], pinned.pinned);
+
+    // opening it again appends nothing: a pinned record is frozen
+    h.store.note_open(1, pinned.pinned + 1_000).unwrap();
+    let after = h.store.page_state(1).unwrap();
+    assert_eq!(after.opens.count(), opened.opens.count());
+    assert_eq!(after.pinned, pinned.pinned);
+
+    // and a close does not re-mark it: the pin is the reader's answer, and a
+    // closing window is not an answer to it
+    h.store.mark_done(1, pinned.pinned + 2_000).unwrap();
+    let closed = h.store.page_state(1).unwrap();
+    assert!(closed.is_pinned(), "still pinned");
+    assert_eq!(closed.done, 0, "a close wrote no finish");
+
+    // unpinning gives back an unread page, its log intact
+    h.verb("/set_state", json!({"page_id": 1, "state": "unread"}))
+        .unwrap();
+    let back = h.store.page_state(1).unwrap();
+    assert!(!back.is_pinned() && !back.read());
+    assert_eq!(
+        back.opens.count(),
+        opened.opens.count(),
+        "the log survived the pin"
+    );
+}
+
+#[test]
+fn a_version_one_blob_still_decodes_without_a_pin() {
+    // A store written before the pin: ver 1, flags, done, then the instants.
+    // It must open, show unread-or-read, and simply have no pin to show.
+    let mut v1 = vec![1u8, 0x30];
+    v1.extend_from_slice(&7u64.to_be_bytes());
+    v1.extend_from_slice(&1_000u64.to_be_bytes());
+    let blob = mudra_store::PageStateBlob::decode(&v1).expect("v1 decodes");
+    assert_eq!(blob.importance, 3);
+    assert_eq!(blob.urgency, 0);
+    assert_eq!(blob.done, 7);
+    assert!(!blob.is_pinned());
+    assert_eq!(blob.opens.as_slice(), &[1_000]);
 }
 
 #[test]

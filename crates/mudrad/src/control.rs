@@ -104,7 +104,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
             "/conf" => self.conf(body),
             "/dev" => self.dev(body),
             "/set_rank" => self.set_rank(body),
-            "/set_read" => self.set_read(body),
+            "/set_state" => self.set_state(body),
             "/mark_done" => self.mark_done(body),
             "/tag_rename" => self.tag_rename(body),
             "/tag_delete" => self.tag_delete(body),
@@ -1184,24 +1184,28 @@ impl<'a, R: Runtime> Controller<'a, R> {
         Ok(json!({"page_id": page_id, "value": value.min(5)}))
     }
 
-    /// POST /set_read {page_id, read} — the console's read/unread toggle.
-    /// `done` is a deliberate act's timestamp; clearing it leaves the open log
-    /// alone ("I finished it once" and "it is unread now" are both true).
-    pub fn set_read(&mut self, body: &Value) -> Result<Value, String> {
+    /// POST /set_state {page_id, state} — the console's mark: `unread`, `read`
+    /// or `pinned`. Clicking the row's mark walks the three. A pin freezes the
+    /// open log (no new instants, and a close no longer re-marks the page); the
+    /// log itself is never erased, because the mark is what the reader says and
+    /// the log is what happened.
+    pub fn set_state(&mut self, body: &Value) -> Result<Value, String> {
         let page_id = body
             .get("page_id")
             .and_then(Value::as_u64)
             .ok_or("page_id required")?;
-        let read = body.get("read").and_then(Value::as_bool).unwrap_or(true);
-        let epoch = if read {
-            self.store
-                .mark_done(page_id, crate::watch::now_ms())
-                .map_err(serr)?
-        } else {
-            self.store.mark_unread(page_id).map_err(serr)?
-        };
+        let state = body
+            .get("state")
+            .and_then(Value::as_str)
+            .ok_or("state required")?;
+        let mark = mudra_store::PageMark::parse(state)
+            .ok_or("state must be unread, read or pinned")?;
+        let epoch = self
+            .store
+            .set_mark(page_id, mark, crate::watch::now_ms())
+            .map_err(serr)?;
         self.rt.notify(epoch);
-        Ok(json!({"page_id": page_id, "read": read}))
+        Ok(json!({"page_id": page_id, "state": state}))
     }
 
     /// POST /mark_done {page_id | url} — the page finished itself: `z`/`:q` sends
@@ -1225,7 +1229,10 @@ impl<'a, R: Runtime> Controller<'a, R> {
         };
         let epoch = self.store.mark_done(pk.id, ts).map_err(serr)?;
         self.rt.notify(epoch);
-        Ok(json!({"page_id": pk.id, "done_at": ts}))
+        // the answer is the page's state, not the ask: a pinned page keeps its
+        // own mark and this close changed nothing
+        let st = self.store.page_state(pk.id).map_err(serr)?;
+        Ok(json!({"page_id": pk.id, "done_at": st.done, "pinned": st.is_pinned()}))
     }
 
     /// POST /tag_rename {tag_id, name} — the tag surface's in-place rename.
@@ -2387,6 +2394,8 @@ pub(crate) fn page_row(
         // opened, and when it was last opened (the same scan answers both)
         "read": state.read(),
         "done_at": state.done,
+        "pinned": state.is_pinned(),
+        "pin_at": state.pinned,
         "opens": state.opens.count(),
         "opens_at": state.opens.to_millis(),
         "last_open": state.opens.last().unwrap_or(0),

@@ -121,6 +121,12 @@ pub struct PageInfo {
     pub read: bool,
     #[serde(default)]
     pub done_at: u64,
+    /// pinned: the reader is keeping this page, so its log stops moving — no new
+    /// open instants, and a close no longer re-marks it
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub pin_at: u64,
     /// How often this page was opened, and the last time: attention measured
     /// instead of asked for.
     #[serde(default)]

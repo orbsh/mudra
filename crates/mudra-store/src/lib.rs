@@ -1033,6 +1033,8 @@ pub struct PageState {
 pub struct PageStateBlob {
     pub importance: u8,
     pub urgency: u8,
+    /// when the reader pinned it, millis; 0 = not pinned
+    pub pinned: u64,
     /// when the reader finished it, millis; 0 = unread
     pub done: u64,
     /// every time this page was opened, oldest first
@@ -1040,12 +1042,19 @@ pub struct PageStateBlob {
 }
 
 impl PageStateBlob {
-    pub const VERSION: u8 = 1;
-    /// ver + flags + done; the instants follow.
-    pub const HEAD: usize = 10;
+    pub const VERSION: u8 = 2;
+    /// version 1 was `ver + flags + done`; the pin came second and took a
+    /// column of its own, so a v1 row decodes at a different head
+    const HEAD_V1: usize = 10;
+    /// ver + flags + pinned + done; the instants follow.
+    pub const HEAD: usize = 18;
 
     pub fn read(&self) -> bool {
         self.done != 0
+    }
+
+    pub fn is_pinned(&self) -> bool {
+        self.pinned != 0
     }
 
     /// Opening a page: append the instant, and keep the order (a clock that went
@@ -1062,6 +1071,7 @@ impl PageStateBlob {
         let mut out = Vec::with_capacity(Self::HEAD + self.opens.count() * 8);
         out.push(Self::VERSION);
         out.push((self.importance.min(5) << 4) | self.urgency.min(5));
+        out.extend_from_slice(&self.pinned.to_be_bytes());
         out.extend_from_slice(&self.done.to_be_bytes());
         out.extend_from_slice(&self.opens.encode());
         out
@@ -1071,17 +1081,52 @@ impl PageStateBlob {
     /// a torn instant or an out-of-order series. The caller treats that as "no
     /// state" — the same answer an absent row gives.
     pub fn decode(bytes: &[u8]) -> Option<Self> {
-        if bytes.len() < Self::HEAD || bytes[0] != Self::VERSION {
-            return None;
-        }
-        let flags = bytes[1];
-        let done = u64::from_be_bytes(bytes[2..Self::HEAD].try_into().ok()?);
+        let flags = *bytes.get(1)?;
+        let (pinned, done, rest) = match *bytes.first()? {
+            1 => {
+                if bytes.len() < Self::HEAD_V1 {
+                    return None;
+                }
+                let done = u64::from_be_bytes(bytes[2..Self::HEAD_V1].try_into().ok()?);
+                (0, done, &bytes[Self::HEAD_V1..])
+            }
+            v if v == Self::VERSION => {
+                if bytes.len() < Self::HEAD {
+                    return None;
+                }
+                let pinned = u64::from_be_bytes(bytes[2..10].try_into().ok()?);
+                let done = u64::from_be_bytes(bytes[10..Self::HEAD].try_into().ok()?);
+                (pinned, done, &bytes[Self::HEAD..])
+            }
+            _ => return None,
+        };
         Some(Self {
             importance: flags >> 4,
             urgency: flags & 0x0f,
+            pinned,
             done,
-            opens: okm_core::okm_value::Times::decode(&bytes[Self::HEAD..])?,
+            opens: okm_core::okm_value::Times::decode(rest)?,
         })
+    }
+}
+
+/// The three states a page's mark can be in. `Pinned` is the third: the reader
+/// is keeping this page, so its log stops moving — coming back to it is not news.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PageMark {
+    Unread,
+    Read,
+    Pinned,
+}
+
+impl PageMark {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "unread" => Some(Self::Unread),
+            "read" => Some(Self::Read),
+            "pinned" => Some(Self::Pinned),
+            _ => None,
+        }
     }
 }
 
@@ -1495,31 +1540,44 @@ impl MudraStore {
         self.bump_epoch()
     }
 
-    /// The page was finished: `done` is the moment, and a second call keeps the
-    /// first answer (finishing twice is not two facts).
-    pub fn mark_done(&mut self, page: u64, ts: u64) -> StoreResult<u64> {
+    /// Set the mark outright — what the console's click does. The open log is
+    /// never touched here: the mark is what the reader says, the log is what
+    /// happened, and a pin freezes the second without erasing it.
+    pub fn set_mark(&mut self, page: u64, mark: PageMark, ts: u64) -> StoreResult<u64> {
         let mut blob = self.page_state(page)?;
-        if blob.done != 0 {
-            // already finished: finishing twice is not two facts, and it must
-            // not look like a change to anyone watching the epoch (a double ⨯
-            // click stays silent)
+        let (pinned, done) = match mark {
+            PageMark::Unread => (0, 0),
+            // already finished keeps the first answer: finishing twice is not
+            // two facts
+            PageMark::Read => (0, if blob.done != 0 { blob.done } else { ts.max(1) }),
+            PageMark::Pinned => (ts.max(1), blob.done),
+        };
+        if (blob.pinned, blob.done) == (pinned, done) {
+            // no change: a double click must stay silent to anyone watching the
+            // epoch
             return self.epoch();
         }
-        blob.done = ts.max(1);
+        blob.pinned = pinned;
+        blob.done = done;
         self.put_state(page, &blob)?;
         self.bump_epoch()
+    }
+
+    /// The page was finished by an act of closing it (`z`/`:q`, the console's ⨯).
+    /// A pinned page does not take the mark from a close: the reader said "keep
+    /// this", and closing the window is not an answer to that.
+    pub fn mark_done(&mut self, page: u64, ts: u64) -> StoreResult<u64> {
+        let blob = self.page_state(page)?;
+        if blob.is_pinned() || blob.done != 0 {
+            return self.epoch();
+        }
+        self.set_mark(page, PageMark::Read, ts)
     }
 
     /// Back to unread — the manual toggle. The open log stays: "I finished it
     /// once" and "it is unread now" are both true.
     pub fn mark_unread(&mut self, page: u64) -> StoreResult<u64> {
-        let mut blob = self.page_state(page)?;
-        if blob.done == 0 {
-            return self.epoch();
-        }
-        blob.done = 0;
-        self.put_state(page, &blob)?;
-        self.bump_epoch()
+        self.set_mark(page, PageMark::Unread, 0)
     }
 
     /// The open page at `url`, if there is one — the extension's close path
@@ -1541,6 +1599,11 @@ impl MudraStore {
     /// instant. Not called for focus changes — those are not opens.
     pub fn note_open(&mut self, page: u64, ts: u64) -> StoreResult<()> {
         let mut blob = self.page_state(page)?;
+        if blob.is_pinned() {
+            // pinned: the record is frozen. Opening it again says nothing about
+            // how the reader keeps this page, which is what the pin is for.
+            return Ok(());
+        }
         blob.note_open(ts);
         self.put_state(page, &blob)
     }

@@ -116,6 +116,112 @@ fn rank_svg(kind: &'static str) -> impl IntoView {
     }
 }
 
+/// The rating mark and the card it opens — the same fusion the palette uses: the chip is a readout
+/// (the glyph with its value inside it) and the card repeats it as its head and lists five FIXED
+/// candidates. The mark written 2 is always 2; nothing is renumbered by the selection, and picking
+/// the number you already hold is the way back to none.
+///
+/// `horizontal` is the only difference between the header's two controls and a row's: the header
+/// opens downwards, a row's meta line opens to the right. Small to large, away from the chip, either
+/// way — the candidate nearest the head is the smallest step.
+fn rank_fuse<K, S>(
+    kind: &'static str,
+    label: &'static str,
+    chip_class: &'static str,
+    axis_class: &'static str,
+    horizontal: bool,
+    cur: K,
+    set: S,
+) -> AnyView
+where
+    K: Fn() -> u8 + Copy + Send + Sync + 'static,
+    S: Fn(Option<u8>) + Clone + Send + Sync + 'static,
+{
+    let (at, set_at) = signal(Option::<(f64, f64)>::None);
+    // bound here, not inline: `when=move || cur() > 0` puts a `>` inside the tag, and the macro
+    // reads it as the end of the tag
+    let has = move || cur() > 0;
+    // the mark with the value in it; built twice (the hold and the card's head) from one closure,
+    // so both are the same code and the same box
+    let head = move || {
+        view! {
+            <span class="g">
+                {rank_svg(kind)}
+                <Show when=has fallback=|| ()>
+                    <b class="mark-n">{move || cur()}</b>
+                </Show>
+            </span>
+        }
+        .into_any()
+    };
+    let head_hold = head();
+    let head_card = head();
+
+    let picks = {
+        let set = set.clone();
+        move || {
+            (1u8..=5)
+                .map(|n| {
+                    let set = set.clone();
+                    view! {
+                        <button
+                            class="fuse-pick"
+                            class:on=move || cur() == n
+                            title=format!("{label} {n}")
+                            on:click=move |e: leptos::ev::MouseEvent| {
+                                e.stop_propagation();
+                                set(if cur() == n { None } else { Some(n) });
+                                set_at.set(None);
+                            }
+                        >
+                            {rank_svg(kind)}
+                            <b class="mark-n">{n}</b>
+                        </button>
+                    }
+                    .into_any()
+                })
+                .collect::<Vec<_>>()
+        }
+    };
+
+    let open = move |e: leptos::ev::MouseEvent| {
+        use wasm_bindgen::JsCast;
+        let Some(target) = e.current_target() else { return };
+        let el: web_sys::Element = target.unchecked_into();
+        let r = el.get_bounding_client_rect();
+        // the rect is not rounded: half a pixel is a visible nudge on a 13px glyph
+        set_at.set(Some((r.left(), r.top())));
+    };
+    let close = move |_: leptos::ev::MouseEvent| set_at.set(None);
+    let chip = format!("{chip_class} {axis_class}");
+
+    view! {
+        // the axis class rides on the root too: the card is a sibling of the chip, and it has to
+        // inherit the same `--axis` the chip's marks take their colour from
+        <span class=format!("fuse {axis_class}") on:mouseenter=open on:mouseleave=close>
+            // the hold keeps the line's layout: hidden, never removed, or the bar would shift
+            <span
+                class=chip.clone()
+                class=(("on"), move || cur() > 0)
+                class:hidden=move || at.get().is_some()
+            >
+                {head_hold}
+            </span>
+            <span
+                class="fuse-card"
+                class:row=horizontal
+                style:display=move || if at.get().is_some() { "flex" } else { "none" }
+                style:left=move || format!("{:.1}px", at.get().map_or(0.0, |p| p.0))
+                style:top=move || format!("{:.1}px", at.get().map_or(0.0, |p| p.1))
+            >
+                <span class=chip.clone() class=(("on"), move || cur() > 0)>{head_card}</span>
+                <span class="fuse-list">{picks}</span>
+            </span>
+        </span>
+    }
+    .into_any()
+}
+
 /// What the tree is ordered by. Newest-first is the default because a browser
 /// window list is about "what am I doing now"; the two numbers are there for
 /// the other question — "what did I decide matters". The reader's rating used
@@ -215,7 +321,7 @@ struct RowCtx {
     /// tag swap, so nothing in the tag graph moves
     set_rank: Arc<dyn Fn(u64, &'static str, u8) + Send + Sync>,
     /// the read/unread toggle — "done" is a deliberate act, so it is a click
-    set_read: Arc<dyn Fn(u64, bool) + Send + Sync>,
+    set_state: Arc<dyn Fn(u64, &'static str) + Send + Sync>,
     open_seg: Arc<dyn Fn(PageInfo, TagNode, usize, f64, f64) + Send + Sync>,
     add_tag: Arc<dyn Fn(u64, Vec<u32>, f64, f64) + Send + Sync>,
     hover: Arc<dyn Fn(u64, f64, f64) + Send + Sync>,
@@ -496,15 +602,16 @@ pub fn App() -> impl IntoView {
                 }
             });
         });
-    // setRead: the read/unread toggle. Finishing is a deliberate act — this and
-    // `z`/`:q` are its only two writers; a window that merely disappears stays
-    // unread, because the watcher cannot tell "done" from "the window went".
-    let set_read: Arc<dyn Fn(u64, bool) + Send + Sync> = Arc::new(
-        move |page_id: u64, read: bool| {
+    // setState: the mark, walked by the row's click — unread, read, pinned.
+    // Finishing is a deliberate act: this and `z`/`:q` are its only two writers,
+    // and a window that merely disappears stays unread, because the watcher
+    // cannot tell "done" from "the window went".
+    let set_state: Arc<dyn Fn(u64, &'static str) + Send + Sync> = Arc::new(
+        move |page_id: u64, state: &'static str| {
             spawn_local(async move {
-                let body = serde_json::json!({ "page_id": page_id, "read": read });
-                if let Err(e) = http::verb("/set_read", body).await {
-                    web_sys::console::warn_1(&format!("set_read: {e}").into());
+                let body = serde_json::json!({ "page_id": page_id, "state": state });
+                if let Err(e) = http::verb("/set_state", body).await {
+                    web_sys::console::warn_1(&format!("set_state: {e}").into());
                 }
             });
         },
@@ -687,7 +794,7 @@ pub fn App() -> impl IntoView {
         thumbnails,
         set_tags: Arc::clone(&set_tags),
         set_rank: Arc::clone(&set_rank),
-        set_read: Arc::clone(&set_read),
+        set_state: Arc::clone(&set_state),
         open_seg: Arc::clone(&open_seg),
         add_tag: Arc::clone(&add_tag),
         hover,
@@ -723,39 +830,32 @@ pub fn App() -> impl IntoView {
                     // `Fn` (rebuilt on every mount), so each mount takes a
                     // fresh clone instead of moving the component's
                     let ui = ui.clone();
-                    // One button per number, carrying the same mark the row
-                    // carries: the threshold and the score are the same concept,
-                    // so they should not need a legend to tell apart.
-                    let thr_btns = [("imp", 0usize), ("urg", 1usize)]
+                    // The same chip the row's meta line carries, opened downwards: the header has
+                    // one row of pixels to spare, and the card hangs from the mark.
+                    let thr_btns = [("imp", "importance", 0usize), ("urg", "urgency", 1usize)]
                         .into_iter()
-                        .map(|(kind, k)| {
+                        .map(|(kind, label, k)| {
                             let ui = ui.clone();
                             let cur = move || {
                                 let v = thr.get();
                                 if k == 0 { v.0 } else { v.1 }
                             };
-                            let on = move || cur() > 0;
-                            view! {
-                                <button
-                                    class="thr"
-                                    class:on=on
-                                    title="only pages at or above n — click to raise, past 5 clears"
-                                    on:click=move |_| {
-                                        let (i, u) = thr.get_untracked();
-                                        let mut v = [i, u];
-                                        v[k] = if v[k] >= 5 { 0 } else { v[k] + 1 };
-                                        let next = (v[0], v[1]);
-                                        set_thr.set(next);
-                                        ui.save_tree_state(sort_by.get_untracked().code(), next);
-                                    }
-                                >
-                                    {rank_svg(kind)}
-                                    <Show when=on fallback=|| ()>
-                                        <b>{move || cur()}</b>
-                                    </Show>
-                                </button>
-                            }
-                            .into_any()
+                            rank_fuse(
+                                kind,
+                                label,
+                                "thr",
+                                "",
+                                false,
+                                cur,
+                                move |v: Option<u8>| {
+                                    let (i, u) = thr.get_untracked();
+                                    let mut n = [i, u];
+                                    n[k] = v.unwrap_or(0);
+                                    let next = (n[0], n[1]);
+                                    set_thr.set(next);
+                                    ui.save_tree_state(sort_by.get_untracked().code(), next);
+                                },
+                            )
                         })
                         .collect::<Vec<_>>();
                     view! {
@@ -1114,13 +1214,28 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
             on:mouseleave={move |_| shot_sig.set(None)}
         >{title}</a>
     };
-    // read/unread: a dot while nobody has finished it, a faint check once they
-    // have. Clicking flips it — the manual half of the same fact `z`/`:q` writes.
+    // the mark, walked by one click per step: unread (a dot) → read (a check) →
+    // pinned (a pin) → unread. Pinned freezes the log below, so this button is
+    // the only place the third state is set by hand.
     let read = p.read;
-    let read_set = Arc::clone(&cx.set_read);
+    let pinned = p.pinned;
+    let (mark_state, next_state, hint) = if pinned {
+        ("pinned", "unread", "pinned — click to unpin")
+    } else if read {
+        ("read", "pinned", "read — click to pin")
+    } else {
+        ("unread", "read", "unread — click to mark read")
+    };
+    let read_set = Arc::clone(&cx.set_state);
     let read_mark = {
-        let glyph = if read {
-            view! {
+        let glyph = match mark_state {
+            "pinned" => view! {
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M3.6 3.2h16.8v2.4H3.6z M10.4 5.6h3.2v8.8h-3.2z M10.4 14.4h3.2L12 20.8z"/>
+                </svg>
+            }
+            .into_any(),
+            "read" => view! {
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                     <path
                         d="M20 6 9 17l-5-5"
@@ -1132,23 +1247,23 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
                     />
                 </svg>
             }
-            .into_any()
-        } else {
-            view! {
+            .into_any(),
+            _ => view! {
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                     <circle cx="12" cy="12" r="4.6" fill="currentColor"/>
                 </svg>
             }
-            .into_any()
+            .into_any(),
         };
         view! {
             <button
                 class="rd"
-                class=("done", read)
-                title=if read { "read — click to mark unread" } else { "unread — click to mark read" }
+                class=("done", read && !pinned)
+                class=("pin", pinned)
+                title=hint
                 on:click=move |e: leptos::ev::MouseEvent| {
                     e.stop_propagation();
-                    read_set(page_id, !read);
+                    read_set(page_id, next_state);
                 }
             >{glyph}</button>
         }
@@ -1161,6 +1276,15 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
     let opened_at = if p.last_open != 0 { p.last_open } else { p.opened_at };
     let done_at = p.done_at;
     let finished = read && done_at != 0;
+    // a pinned page's time is the pin: its log stopped moving, so the only
+    // instant that still means something is the one the reader fixed
+    let when = if pinned && p.pin_at != 0 {
+        p.pin_at
+    } else if finished {
+        done_at
+    } else {
+        opened_at
+    };
     let multi = opens > 1;
     // Hovering the meta opens the log itself: every instant the page came back,
     // newest first, capped at a dozen (older ones are counted, not dropped in
@@ -1234,7 +1358,7 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
             <Show when=move || multi fallback=|| ()>
                 <b>{format!("{opens}×")}</b>
             </Show>
-            <i>{move || time_ago(if finished { done_at } else { opened_at })}</i>
+            <i>{move || time_ago(when)}</i>
         </span>
     };
     // always in the DOM, shown by a style — a Show would have to build its child
@@ -1265,43 +1389,16 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
             ("importance", "imp", "importance", p.importance),
             ("urgency", "urg", "urgency", p.urgency),
         ] {
-            let has = {
-                let c = cur;
-                move || c > 0
-            };
-            let picks = (1u8..=5)
-                .map(|n| {
-                    let set = Arc::clone(&set);
-                    view! {
-                        <button
-                            class=("rk-pick", true)
-                            class=("on", n <= cur)
-                            title=format!("{label} {n}")
-                            on:click=move |e: leptos::ev::MouseEvent| {
-                                e.stop_propagation();
-                                // the level you already hold clears the number
-                                set(page_id, axis, if n == cur { 0 } else { n });
-                            }
-                        >{rank_svg(class)}</button>
-                    }
-                })
-                .collect::<Vec<_>>();
-            out.push(view! {
-                <span class=format!("rk {class}") class=("has", cur > 0)>
-                    // the icon is the anchor, not a button: the ladder is the
-                    // control, and a click here would have to guess a level
-                    <span
-                        class="rk-btn"
-                        title=format!("{label}: {} of 5 — hover to score", cur)
-                    >
-                        <span class="rk-g">{rank_svg(class)}</span>
-                        <Show when=has fallback=|| ()>
-                            <b class="rk-n">{cur}</b>
-                        </Show>
-                    </span>
-                    <span class="rk-bar">{picks}</span>
-                </span>
-            });
+            let set = Arc::clone(&set);
+            out.push(rank_fuse(
+                class,
+                label,
+                "rk",
+                class,
+                true,
+                move || cur,
+                move |v: Option<u8>| set(page_id, axis, v.unwrap_or(0)),
+            ));
         }
         out
     };
@@ -1472,7 +1569,9 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
                         (
                             Arc::as_ptr(&n.p) as usize,
                             n.p.read,
+                            n.p.pinned,
                             n.p.done_at,
+                            n.p.pin_at,
                             n.p.opens,
                             n.p.importance,
                             n.p.urgency,

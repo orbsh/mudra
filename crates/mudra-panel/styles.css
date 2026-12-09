@@ -74,7 +74,40 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 .rankctl .thr:hover { color: var(--fg); border-color: var(--sel); }
 .rankctl .thr.on { color: var(--sel); border-color: var(--sel); background: var(--panel); }
 .rankctl .thr b { font-weight: 600; }
-.rankctl .thr svg { width: 11px; height: 11px; display: block; }
+.rankctl .thr svg { width: 13px; height: 13px; display: block; }
+
+/* ---- the fusion card: the head does not move, the card grows around it ---- */
+/* The in-flow chip is hidden but never removed — the line keeps its layout — and the card is fixed
+   at the very rect the chip had. Its edge is a ring, not a border: a border would inset the copy by
+   1px and the head would jump the instant the card opened, which is the defect this shape exists
+   to avoid. `.row` is the same thing turned sideways, for a row's meta line. */
+.fuse { display: inline-flex; position: relative; }
+.fuse > span.hidden { visibility: hidden; }
+.fuse-card {
+  position: fixed; z-index: 40; display: none;
+  flex-direction: column; align-items: flex-start;
+  background: var(--bg); border-radius: 6px; padding: 0 0 3px;
+  box-shadow: 0 0 0 1px var(--line), 0 6px 16px rgba(0, 0, 0, 0.2);
+}
+/* top-aligned, never centred: the head has to sit on the chip's own row of pixels, and centring it
+   against a taller ladder moves it down by the difference (2px was enough to see) */
+.fuse-card.row { flex-direction: row; align-items: flex-start; padding: 0 3px 0 0; }
+.fuse-list { align-self: stretch; display: flex; flex-direction: column; align-items: center; padding: 1px 0 0; }
+.fuse-card.row > .fuse-list { flex-direction: row; align-items: flex-start; padding: 0 0 0 1px; }
+.fuse-pick {
+  position: relative;
+  background: none; border: none; padding: 2px 5px; cursor: pointer;
+  color: var(--muted); display: flex; justify-content: center;
+}
+.fuse-pick svg { width: 13px; height: 13px; display: block; }
+.fuse-pick.on, .fuse-pick:hover { color: var(--axis, var(--sel)); }
+
+/* the chip in the card is the same box as the chip in the line; only the edge belongs to the card,
+   and the pointer resting on it must not light a ring inside it */
+.fuse-card > .thr { border-color: transparent; border-radius: 6px 6px 0 0; }
+.fuse-card.row > .thr { border-radius: 6px 0 0 6px; }
+.fuse-card > .thr:hover { border-color: transparent; color: var(--muted); }
+.fuse-card > .thr.on { color: var(--sel); border-color: var(--sel); background: transparent; }
 .rankctl .sortsel {
   height: var(--cap-h); font-size: 11px; color: var(--fg); background: var(--chip);
   border: 1px solid var(--line); border-radius: 5px; padding: 0 2px; cursor: pointer;
@@ -181,57 +214,33 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 }
 .rd svg { width: 11px; height: 11px; display: block; }
 .rd.done { color: var(--line); }
+/* pinned: the mark that says "this one stays", in the amber the marks already use */
+.rd.pin { color: var(--on); }
 .rd:hover { color: var(--fg); }
 
 /* ---- the page's own numbers: one mark each, the score on it ---- */
-/* star importance, explosion urgency, heart the reader's rating (inline SVG,
-   see `rank_svg`). The ladder appears on hover as five copies of the same
-   mark, so a level reads as "how many of these" instead of a dot count. The
-   mark itself is not a control: clicking it would have to guess a level. */
+/* star importance, flag urgency (inline SVG, see `rank_svg`). The mark carries its value inside it
+   and a hover card opens from it — down in the header, right in a row. One component, `rank_fuse`:
+   the card lists five FIXED candidates and the one you hold is the one that clears it. */
 .rk { position: relative; display: inline-flex; align-items: center; flex: 0 0 auto; }
 .rk.imp { --axis: var(--on); }
 .rk.urg { --axis: #cc241d; }
 .rk.rate { --axis: #b16286; }
-.rk-btn {
-  position: relative; display: inline-flex; align-items: center; justify-content: center;
-  width: 13px; height: 14px; padding: 0; font-size: 13px; line-height: 1;
-  cursor: default; user-select: none;
-}
-/* the marks are inline SVG in `currentColor`, so one colour rule drives the
-   icon and the ladder and no glyph is at another's mercy for size */
-.rk-g { color: var(--muted); opacity: 0.55; }
-.rk-g svg { width: 13px; height: 13px; display: block; }
-.rk.has .rk-g { color: var(--axis); opacity: 1; }
-/* the score sits IN the icon, not on its corner: the glyph and its number are
-   one mark, and the eye reads "how much of this" without a second stop. The
-   halo is the mark's own colour, so a beige digit survives a solid star and a
-   spiky blast alike. */
-.rk-n {
+
+/* the mark: the glyph, with the number inside it */
+.g { position: relative; display: inline-flex; align-items: center; color: inherit; }
+.rk .g { color: var(--muted); }
+.rk.on .g { color: var(--axis); }
+.g svg { width: 13px; height: 13px; display: block; }
+
+/* The number is the page showing through the mark, not a second colour on top of it; the halo is
+   the mark's own colour, so a beige digit survives a solid star and a spiky flag alike. */
+.mark-n {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   font-size: 8px; font-weight: 700; line-height: 1; color: var(--bg);
-  text-shadow: 0 0 1px var(--axis), 0 0 2px var(--axis), 0 0 2px var(--axis);
+  text-shadow: 0 0 1px var(--axis, var(--sel)), 0 0 2px var(--axis, var(--sel));
   pointer-events: none;
 }
-.rk-bar {
-  display: none; position: absolute; top: 100%; left: -6px; z-index: 30;
-  padding: 4px 5px; gap: 1px;
-  /* opaque: the row paints --panel on hover, and a panel of the same colour
-     reads as a hole in the row instead of a floating one */
-  background: var(--bg);
-  border: 1px solid var(--line); border-radius: 7px;
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.22);
-}
-/* the 6px the pointer crosses on its way down: without it the panel closes the
-   moment you leave the icon */
-.rk-bar::before { content: ""; position: absolute; left: 0; right: 0; top: -7px; height: 7px; }
-.rk:hover .rk-bar, .rk-bar:hover { display: flex; }
-.rk-pick {
-  background: none; border: none; padding: 2px 3px; cursor: pointer;
-  color: var(--axis); opacity: 0.4;
-}
-.rk-pick svg { width: 15px; height: 15px; display: block; }
-.rk-pick.on { opacity: 1; }
-.rk-pick:hover { opacity: 1; transform: scale(1.12); }
 
 /* ---- capsule: multi-segment path ---- */
 /* One capsule style, two hosts: the tag path after a page title and the
