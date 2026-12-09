@@ -96,7 +96,7 @@ acceptance criteria: **`docs/SCHEMA.md`** (Chinese twin: `docs/SCHEMA.zh-CN.md`)
 | 8 | Event | append-only log (`page_open` / `page_close` / `tag_set`); `POST /events {cursor,limit}` or `{tail:N}`; every response carries `head`; checkpoints owned by the consumer; no epoch bump |
 | 9 | Hook | `name`, `matches` (comma-separated URL substrings, empty = every page), `code`, `enabled`, `updated_at`; idempotent upsert by name (omitted fields keep their value); no epoch bump |
 | 10 | AdRule | `filter` (`declarativeNetRequest` `urlFilter`, the upsert identity), `note`, `enabled`, `updated_at`; no epoch bump (the extension polls) |
-| 11 | Rank | page id → `importance`, `urgency`, `rating` (each 1–5, 0 = unset). A page's own numbers: **not tags**, so setting one writes nothing in the tag graph. `/set_rank {page_id, axis, value}`; the page row carries the three values |
+| 12 | PageState | page id → one `blob` field: `{ver u8}{flags u8 = importance<<4 \| urgency}{done u64}{Times<Millis>}`. `done` is written only by a deliberate act (`z`/`:q`, the console's ⨯), never by the watcher seeing a window go; `Times` is every open instant (eight bytes each), so opens and the last open are the array's length and tail. One column, because okm compares field counts at open — a second column would make every existing store refuse to open. `/set_rank {page_id, axis, value}`, `/set_read {page_id, read}`, `/mark_done {page_id\|url}` |
 
 - **Migration policy (prototype)**: schema change = delete the store and rebuild — stop
   the daemon, `rm -rf ~/.local/share/mudra/store`, start, `POST /tag_seed`. No migration code.
@@ -108,7 +108,8 @@ acceptance criteria: **`docs/SCHEMA.md`** (Chinese twin: `docs/SCHEMA.zh-CN.md`)
 - **Tag seed** (`POST /tag_seed`, idempotent): `situation` (inbox/work/personal/privacy —
   four isolated leaves, inbox required), `state` (to-read/reading/distilled/archived),
   `topic`. The ☆ ladders that used to carry importance/urgency/quality are gone: those are
-  the page's own 1–5 numbers in ns 11, not tags.
+  the page's own 1–5 numbers and its read/open log in ns 12, not tags. (ns 11 held
+  the three numbers with a reader rating; withdrawn — attention is measured now.)
 
 ## Control API & daemon
 

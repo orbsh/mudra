@@ -65,7 +65,6 @@ type Pages = Arc<Vec<std::sync::Arc<PageInfo>>>;
 type Roots = Arc<Vec<TagNode>>;
 type IdMap = Arc<HashMap<u32, std::sync::Arc<TagNode>>>;
 type Leaves = Arc<Vec<(u32, String)>>;
-type Axes = Arc<Vec<Axis>>;
 
 /// One row of the built page tree: the page, its nesting level, its
 /// children (already filtered/sorted), whether its subtree is expanded.
@@ -74,18 +73,6 @@ struct Node {
     p: std::sync::Arc<PageInfo>,
     kids: Vec<Node>,
     open: bool,
-}
-
-/// A rank root flattened for the per-row axis. The glyph rides the
-/// crate's `root_axis` table through /forest's `rank_axis` field — the
-/// panel never restates ROOT_AXIS. `children` are (rank, tag_id) pairs
-/// so a pip click translates to a tag swap.
-#[derive(Clone)]
-struct Axis {
-    name: String,
-    alias: String,
-    glyph: &'static str,
-    children: Arc<Vec<(i32, u32)>>,
 }
 
 /// The derived indexes of the tag forest (JS `indexTagTree`'s byId / allLeaves
@@ -130,14 +117,15 @@ fn rank_svg(kind: &'static str) -> impl IntoView {
 }
 
 /// What the tree is ordered by. Newest-first is the default because a browser
-/// window list is about "what am I doing now"; the three numbers are there for
-/// the other question — "what did I decide matters".
+/// window list is about "what am I doing now"; the two numbers are there for
+/// the other question — "what did I decide matters". The reader's rating used
+/// to be a third: attention is measured now (opens, finished or not), so there
+/// is nothing to rate by hand.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SortKey {
     Recent,
     Importance,
     Urgency,
-    Rating,
 }
 
 impl SortKey {
@@ -146,14 +134,12 @@ impl SortKey {
             Self::Recent => 0,
             Self::Importance => 1,
             Self::Urgency => 2,
-            Self::Rating => 3,
         }
     }
     fn from_code(c: u8) -> Self {
         match c {
             1 => Self::Importance,
             2 => Self::Urgency,
-            3 => Self::Rating,
             _ => Self::Recent,
         }
     }
@@ -164,7 +150,6 @@ impl SortKey {
             Self::Recent => 0,
             Self::Importance => p.importance,
             Self::Urgency => p.urgency,
-            Self::Rating => p.rating,
         }
     }
 }
@@ -226,9 +211,11 @@ struct RowCtx {
     shot: WriteSignal<Option<(f64, f64, String)>>,
     thumbnails: ReadSignal<bool>,
     set_tags: Arc<dyn Fn(u64, Vec<u32>) + Send + Sync>,
-    /// the page's own numbers, by axis name (`importance` / `urgency` /
-    /// `rating`) — not a tag swap, so nothing in the tag graph moves
+    /// the page's own numbers, by axis name (`importance` / `urgency`) — not a
+    /// tag swap, so nothing in the tag graph moves
     set_rank: Arc<dyn Fn(u64, &'static str, u8) + Send + Sync>,
+    /// the read/unread toggle — "done" is a deliberate act, so it is a click
+    set_read: Arc<dyn Fn(u64, bool) + Send + Sync>,
     open_seg: Arc<dyn Fn(PageInfo, TagNode, usize, f64, f64) + Send + Sync>,
     add_tag: Arc<dyn Fn(u64, Vec<u32>, f64, f64) + Send + Sync>,
     hover: Arc<dyn Fn(u64, f64, f64) + Send + Sync>,
@@ -253,12 +240,12 @@ pub fn App() -> impl IntoView {
     let (qtext, set_qtext) = signal(String::new());
     let (qrun, set_qrun) = signal(String::new());
     let (sort_by, set_sort_by) = {
-        let (c, _i, _u, _r) = ui.tree_state();
+        let (c, _i, _u) = ui.tree_state();
         signal(SortKey::from_code(c))
     };
     let (thr, set_thr) = {
-        let (_c, i, u, r) = ui.tree_state();
-        signal((i, u, r))
+        let (_c, i, u) = ui.tree_state();
+        signal((i, u))
     };
     let (roots, set_roots) = signal(Roots::default());
     let (by_id, set_by_id) = signal(IdMap::default());
@@ -443,7 +430,7 @@ pub fn App() -> impl IntoView {
             let fl = filters.get();
             let coll = collapsed.get();
             let order = sort_by.get();
-            let (ti, tu, tr) = thr.get();
+            let (ti, tu) = thr.get();
             let text = qtext.get().trim().to_lowercase();
             // one visibility rule, applied to tags AND text; the text reads
             // the same three fields the bar's `:open` filter matches on
@@ -453,7 +440,6 @@ pub fn App() -> impl IntoView {
                 (fl.is_empty() || fl.iter().all(|t| p.tag_ids.contains(t)))
                     && p.importance >= ti
                     && p.urgency >= tu
-                    && p.rating >= tr
                     && (text.is_empty()
                         || format!("{} {} {}", p.title, p.url, p.ctx)
                             .to_lowercase()
@@ -510,6 +496,19 @@ pub fn App() -> impl IntoView {
                 }
             });
         });
+    // setRead: the read/unread toggle. Finishing is a deliberate act — this and
+    // `z`/`:q` are its only two writers; a window that merely disappears stays
+    // unread, because the watcher cannot tell "done" from "the window went".
+    let set_read: Arc<dyn Fn(u64, bool) + Send + Sync> = Arc::new(
+        move |page_id: u64, read: bool| {
+            spawn_local(async move {
+                let body = serde_json::json!({ "page_id": page_id, "read": read });
+                if let Err(e) = http::verb("/set_read", body).await {
+                    web_sys::console::warn_1(&format!("set_read: {e}").into());
+                }
+            });
+        },
+    );
     // setRank: the page's own number (1..=5, 0 clears). This is a page field,
     // not a tag swap — nothing in the tag graph moves, and no other row's tag
     // set has to be recomputed.
@@ -688,6 +687,7 @@ pub fn App() -> impl IntoView {
         thumbnails,
         set_tags: Arc::clone(&set_tags),
         set_rank: Arc::clone(&set_rank),
+        set_read: Arc::clone(&set_read),
         open_seg: Arc::clone(&open_seg),
         add_tag: Arc::clone(&add_tag),
         hover,
@@ -723,13 +723,16 @@ pub fn App() -> impl IntoView {
                     // `Fn` (rebuilt on every mount), so each mount takes a
                     // fresh clone instead of moving the component's
                     let ui = ui.clone();
-                    let thr_btns = (0usize..3)
-                        .map(|k| {
+                    // One button per number, carrying the same mark the row
+                    // carries: the threshold and the score are the same concept,
+                    // so they should not need a legend to tell apart.
+                    let thr_btns = [("imp", 0usize), ("urg", 1usize)]
+                        .into_iter()
+                        .map(|(kind, k)| {
                             let ui = ui.clone();
-                            let glyph = ["!!", "!", "★"][k];
                             let cur = move || {
                                 let v = thr.get();
-                                [v.0, v.1, v.2][k]
+                                if k == 0 { v.0 } else { v.1 }
                             };
                             let on = move || cur() > 0;
                             view! {
@@ -738,15 +741,15 @@ pub fn App() -> impl IntoView {
                                     class:on=on
                                     title="only pages at or above n — click to raise, past 5 clears"
                                     on:click=move |_| {
-                                        let (i, u, r) = thr.get_untracked();
-                                        let mut v = [i, u, r];
+                                        let (i, u) = thr.get_untracked();
+                                        let mut v = [i, u];
                                         v[k] = if v[k] >= 5 { 0 } else { v[k] + 1 };
-                                        let next = (v[0], v[1], v[2]);
+                                        let next = (v[0], v[1]);
                                         set_thr.set(next);
                                         ui.save_tree_state(sort_by.get_untracked().code(), next);
                                     }
                                 >
-                                    {glyph}
+                                    {rank_svg(kind)}
                                     <Show when=on fallback=|| ()>
                                         <b>{move || cur()}</b>
                                     </Show>
@@ -834,7 +837,7 @@ pub fn App() -> impl IntoView {
                                 }
                             />
                         </div>
-                        // the three numbers as view controls: "at least n",
+                        // the two numbers as view controls: "at least n",
                         // and what the tree is ordered by. A page that fails a
                         // threshold is hidden, but a hidden ancestor never
                         // takes a matching child with it (build re-roots what
@@ -863,7 +866,6 @@ pub fn App() -> impl IntoView {
                                 <option value="0">"sort: recent"</option>
                                 <option value="1">"sort: importance"</option>
                                 <option value="2">"sort: urgency"</option>
-                                <option value="3">"sort: rating"</option>
                             </select>
                         </span>
                         </div>
@@ -1112,25 +1114,70 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
             on:mouseleave={move |_| shot_sig.set(None)}
         >{title}</a>
     };
-    let hits = p.hits;
-    let hit_at = p.hit_at;
-    let opened_at = p.opened_at;
-    let meta_text = move || {
-        if hits == 0 {
-            time_ago(opened_at)
+    // read/unread: a dot while nobody has finished it, a faint check once they
+    // have. Clicking flips it — the manual half of the same fact `z`/`:q` writes.
+    let read = p.read;
+    let read_set = Arc::clone(&cx.set_read);
+    let read_mark = {
+        let glyph = if read {
+            view! {
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                        d="M20 6 9 17l-5-5"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2.6"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                    />
+                </svg>
+            }
+            .into_any()
         } else {
-            format!("{} · {}× · {}", time_ago(opened_at), hits, time_ago(hit_at))
+            view! {
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="12" cy="12" r="4.6" fill="currentColor"/>
+                </svg>
+            }
+            .into_any()
+        };
+        view! {
+            <button
+                class="rd"
+                class=("done", read)
+                title=if read { "read — click to mark unread" } else { "unread — click to mark read" }
+                on:click=move |e: leptos::ev::MouseEvent| {
+                    e.stop_propagation();
+                    read_set(page_id, !read);
+                }
+            >{glyph}</button>
+        }
+    };
+    // the meta line counts THIS page's opens (the state blob), not the address's
+    // browser-history visits — the two used to share a glyph and disagree
+    let opens = p.opens;
+    let opened_at = if p.last_open != 0 { p.last_open } else { p.opened_at };
+    let done_at = p.done_at;
+    let meta_text = move || {
+        let when = if read && done_at != 0 {
+            format!("read {}", time_ago(done_at))
+        } else {
+            format!("opened {}", time_ago(opened_at))
+        };
+        if opens > 1 {
+            format!("{opens}× · {when}")
+        } else {
+            when
         }
     };
     let meta = view! {
-        <span class="meta" title="opened · times you activated it · last time">{meta_text}</span>
+        <span class="meta" title="opens · when it was last opened (or finished)">{meta_text}</span>
     };
 
     // row-2: the page's three numbers + one capsule per plain tag + ＋
     let by_id_row = cx.by_id;
-    let rank_set = Arc::clone(&cx.set_rank);
-    // the three numbers as one icon each: ★ importance, 🚨 urgency, ♥ the
-    // reader's rating. The score rides the icon as a small badge, and the
+    // the two numbers as one mark each: a star for importance, a flag for
+    // urgency. The score rides the mark, and the
     // ladder you pick from appears on hover — five copies of the same glyph,
     // so "how much" reads as "how many of these" instead of abstract dots.
     let ranks = {
@@ -1139,7 +1186,6 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
         for (axis, class, label, cur) in [
             ("importance", "imp", "importance", p.importance),
             ("urgency", "urg", "urgency", p.urgency),
-            ("rating", "rate", "your rating", p.rating),
         ] {
             let has = {
                 let c = cur;
@@ -1335,7 +1381,7 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
                     }}>
                 // the page's tags live on the link's own line: a page is one
                 // line (its `＋` under the title read as a second page)
-                <div class="row1">{twbtn}{state}{link}{meta}{ranks}{row2}</div>
+                <div class="row1">{twbtn}{read_mark}{state}{link}{meta}{ranks}{row2}</div>
             </div>
             <div class="kids">
                 <For
@@ -1344,7 +1390,15 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
                     // patches a row in place (same Arc, same pointer), so a
                     // pointer-only key left the printed count frozen at the
                     // value the node was built with.
-                    key=|n| (Arc::as_ptr(&n.p) as usize, n.p.hits, n.p.hit_at)
+                    key=|n| {
+                        (
+                            Arc::as_ptr(&n.p) as usize,
+                            n.p.read,
+                            n.p.opens,
+                            n.p.importance,
+                            n.p.urgency,
+                        )
+                    }
                     children={
                         let cx = cx.clone();
                         move |k: Node| page_node(k, cx.clone())

@@ -121,9 +121,13 @@ async function handle(msg, tabId) {
       return post("/hop_page", { tabId, url: msg.url, step: msg.step });
     }
     case "close": {
-      // `:q` — the sender's own tab, no URL matching. tabs.remove needs no
+      // `:q` / `z` — the sender's own tab, no URL matching. tabs.remove needs no
       // permission; on an --app window (one tab) it closes the window.
+      // A key that closes a page is the reader saying "done with this": the one
+      // close that means read. A window the WM closes never comes through here,
+      // so the daemon's watcher (which sees every disappearance) never marks it.
       if (tabId == null) return { ok: false, err: "no tab to close" };
+      await post("/mark_done", { url: msg.url });
       await chrome.tabs.remove(tabId);
       return { ok: true };
     }

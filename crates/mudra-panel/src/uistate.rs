@@ -97,10 +97,12 @@ impl UiState {
 
     /// `(sort code, importance ≥, urgency ≥, rating ≥)`. A short or absent
     /// record is all defaults: the tree is newest-first with no threshold.
-    pub fn tree_state(&self) -> (u8, u8, u8, u8) {
+    /// the sort code and the two "at least n" thresholds (importance, urgency);
+    /// the reader's rating used to be a third and is gone with the axis
+    pub fn tree_state(&self) -> (u8, u8, u8) {
         match self.get(K_TREE) {
-            Some(b) if b.len() >= 4 => (b[0], b[1], b[2], b[3]),
-            _ => (0, 0, 0, 0),
+            Some(b) if b.len() >= 3 => (b[0], b[1], b[2]),
+            _ => (0, 0, 0),
         }
     }
 
@@ -124,8 +126,8 @@ impl UiState {
         self.put(K_FILTERS, v);
     }
 
-    pub fn save_tree_state(&self, sort: u8, thr: (u8, u8, u8)) {
-        self.put(K_TREE, vec![sort, thr.0, thr.1, thr.2]);
+    pub fn save_tree_state(&self, sort: u8, thr: (u8, u8)) {
+        self.put(K_TREE, vec![sort, thr.0, thr.1]);
     }
 
     pub fn save_collapsed(&self, ids: &[u64]) {
@@ -295,9 +297,9 @@ mod tests {
     #[test]
     fn tree_state_is_all_defaults_without_a_store() {
         let ui = UiState::open();
-        assert_eq!(ui.tree_state(), (0, 0, 0, 0));
-        ui.save_tree_state(3, (1, 5, 2));
-        assert_eq!(ui.tree_state(), (0, 0, 0, 0), "writes dropped: defaults hold");
+        assert_eq!(ui.tree_state(), (0, 0, 0));
+        ui.save_tree_state(2, (1, 5));
+        assert_eq!(ui.tree_state(), (0, 0, 0), "writes dropped: defaults hold");
     }
 
     #[test]

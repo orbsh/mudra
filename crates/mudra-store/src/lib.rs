@@ -989,35 +989,110 @@ pub struct AdRule {
     pub updated_at: u64,
 }
 
-// ================= Rank (ns 11) =================
+// ================= PageState (ns 12) =================
 
-/// A page's own three numbers, keyed by page id. They are NOT tags: importance,
-/// urgency and the reader's rating are a property of the page (1..=5, 0 =
-/// unset), so they live beside the row instead of being expressed as ☆ tags
-/// that had to be looked up, ranked and reassigned on every change.
+/// Everything about a page that is neither structure (ns 2) nor a tag: the two
+/// decisions, when it was finished, and every time it was opened.
+///
+/// Keyed by page id, and stored as ONE bytes field. That is not laziness: okm
+/// compares a collection's declared field count against the stored one at open,
+/// so a fourth column added next month would make every existing store refuse to
+/// open (`SchemaMismatch`). One column keeps the schema still while the layout
+/// inside it evolves, and the layout carries its own version byte so a reader
+/// that meets an unknown one says so instead of guessing.
 #[derive(KeyEncode, Clone, PartialEq, Eq, Debug, Default)]
-pub struct RankKey {
+pub struct PageStateKey {
     pub page: u64,
 }
 
 #[derive(DocumentEncode, Clone, PartialEq, Eq, Debug, Default)]
-#[ok_ref(RankKey)]
-#[ok_ns(11)]
-pub struct Rank {
+#[ok_ref(PageStateKey)]
+#[ok_ns(12)]
+pub struct PageState {
     /// mirrors the key, so a row is readable without decoding its key twice
     pub page: u64,
-    pub importance: u8,
-    pub urgency: u8,
-    pub rating: u8,
+    /// the versioned layout, see [`PageStateBlob`]
+    pub blob: Bytes,
 }
 
-/// Which of the three numbers a write means. The daemon's `/set_rank` names it
-/// as a string; the store only ever sees this.
+/// The bytes under [`PageState::blob`].
+///
+/// ```text
+/// { ver u8 }{ flags u8 }{ done u64 }{ times... }
+///   ver    = 1 (a reader refuses what it does not know)
+///   flags  = importance << 4 | urgency   (both 0..=5, so a nibble each)
+///   done   = millis, 0 = not finished
+///   times  = Times<Millis>: eight bytes an instant, no head of its own
+/// ```
+///
+/// `done` is written only by a deliberate act — `z`/`:q` inside the page, or the
+/// console's ⨯ — never by the watcher noticing a window disappear. A window the
+/// WM closed or a process that died leaves the row unread; the log says "closed",
+/// the reader never said "I am done with this".
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct PageStateBlob {
+    pub importance: u8,
+    pub urgency: u8,
+    /// when the reader finished it, millis; 0 = unread
+    pub done: u64,
+    /// every time this page was opened, oldest first
+    pub opens: okm_core::okm_value::Times<okm_core::okm_value::Millis>,
+}
+
+impl PageStateBlob {
+    pub const VERSION: u8 = 1;
+    /// ver + flags + done; the instants follow.
+    pub const HEAD: usize = 10;
+
+    pub fn read(&self) -> bool {
+        self.done != 0
+    }
+
+    /// Opening a page: append the instant, and keep the order (a clock that went
+    /// backwards loses the record rather than corrupting the series).
+    pub fn note_open(&mut self, ts: u64) {
+        if self.opens.is_empty() {
+            self.opens.push(ts);
+        } else if !self.opens.push(ts) {
+            // the clock stepped back; the series stays sorted
+        }
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(Self::HEAD + self.opens.count() * 8);
+        out.push(Self::VERSION);
+        out.push((self.importance.min(5) << 4) | self.urgency.min(5));
+        out.extend_from_slice(&self.done.to_be_bytes());
+        out.extend_from_slice(&self.opens.encode());
+        out
+    }
+
+    /// `None` for bytes this build cannot read: a short head, an unknown version,
+    /// a torn instant or an out-of-order series. The caller treats that as "no
+    /// state" — the same answer an absent row gives.
+    pub fn decode(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() < Self::HEAD || bytes[0] != Self::VERSION {
+            return None;
+        }
+        let flags = bytes[1];
+        let done = u64::from_be_bytes(bytes[2..Self::HEAD].try_into().ok()?);
+        Some(Self {
+            importance: flags >> 4,
+            urgency: flags & 0x0f,
+            done,
+            opens: okm_core::okm_value::Times::decode(&bytes[Self::HEAD..])?,
+        })
+    }
+}
+
+/// Which of the two numbers a write means. The daemon's `/set_rank` names it as a
+/// string; the store only ever sees this. The reader's rating used to be a third
+/// one and is gone: attention (how often a page is opened, whether it is ever
+/// finished) is measured, not asked for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum RankAxis {
     Importance,
     Urgency,
-    Rating,
 }
 
 impl RankAxis {
@@ -1025,7 +1100,6 @@ impl RankAxis {
         match s {
             "importance" => Some(Self::Importance),
             "urgency" => Some(Self::Urgency),
-            "rating" => Some(Self::Rating),
             _ => None,
         }
     }
@@ -1207,7 +1281,7 @@ pub struct MudraStore {
     pub events: Collection<FjallStore, EventKey, Event>,
     pub hooks: Collection<FjallStore, HookKey, Hook>,
     pub ad_rules: Collection<FjallStore, AdRuleKey, AdRule>,
-    pub ranks: Collection<FjallStore, RankKey, Rank>,
+    pub states: Collection<FjallStore, PageStateKey, PageState>,
     db: FjallStore,
     /// Ids the writes since the last drain touched — the daemon shapes its
     /// delta from this (ADR-console-delta-push). The store never learns the
@@ -1240,7 +1314,7 @@ impl MudraStore {
             events: Collection::open(store.clone())?,
             hooks: Collection::open(store.clone())?,
             ad_rules: Collection::open(store.clone())?,
-            ranks: Collection::open(store.clone())?,
+            states: Collection::open(store.clone())?,
             db: store,
             touched: Touched::default(),
             history_index: std::cell::RefCell::new(HistoryIndex::default()),
@@ -1374,44 +1448,101 @@ impl MudraStore {
         Ok(rows)
     }
 
-    /// Write one of a page's three numbers (1..=5, 0 clears it). The page row
-    /// carries them, so the write touches the page: the panel's delta must
-    /// re-send that row.
-    pub fn set_page_rank(&mut self, page: u64, axis: RankAxis, value: u8) -> StoreResult<u64> {
-        let value = value.min(5);
-        let k = RankKey { page };
-        let mut r = self.ranks.get_row(&k)?.unwrap_or(Rank {
-            page,
-            ..Default::default()
-        });
-        match axis {
-            RankAxis::Importance => r.importance = value,
-            RankAxis::Urgency => r.urgency = value,
-            RankAxis::Rating => r.rating = value,
-        }
-        self.ranks.put(&k, &r)?;
-        self.touch_page(page);
-        self.bump_epoch()
-    }
-
-    /// One page's numbers `(importance, urgency, rating)`, zero when unset.
-    pub fn rank_of(&self, page: u64) -> StoreResult<(u8, u8, u8)> {
+    /// One page's state, or the default (unranked, unread, never opened) when it
+    /// has no row yet — a page nobody has decided anything about is not an error.
+    pub fn page_state(&self, page: u64) -> StoreResult<PageStateBlob> {
         Ok(self
-            .ranks
-            .get_row(&RankKey { page })?
-            .map(|r| (r.importance, r.urgency, r.rating))
-            .unwrap_or((0, 0, 0)))
+            .states
+            .get_row(&PageStateKey { page })?
+            .and_then(|row| PageStateBlob::decode(&row.blob.0))
+            .unwrap_or_default())
     }
 
-    /// Every page's numbers, keyed by page id — one pass for a whole list.
-    pub fn ranks(&self) -> StoreResult<std::collections::HashMap<u64, (u8, u8, u8)>> {
+    /// Every page's state, keyed by page id — one pass for a whole list.
+    pub fn page_states(&self) -> StoreResult<std::collections::HashMap<u64, PageStateBlob>> {
         let mut out = std::collections::HashMap::new();
-        for k in all_keys(&self.ranks)? {
-            if let Some(r) = self.ranks.get_row(&k)? {
-                out.insert(k.page, (r.importance, r.urgency, r.rating));
+        for k in all_keys(&self.states)? {
+            if let Some(row) = self.states.get_row(&k)?
+                && let Some(blob) = PageStateBlob::decode(&row.blob.0)
+            {
+                out.insert(k.page, blob);
             }
         }
         Ok(out)
+    }
+
+    fn put_state(&mut self, page: u64, blob: &PageStateBlob) -> StoreResult<()> {
+        self.states.put(
+            &PageStateKey { page },
+            &PageState {
+                page,
+                blob: Bytes(blob.encode()),
+            },
+        )?;
+        self.touch_page(page);
+        Ok(())
+    }
+
+    /// Write one of the page's two numbers (1..=5, 0 clears).
+    pub fn set_page_rank(&mut self, page: u64, axis: RankAxis, value: u8) -> StoreResult<u64> {
+        let value = value.min(5);
+        let mut blob = self.page_state(page)?;
+        match axis {
+            RankAxis::Importance => blob.importance = value,
+            RankAxis::Urgency => blob.urgency = value,
+        }
+        self.put_state(page, &blob)?;
+        self.bump_epoch()
+    }
+
+    /// The page was finished: `done` is the moment, and a second call keeps the
+    /// first answer (finishing twice is not two facts).
+    pub fn mark_done(&mut self, page: u64, ts: u64) -> StoreResult<u64> {
+        let mut blob = self.page_state(page)?;
+        if blob.done != 0 {
+            // already finished: finishing twice is not two facts, and it must
+            // not look like a change to anyone watching the epoch (a double ⨯
+            // click stays silent)
+            return self.epoch();
+        }
+        blob.done = ts.max(1);
+        self.put_state(page, &blob)?;
+        self.bump_epoch()
+    }
+
+    /// Back to unread — the manual toggle. The open log stays: "I finished it
+    /// once" and "it is unread now" are both true.
+    pub fn mark_unread(&mut self, page: u64) -> StoreResult<u64> {
+        let mut blob = self.page_state(page)?;
+        if blob.done == 0 {
+            return self.epoch();
+        }
+        blob.done = 0;
+        self.put_state(page, &blob)?;
+        self.bump_epoch()
+    }
+
+    /// The open page at `url`, if there is one — the extension's close path
+    /// names the page by address (it has a chrome tab id, not a CDP target).
+    pub fn open_page_by_url(&self, url: &str) -> StoreResult<Option<PageKey>> {
+        for k in all_keys(&self.pages)? {
+            if let Some(p) = self.pages.get_row(&k)?
+                && p.deleted_at == 0
+                && p.closed_at == 0
+                && p.url == url
+            {
+                return Ok(Some(k));
+            }
+        }
+        Ok(None)
+    }
+
+    /// A page was opened (a new window, or a closed one revived): append the
+    /// instant. Not called for focus changes — those are not opens.
+    pub fn note_open(&mut self, page: u64, ts: u64) -> StoreResult<()> {
+        let mut blob = self.page_state(page)?;
+        blob.note_open(ts);
+        self.put_state(page, &blob)
     }
 
     /// Rows addressed by bare tag name (the `/tags` API semantics). The row

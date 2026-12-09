@@ -262,7 +262,9 @@
     // closing it (and with it the only view of the other windows) is a window
     // action — the WM's close button, not a key that a mistyped command can fire.
     if (isConsolePage()) return flashBar("the console closes with its window");
-    const r = await send({ type: "close" });
+    // the address travels with the verb: mudrad's /mark_done resolves the page
+    // by url (the tab id Chrome knows is not a CDP target id)
+    const r = await send({ type: "close", url: location.href });
     if (r.ok === false) return flashBar(r.err || "close failed");
     // Nothing to confirm: the page (and this bar) is on its way out.
   }

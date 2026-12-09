@@ -104,6 +104,8 @@ impl<'a, R: Runtime> Controller<'a, R> {
             "/conf" => self.conf(body),
             "/dev" => self.dev(body),
             "/set_rank" => self.set_rank(body),
+            "/set_read" => self.set_read(body),
+            "/mark_done" => self.mark_done(body),
             "/tag_rename" => self.tag_rename(body),
             "/tag_delete" => self.tag_delete(body),
             "/tag_move" => self.tag_move(body),
@@ -1087,17 +1089,12 @@ impl<'a, R: Runtime> Controller<'a, R> {
             by_inst.entry(p.instance_id).or_default().push((k, p));
         }
         let tags = self.store.tags_of_all_pages().map_err(serr)?;
-        // activations are recorded per url (the same table the address bar
-        // ranks by), so one pass answers every row instead of a probe per row
-        let visits: std::collections::HashMap<String, (u32, u64)> = self
-            .store
-            .history_all()
-            .map_err(serr)?
-            .into_iter()
-            .map(|h| (h.url, (h.visits.min(u32::MAX as u64) as u32, h.last_at)))
-            .collect();
-        // the three page numbers ride one scan, like the history counts
-        let ranks = self.store.ranks().map_err(serr)?;
+        // one page state per row rides one scan: opens, the last open, the
+        // numbers and the finish all come from the same blob. The history log's
+        // per-url visit count used to ride here too; it measures the ADDRESS, not
+        // this page, and two counters that disagree under one label is worse
+        // than one
+        let states = self.store.page_states().map_err(serr)?;
         let mut out = Vec::new();
         for (ik, inst) in insts {
             let mut pages = by_inst.remove(&ik.id).unwrap_or_default();
@@ -1110,9 +1107,8 @@ impl<'a, R: Runtime> Controller<'a, R> {
                     continue;
                 }
                 let tag_ids = tags.get(&pk.id).cloned().unwrap_or_default();
-                let hits = visits.get(&p.url).copied().unwrap_or((0, 0));
-                let rank = ranks.get(&pk.id).copied().unwrap_or((0, 0, 0));
-                out.push(page_row(pk, &p, &inst, tag_ids, hits, rank));
+                let state = states.get(&pk.id).cloned().unwrap_or_default();
+                out.push(page_row(pk, &p, &inst, tag_ids, &state));
             }
         }
         Ok(json!({"pages": out}))
@@ -1169,7 +1165,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
     }
 
     /// POST /set_rank {page_id, axis, value} — a page's own numbers.
-    /// `axis` is `importance` / `urgency` / `rating`, `value` 1..=5 (0 clears).
+    /// `axis` is `importance` / `urgency`, `value` 1..=5 (0 clears).
     /// These are fields of the page, not tags: nothing here touches the tag
     /// graph, so no other page's row and no tag can move because of it.
     pub fn set_rank(&mut self, body: &Value) -> Result<Value, String> {
@@ -1181,11 +1177,55 @@ impl<'a, R: Runtime> Controller<'a, R> {
             .get("axis")
             .and_then(Value::as_str)
             .and_then(mudra_store::RankAxis::parse)
-            .ok_or("axis must be importance, urgency or rating")?;
+            .ok_or("axis must be importance or urgency")?;
         let value = body.get("value").and_then(Value::as_u64).unwrap_or(0) as u8;
         let epoch = self.store.set_page_rank(page_id, axis, value).map_err(serr)?;
         self.rt.notify(epoch);
         Ok(json!({"page_id": page_id, "value": value.min(5)}))
+    }
+
+    /// POST /set_read {page_id, read} — the console's read/unread toggle.
+    /// `done` is a deliberate act's timestamp; clearing it leaves the open log
+    /// alone ("I finished it once" and "it is unread now" are both true).
+    pub fn set_read(&mut self, body: &Value) -> Result<Value, String> {
+        let page_id = body
+            .get("page_id")
+            .and_then(Value::as_u64)
+            .ok_or("page_id required")?;
+        let read = body.get("read").and_then(Value::as_bool).unwrap_or(true);
+        let epoch = if read {
+            self.store
+                .mark_done(page_id, crate::watch::now_ms())
+                .map_err(serr)?
+        } else {
+            self.store.mark_unread(page_id).map_err(serr)?
+        };
+        self.rt.notify(epoch);
+        Ok(json!({"page_id": page_id, "read": read}))
+    }
+
+    /// POST /mark_done {page_id | url} — the page finished itself: `z`/`:q` sends
+    /// this before the tab goes away. This is the ONLY path that reads a window
+    /// closing as "read"; a WM close or a dead process leaves the row unread,
+    /// because `closed_at` says the window went, not that the reader was done.
+    pub fn mark_done(&mut self, body: &Value) -> Result<Value, String> {
+        let ts = crate::watch::now_ms();
+        let pk = match body.get("page_id").and_then(Value::as_u64) {
+            Some(id) => mudra_store::PageKey { id },
+            None => {
+                let url = body
+                    .get("url")
+                    .and_then(Value::as_str)
+                    .ok_or("page_id or url required")?;
+                self.store
+                    .open_page_by_url(url)
+                    .map_err(serr)?
+                    .ok_or_else(|| format!("no open page at {url}"))?
+            }
+        };
+        let epoch = self.store.mark_done(pk.id, ts).map_err(serr)?;
+        self.rt.notify(epoch);
+        Ok(json!({"page_id": pk.id, "done_at": ts}))
     }
 
     /// POST /tag_rename {tag_id, name} — the tag surface's in-place rename.
@@ -1455,6 +1495,10 @@ impl<'a, R: Runtime> Controller<'a, R> {
     /// POST /close {page_id} — set closed_at AND close the target
     /// (ops.close_page port). The row survives; the watcher's destroyed
     /// event re-marks idempotently (the closed_at==0 guard).
+    ///
+    /// A click on ⨯ is a deliberate act like `z`/`:q`, so it also finishes the
+    /// page. The watcher's own close path does not: it cannot tell "the reader
+    /// finished this" from "the window went away".
     pub fn close_by_id(&mut self, body: &Value) -> Result<Value, String> {
         let page_id = body.get("page_id").and_then(Value::as_u64).unwrap_or(0);
         let pk = mudra_store::PageKey { id: page_id };
@@ -1463,11 +1507,13 @@ impl<'a, R: Runtime> Controller<'a, R> {
         if self.store.pages.get_row(&pk).map_err(serr)?.is_none() {
             return Err(format!("page {page_id} not found"));
         }
+        let now = crate::watch::now_ms();
+        self.store.mark_done(page_id, now).map_err(serr)?;
         // port order: closed_at first (Python UPDATEs, then closes the
         // target) — a live port/target is best effort like Python's guard
         if let Some((target_id, _epoch)) = self
             .store
-            .close_page(&pk, crate::watch::now_ms())
+            .close_page(&pk, now)
             .map_err(serr)?
         {
             let live = match self.store.pages.get_row(&pk).map_err(serr)? {
@@ -2324,8 +2370,7 @@ pub(crate) fn page_row(
     p: &mudra_store::Page,
     inst: &mudra_store::Instance,
     tag_ids: Vec<u32>,
-    hits: (u32, u64),
-    rank: (u8, u8, u8),
+    state: &mudra_store::PageStateBlob,
 ) -> Value {
     json!({
         "id": pk.id,
@@ -2336,11 +2381,14 @@ pub(crate) fn page_row(
         "target_id": p.target_id,
         "parent_id": p.parent_id,
         "opened_at": p.opened_at,
-        "hits": hits.0,
-        "hit_at": hits.1,
-        "importance": rank.0,
-        "urgency": rank.1,
-        "rating": rank.2,
+        "importance": state.importance,
+        "urgency": state.urgency,
+        // read/unread and the evidence behind it: how many times this page was
+        // opened, and when it was last opened (the same scan answers both)
+        "read": state.read(),
+        "done_at": state.done,
+        "opens": state.opens.count(),
+        "last_open": state.opens.last().unwrap_or(0),
         "closed": p.closed_at != 0,
         "port": inst.port,
         "ctx": inst.profile,
@@ -2374,8 +2422,7 @@ pub(crate) fn row_for_page(
         &p,
         &inst,
         tags.get(&id).cloned().unwrap_or_default(),
-        store.history_hits(&p.url).map_err(serr)?,
-        store.rank_of(id).map_err(serr)?,
+        &store.page_state(id).map_err(serr)?,
     )))
 }
 

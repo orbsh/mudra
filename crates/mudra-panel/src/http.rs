@@ -109,20 +109,24 @@ pub struct PageInfo {
     pub parent_id: u64,
     #[serde(default)]
     pub opened_at: u64,
-    /// Activations recorded for this row's url: the counter and the last one
-    /// (the panel cannot follow the browser, so the press is what it knows).
-    #[serde(default)]
-    pub hits: u32,
-    #[serde(default)]
-    pub hit_at: u64,
     /// The page's own numbers (1..=5, 0 = unset). Fields, not tags: no ☆
     /// ladder to look up, and setting one moves nothing in the tag graph.
     #[serde(default)]
     pub importance: u8,
     #[serde(default)]
     pub urgency: u8,
+    /// Finished by a deliberate act (`z`/`:q`, the console's ⨯) — not by a
+    /// window disappearing. `done_at` rides along so the row can show when.
     #[serde(default)]
-    pub rating: u8,
+    pub read: bool,
+    #[serde(default)]
+    pub done_at: u64,
+    /// How often this page was opened, and the last time: attention measured
+    /// instead of asked for.
+    #[serde(default)]
+    pub opens: u32,
+    #[serde(default)]
+    pub last_open: u64,
     #[serde(default)]
     pub closed: bool,
     /// the instance's profile — the panel shows every context at once, so

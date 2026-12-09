@@ -824,7 +824,8 @@ fn focus_page_acts_on_both_planes() {
             Call::Notify(2)
         ]
     );
-    // and the row the panel draws carries the count and its time
+    // the row does not carry the address's visit count any more (the page's own
+    // open log replaced it), and focusing is not opening: the count stays 1
     let rows = h.verb("/ctx_pages", json!({"ctx": "work"})).unwrap();
     let row = rows["pages"]
         .as_array()
@@ -833,8 +834,9 @@ fn focus_page_acts_on_both_planes() {
         .find(|p| p["id"] == pk.id)
         .cloned()
         .unwrap();
-    assert_eq!(row["hits"], 1);
-    assert_eq!(row["hit_at"].as_u64().unwrap(), at);
+    assert!(row.get("hits").is_none(), "the address's counter is not the page's");
+    assert_eq!(row["opens"], 1, "one open; a focus click is not one");
+    assert_eq!(row["last_open"].as_u64().unwrap() > 0, true);
     // closed page -> not found
     h.store.close_target(k.id, "T1", 2000).unwrap();
     assert!(h.verb("/focus_page", json!({"page_id": pk.id})).is_err());
@@ -2447,9 +2449,10 @@ fn set_rank_writes_page_fields_and_leaves_tags_alone() {
     seeded(&mut h);
     h.verb("/set_rank", json!({"page_id": 1, "axis": "importance", "value": 4}))
         .unwrap();
-    h.verb("/set_rank", json!({"page_id": 1, "axis": "rating", "value": 2}))
+    h.verb("/set_rank", json!({"page_id": 1, "axis": "urgency", "value": 2}))
         .unwrap();
-    assert_eq!(h.store.rank_of(1).unwrap(), (4, 0, 2));
+    let st = h.store.page_state(1).unwrap();
+    assert_eq!((st.importance, st.urgency), (4, 2));
 
     // the page row carries the numbers, and the tag set did not move
     let rows = h.verb("/ctx_pages", json!({"ctx": "work"})).unwrap();
@@ -2461,21 +2464,78 @@ fn set_rank_writes_page_fields_and_leaves_tags_alone() {
         .cloned()
         .expect("page 1 is live in the harness");
     assert_eq!(row["importance"], 4);
-    assert_eq!(row["urgency"], 0);
-    assert_eq!(row["rating"], 2);
+    assert_eq!(row["urgency"], 2);
     assert!(
         row["tag_ids"].as_array().unwrap().is_empty(),
         "a rank is not a tag"
     );
 
-    // out of range clamps, 0 clears, an unknown axis is refused
+    // out of range clamps, 0 clears, an unknown axis (including the withdrawn
+    // rating) is refused
     h.verb("/set_rank", json!({"page_id": 1, "axis": "urgency", "value": 9}))
         .unwrap();
-    assert_eq!(h.store.rank_of(1).unwrap(), (4, 5, 2));
+    assert_eq!(h.store.page_state(1).unwrap().urgency, 5);
     h.verb("/set_rank", json!({"page_id": 1, "axis": "urgency", "value": 0}))
         .unwrap();
-    assert_eq!(h.store.rank_of(1).unwrap(), (4, 0, 2));
+    assert_eq!(h.store.page_state(1).unwrap().urgency, 0);
     assert!(h
         .verb("/set_rank", json!({"page_id": 1, "axis": "mood", "value": 3}))
         .is_err());
+    assert!(
+        h.verb("/set_rank", json!({"page_id": 1, "axis": "rating", "value": 3}))
+            .is_err(),
+        "the reader's rating is gone: attention is measured, not rated"
+    );
+}
+
+#[test]
+fn read_state_is_a_deliberate_act_and_the_open_log_counts_opens() {
+    let mut h = Harness::new();
+    seeded(&mut h);
+    // the harness opened page 1 once; a finish and a reopen follow
+    let after_open = h.store.page_state(1).unwrap();
+    assert!(!after_open.read(), "opening is not finishing");
+    assert_eq!(after_open.opens.count(), 1, "one window, one instant");
+
+    h.verb("/set_read", json!({"page_id": 1, "read": true})).unwrap();
+    let done = h.store.page_state(1).unwrap();
+    assert!(done.read());
+    assert!(done.done != 0);
+
+    // reopening appends to the log and leaves `done` alone: "I finished it once"
+    // and "I opened it again" are both true
+    h.store.note_open(1, done.done + 5).unwrap();
+    let twice = h.store.page_state(1).unwrap();
+    assert_eq!(twice.opens.count(), 2);
+    assert_eq!(twice.opens.last(), Some(done.done + 5));
+    assert_eq!(twice.done, done.done, "the finish survives a reopen");
+
+    // the toggle goes back
+    h.verb("/set_read", json!({"page_id": 1, "read": false})).unwrap();
+    let unread = h.store.page_state(1).unwrap();
+    assert!(!unread.read());
+    assert_eq!(unread.opens.count(), 2, "clearing read keeps the log");
+
+    // the wire row carries all of it
+    let rows = h.verb("/ctx_pages", json!({"ctx": "work"})).unwrap();
+    let row = rows["pages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == 1)
+        .cloned()
+        .expect("page 1 is live");
+    assert_eq!(row["read"], false);
+    assert_eq!(row["opens"], 2);
+    assert_eq!(row["last_open"], done.done + 5);
+}
+
+#[test]
+fn a_backwards_clock_does_not_write_an_out_of_order_instant() {
+    let mut h = Harness::new();
+    seeded(&mut h);
+    let first = h.store.page_state(1).unwrap().opens.last().unwrap();
+    h.store.note_open(1, first.saturating_sub(1_000)).unwrap();
+    let st = h.store.page_state(1).unwrap();
+    assert_eq!(st.opens.count(), 1, "the older instant was refused");
 }

@@ -74,6 +74,7 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 .rankctl .thr:hover { color: var(--fg); border-color: var(--sel); }
 .rankctl .thr.on { color: var(--sel); border-color: var(--sel); background: var(--panel); }
 .rankctl .thr b { font-weight: 600; }
+.rankctl .thr svg { width: 11px; height: 11px; display: block; }
 .rankctl .sortsel {
   height: var(--cap-h); font-size: 11px; color: var(--fg); background: var(--chip);
   border: 1px solid var(--line); border-radius: 5px; padding: 0 2px; cursor: pointer;
@@ -146,7 +147,19 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 .rank { display: inline-flex; align-items: center; height: var(--cap-h); gap: 1px;
         background: var(--chip); border: 1px solid var(--line); border-radius: 12px; padding: 0 6px; flex: 0 0 auto; }
 
-/* ---- the page's own numbers: one icon each, the score on it ---- */
+/* ---- read / unread: a dot nobody has finished, a faint check once they have ---- */
+/* Unread is the state that asks for something, so it is the one with ink; read
+   recedes. Clicking flips it — the manual half of the fact `z`/`:q` writes. */
+.rd {
+  flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
+  width: 13px; height: 13px; padding: 0; margin-right: 3px;
+  background: none; border: none; cursor: pointer; color: var(--sel);
+}
+.rd svg { width: 11px; height: 11px; display: block; }
+.rd.done { color: var(--line); }
+.rd:hover { color: var(--fg); }
+
+/* ---- the page's own numbers: one mark each, the score on it ---- */
 /* star importance, explosion urgency, heart the reader's rating (inline SVG,
    see `rank_svg`). The ladder appears on hover as five copies of the same
    mark, so a level reads as "how many of these" instead of a dot count. The

@@ -480,6 +480,7 @@ impl MudraStore {
                 row.opened_at = ts;
                 self.pages.put(&k, &row)?;
                 self.touch_page(k.id);
+                self.note_open(k.id, ts)?;
                 if observe {
                     self.emit_page_event(
                         "mudra:page_open",
@@ -535,6 +536,7 @@ impl MudraStore {
             row.opened_at = ts;
             self.pages.put(&k, &row)?;
             self.touch_page(k.id);
+            self.note_open(k.id, ts)?;
             if observe {
                 self.emit_page_event(
                     "mudra:page_open",
@@ -571,6 +573,7 @@ impl MudraStore {
             },
         )?;
         self.touch_page(k.id);
+        self.note_open(k.id, ts)?;
         if observe {
             self.emit_page_event(
                 "mudra:page_open",
