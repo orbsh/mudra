@@ -836,7 +836,7 @@ fn focus_page_acts_on_both_planes() {
         .unwrap();
     assert!(row.get("hits").is_none(), "the address's counter is not the page's");
     assert_eq!(row["opens"], 1, "one open; a focus click is not one");
-    assert_eq!(row["last_open"].as_u64().unwrap() > 0, true);
+    assert!(row["last_open"].as_u64().unwrap() > 0, "with its instant");
     // closed page -> not found
     h.store.close_target(k.id, "T1", 2000).unwrap();
     assert!(h.verb("/focus_page", json!({"page_id": pk.id})).is_err());
@@ -2525,9 +2525,17 @@ fn read_state_is_a_deliberate_act_and_the_open_log_counts_opens() {
         .find(|p| p["id"] == 1)
         .cloned()
         .expect("page 1 is live");
-    assert_eq!(row["read"], false);
+    assert!(!row["read"].as_bool().unwrap(), "the toggle went back");
     assert_eq!(row["opens"], 2);
     assert_eq!(row["last_open"], done.done + 5);
+    assert_eq!(
+        row["opens_at"].as_array().unwrap(),
+        &vec![
+            json!(after_open.opens.last().unwrap()),
+            json!(done.done + 5)
+        ],
+        "the panel gets the log itself, oldest first"
+    );
 }
 
 #[test]

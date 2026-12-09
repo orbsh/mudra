@@ -2388,6 +2388,7 @@ pub(crate) fn page_row(
         "read": state.read(),
         "done_at": state.done,
         "opens": state.opens.count(),
+        "opens_at": state.opens.to_millis(),
         "last_open": state.opens.last().unwrap_or(0),
         "closed": p.closed_at != 0,
         "port": inst.port,

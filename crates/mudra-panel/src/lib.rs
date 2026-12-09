@@ -1153,25 +1153,103 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
             >{glyph}</button>
         }
     };
-    // the meta line counts THIS page's opens (the state blob), not the address's
-    // browser-history visits — the two used to share a glyph and disagree
+    // the meta line: the count when it says something, and the time — which
+    // instant that time is (last open, or the finish) the row's own leading mark
+    // already says, so the line does not repeat it
     let opens = p.opens;
+    let opens_at = p.opens_at.clone();
     let opened_at = if p.last_open != 0 { p.last_open } else { p.opened_at };
     let done_at = p.done_at;
-    let meta_text = move || {
-        let when = if read && done_at != 0 {
-            format!("read {}", time_ago(done_at))
-        } else {
-            format!("opened {}", time_ago(opened_at))
-        };
-        if opens > 1 {
-            format!("{opens}× · {when}")
-        } else {
-            when
+    let finished = read && done_at != 0;
+    let multi = opens > 1;
+    // Hovering the meta opens the log itself: every instant the page came back,
+    // newest first, capped at a dozen (older ones are counted, not dropped in
+    // silence). The layer is fixed: the tree scrolls, and a child popover would
+    // be cut off at the fold. It takes no pointer, so it can never be "stuck
+    // open" behind the cursor.
+    let series = {
+        // one list, one order: finishing is an instant in the same log, not a
+        // heading above it
+        let mut events: Vec<(u64, bool)> = opens_at.iter().map(|t| (*t, false)).collect();
+        if finished {
+            events.push((done_at, true));
         }
+        events.sort_by_key(|(ts, _)| std::cmp::Reverse(*ts));
+        let total = events.len();
+        let shown = 12.min(total);
+        let mut lines: Vec<AnyView> = events
+            .into_iter()
+            .take(shown)
+            .map(|(ts, fin)| {
+                if fin {
+                    view! {
+                        <li class="fin">
+                            <svg class="mm" viewBox="0 0 16 16" aria-hidden="true">
+                                <circle cx="8" cy="8" r="3.6" fill="currentColor"/>
+                            </svg>
+                            {stamp(ts)}
+                        </li>
+                    }
+                    .into_any()
+                } else {
+                    view! { <li>{stamp(ts)}</li> }.into_any()
+                }
+            })
+            .collect();
+        if total > shown {
+            lines.push(
+                view! { <li class="more">{format!("+{} earlier", total - shown)}</li> }
+                    .into_any(),
+            );
+        }
+        if total == 0 {
+            lines.push(view! { <li class="more">"no opens recorded"</li> }.into_any());
+        }
+        lines
     };
+    let log_rows = series.len();
+    let (log_at, set_log_at) = signal(Option::<(f64, f64)>::None);
+    let open_log = move |e: leptos::ev::MouseEvent| {
+        use wasm_bindgen::JsCast;
+        let Some(target) = e.current_target() else { return };
+        let el: web_sys::Element = target.unchecked_into();
+        let r = el.get_bounding_client_rect();
+        // below the mark, unless that would run off the window — then above it
+        let tall = 18.0 * (log_rows as f64) + 14.0;
+        let below = r.bottom() + 4.0;
+        let top = if below + tall > window_height() {
+            (r.top() - tall - 4.0).max(4.0)
+        } else {
+            below
+        };
+        set_log_at.set(Some((r.left(), top)));
+    };
+    let close_log = move |_: leptos::ev::MouseEvent| set_log_at.set(None);
     let meta = view! {
-        <span class="meta" title="opens · when it was last opened (or finished)">{meta_text}</span>
+        <span
+            class="meta"
+            on:mouseenter=open_log
+            on:mouseleave=close_log
+        >
+            <Show when=move || multi fallback=|| ()>
+                <b>{format!("{opens}×")}</b>
+            </Show>
+            <i>{move || time_ago(if finished { done_at } else { opened_at })}</i>
+        </span>
+    };
+    // always in the DOM, shown by a style — a Show would have to build its child
+    // per call, and a view is not Clone
+    let log_layer = view! {
+        <span
+            class="times"
+            style:display=move || {
+                if log_at.get().is_some() { "block" } else { "none" }
+            }
+            style:left=move || format!("{:.0}px", log_at.get().map_or(0.0, |p| p.0))
+            style:top=move || format!("{:.0}px", log_at.get().map_or(0.0, |p| p.1))
+        >
+            <ol>{series}</ol>
+        </span>
     };
 
     // row-2: the page's three numbers + one capsule per plain tag + ＋
@@ -1381,7 +1459,7 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
                     }}>
                 // the page's tags live on the link's own line: a page is one
                 // line (its `＋` under the title read as a second page)
-                <div class="row1">{twbtn}{read_mark}{state}{link}{meta}{ranks}{row2}</div>
+                <div class="row1">{twbtn}{read_mark}{state}{link}{meta}{log_layer}{ranks}{row2}</div>
             </div>
             <div class="kids">
                 <For
@@ -1394,6 +1472,7 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
                         (
                             Arc::as_ptr(&n.p) as usize,
                             n.p.read,
+                            n.p.done_at,
                             n.p.opens,
                             n.p.importance,
                             n.p.urgency,
@@ -1493,6 +1572,27 @@ fn group_leaves(list: &Leaves) -> Vec<(String, Vec<(u32, String)>)> {
         }
     }
     out
+}
+
+/// the window's inner height, for a layer that must not fall off the bottom
+fn window_height() -> f64 {
+    web_sys::window()
+        .and_then(|w| w.inner_height().ok())
+        .and_then(|h| h.as_f64())
+        .unwrap_or(800.0)
+}
+
+/// "12-09 11:28" in the reader's own hours: the log is read by a person, and a
+/// UTC stamp would be a second clock to translate in the head
+fn stamp(millis: u64) -> String {
+    let d = js_sys::Date::new(&(millis as f64).into());
+    format!(
+        "{:02}-{:02} {:02}:{:02}",
+        d.get_month() + 1,
+        d.get_date(),
+        d.get_hours(),
+        d.get_minutes()
+    )
 }
 
 pub(crate) fn time_ago(millis: u64) -> String {

@@ -141,7 +141,31 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 /* tags stay on the link's line; more capsules than fit scroll sideways */
 .tags { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .tags::-webkit-scrollbar { display: none; }
-.meta { color: var(--muted); font-size: 11px; flex-shrink: 0; }
+/* ---- the meta line: a mark for what its time means, and the log behind it ---- */
+/* the count and the time; which instant that time is, the row's leading mark says */
+.meta {
+  color: var(--muted); font-size: 11px; flex-shrink: 0;
+  display: inline-flex; align-items: center; gap: 3px; cursor: default;
+}
+.meta b { font-weight: 500; color: var(--fg); opacity: 0.72; }
+.meta i { font-style: normal; }
+
+/* the whole log on hover: fixed, so the tree's scroll cannot cut it off, and
+   pointer-events:none, so it can never sit under the cursor and stay open */
+.times {
+  position: fixed; z-index: 40; display: none;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 7px;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.22);
+  padding: 5px 9px; pointer-events: none; color: var(--fg);
+}
+.times ol {
+  list-style: none; margin: 0; padding: 0; white-space: nowrap;
+  font-size: 11px; line-height: 1.55; font-variant-numeric: tabular-nums;
+}
+.times li { display: flex; align-items: center; gap: 4px; }
+.times li.more { color: var(--muted); }
+.times li.fin { color: var(--sel); }
+.times .mm { width: 9px; height: 9px; display: block; }
 
 /* ---- rank axis (emoji) ---- */
 .rank { display: inline-flex; align-items: center; height: var(--cap-h); gap: 1px;

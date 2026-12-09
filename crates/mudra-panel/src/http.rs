@@ -125,6 +125,10 @@ pub struct PageInfo {
     /// instead of asked for.
     #[serde(default)]
     pub opens: u32,
+    /// every instant it was opened, oldest first — the row shows the log itself
+    /// on hover, not only its length
+    #[serde(default)]
+    pub opens_at: Vec<u64>,
     #[serde(default)]
     pub last_open: u64,
     #[serde(default)]
