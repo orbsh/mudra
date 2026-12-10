@@ -220,7 +220,7 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 /* the row's capsules and its ＋ are one notch smaller than the filter bar's: they sit on a line of
    title text, and at `--cap-h` they were taller than the chip they imitate, with padding to match */
 .tags .capsule { height: 16px; font-size: 10.5px; border-radius: 10px; }
-.tags .capsule > * { padding: 0 5px; }
+.tags .capsule > * { padding: 0 2px; }
 .tags .b.add { width: 16px; height: 16px; font-size: 11px; }
 .tags::-webkit-scrollbar { display: none; }
 /* ---- the meta line: a mark for what its time means, and the log behind it ---- */
