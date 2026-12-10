@@ -1370,6 +1370,9 @@ pub fn App() -> impl IntoView {
                 maybe_grow();
                 mark_scroll(&ev, set_pos);
             }
+            // wheel bubbles from the tag canvas too, so one handler covers both
+            // scrollers; the read happens a frame later (see `mark_soon`)
+            on:wheel=move |ev: leptos::ev::WheelEvent| mark_soon(ev.target(), set_pos)
         >
             <Show when=move || view.get() == "pages" fallback=|| ()>
                 <For
@@ -2219,6 +2222,53 @@ pub(crate) fn mark_at(
 ) {
     let max = el.scroll_height() - el.client_height();
     set_pos.set((max > 0).then(|| ((el.scroll_top() as f64 / max as f64) * 100.0).round() as u32));
+}
+
+/// Re-read the position across the next few frames, walking up from the event's
+/// target to the box that is actually scrollable.
+///
+/// A wheel scroll is applied by the compositor *after* the frame's animation
+/// callback (measured: `scrollTop` still 0 at the wheel event and at the next
+/// rAF, 300 about 20 ms later), so a single read is a read of the position
+/// before the scroll. The sampler stops as soon as the number stops moving —
+/// which is also what makes it settle correctly under smooth scrolling.
+pub(crate) fn mark_soon(
+    target: Option<web_sys::EventTarget>,
+    set_pos: leptos::prelude::WriteSignal<Option<u32>>,
+) {
+    use wasm_bindgen::JsCast;
+    let mut el = target.and_then(|t| t.dyn_into::<web_sys::Element>().ok());
+    while let Some(e) = el {
+        if e.scroll_height() > e.client_height() + 1 {
+            sample(e, set_pos, 0, None);
+            return;
+        }
+        el = e.parent_element();
+    }
+}
+
+/// One frame of `mark_soon`: mark the position, then look again — a wheel scroll
+/// lands a frame or two after the event that asked for it.
+fn sample(
+    el: web_sys::Element,
+    set_pos: leptos::prelude::WriteSignal<Option<u32>>,
+    frame: u32,
+    prev: Option<i32>,
+) {
+    let now = el.scroll_top();
+    let moved = prev != Some(now);
+    if moved && frame > 0 {
+        mark_at(&el, set_pos);
+    }
+    // "not moving" only means settled once the scroll has had time to land: the
+    // first frames after a wheel still read the old position, so an early stop
+    // would freeze the mark at the value it had before the wheel.
+    if frame >= 6 || (!moved && frame >= 3) {
+        return;
+    }
+    leptos::leptos_dom::helpers::request_animation_frame(move || {
+        sample(el, set_pos, frame + 1, Some(now))
+    });
 }
 
 /// The same read, for a scroll event (the target is the scroller).
