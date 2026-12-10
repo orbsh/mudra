@@ -700,6 +700,9 @@ pub fn App() -> impl IntoView {
     // view, and drops back to one batch whenever the list is rebuilt (a new filter, a new sort, a
     // new query): scrolling to the end of a different list means the same thing as starting over.
     let (limit, set_limit) = signal(PAGE_BATCH);
+    // What makes a list a different list: the filters, the order, the thresholds
+    // and the query. Kept outside the effect so a PUSH is not mistaken for one.
+    let list_shape = RwSignal::new(None::<(std::sync::Arc<Vec<u32>>, SortKey, bool, u8, u8, String)>);
     {
         let (pages, filters, collapsed, qtext) = (pages, filters, collapsed, qtext);
         Effect::new(move || {
@@ -764,7 +767,16 @@ pub fn App() -> impl IntoView {
                     })
                     .collect()
             }
-            set_limit.set(PAGE_BATCH);
+            // The batch is a property of the LIST, not of the data. A new filter,
+            // sort, threshold or query is a different list and starts at one
+            // batch; a push that adds or edits a page must keep the reader's
+            // place — folding the list back to 30 rows emptied the scroller,
+            // which read as "clicking a row jumps to the top".
+            let shape = (fl.clone(), order, desc, ti, tu, text.clone());
+            if list_shape.with_untracked(|s| s.as_ref() != Some(&shape)) {
+                list_shape.set(Some(shape));
+                set_limit.set(PAGE_BATCH);
+            }
             set_tree.update(|t| *t = build(0, &list, &visible, &coll, order, desc));
         });
     }
@@ -1368,21 +1380,32 @@ pub fn App() -> impl IntoView {
             class="tree"
             node_ref=tree_ref
             style=move || format!("--rowpad: {}px", row_pad.get())
-            on:scroll=move |ev| {
+            on:scroll=move |_ev| {
                 maybe_grow();
             }
         >
             <Show when=move || view.get() == "pages" fallback=|| ()>
                 <For
                     each=move || flatten(&tree.get(), limit.get())
-                    // The key carries depth as well: a row that moved a level (re-parented, or a
-                    // filter un-hid its ancestor) is a different row, and its indent is its own.
+                    // The key is the row's DATA, not its allocation. A delta replaces the list
+                    // with fresh `Arc`s, so a pointer key made every row a new row: the whole
+                    // tree was torn down and rebuilt, which dropped the scroller's offset (it
+                    // read as "clicking a row jumps to the top") and re-created rows whose title
+                    // had not changed at all. Depth is in the key because a re-parented or newly
+                    // un-hidden row is a different row, and its indent is its own.
+                    //
+                    // Everything the row draws is here on purpose: a field missing from the key
+                    // is a change the reader would not see.
                     key=|(depth, n): &(usize, Node)| {
                         (
                             *depth,
-                            Arc::as_ptr(&n.p) as usize,
+                            n.p.id,
+                            // one String, because a tuple's traits stop at twelve
+                            format!("{}\u{1}{}", n.p.title, n.p.url),
+                            n.p.tag_ids.clone(),
                             n.p.read,
                             n.p.pinned,
+                            n.p.closed,
                             n.p.done_at,
                             n.p.pin_at,
                             n.p.opens,
