@@ -377,6 +377,20 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 .tnode .top { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 11px; padding: 0 2px; }
 .tnode .top:hover { color: var(--fg); }
 .tnode .del:hover { color: var(--red); }
-.tn-edit { width: 100%; font: inherit; border: 1px solid var(--sel); border-radius: 3px; padding: 0 3px; }
+/* The in-place editor IS a node's label: it wears the node's own surface (the
+   page background, the inherited 12px type) and only swaps the frame for the
+   selection colour until the caret leaves. A stock input brings its own white
+   plate, its own font metrics and the OS focus ring — inside a 24px box with a
+   themed border around it, that reads as another application's widget. */
+.tn-edit {
+  position: absolute; z-index: 5;
+  box-sizing: border-box;
+  appearance: none; -webkit-appearance: none;
+  font: inherit; font-size: 12px; line-height: 1;
+  color: var(--fg); background: var(--bg);
+  border: 1px solid var(--sel); border-radius: 5px;
+  padding: 0 6px; outline: none;
+}
+.tn-edit::selection { background: var(--sel); color: var(--on-sel); }
 .tagmap-err { color: var(--red); font-size: 12px; padding: 2px 8px; }
 .tagmap-empty { color: var(--muted); padding: 12px; }

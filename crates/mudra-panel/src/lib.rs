@@ -504,6 +504,45 @@ pub fn App() -> impl IntoView {
     let (view, set_view) = signal("pages".to_string());
     let (tick, set_tick) = signal(0u64);
 
+    // Alt+1..5 picks a surface, numbered in the order the rail shows them. The
+    // modifier keeps it out of the way of typing, and a field that has focus
+    // still owns its digits — a key that switches the view while someone types
+    // "2" is a trap, not a shortcut.
+    {
+        use wasm_bindgen::JsCast;
+        let views: [&'static str; 5] =
+            ["pages", tags::VIEW, hooks::VIEW, adblock::VIEW, events::VIEW];
+        let keys = Closure::<dyn Fn(web_sys::KeyboardEvent)>::new(
+            move |e: web_sys::KeyboardEvent| {
+                if !e.alt_key() || e.ctrl_key() || e.meta_key() {
+                    return;
+                }
+                let Some(t) = e.target().and_then(|t| t.dyn_into::<web_sys::HtmlElement>().ok())
+                else {
+                    return;
+                };
+                let tag = t.tag_name();
+                if tag == "INPUT" || tag == "TEXTAREA" || t.is_content_editable() {
+                    return;
+                }
+                let digit = e
+                    .key()
+                    .chars()
+                    .next()
+                    .and_then(|c| c.to_digit(10))
+                    .unwrap_or(0) as usize;
+                if let Some(name) = views.get(digit.wrapping_sub(1)).filter(|_| digit >= 1) {
+                    e.prevent_default();
+                    set_view.set((*name).to_string());
+                }
+            },
+        );
+        if let Some(win) = web_sys::window() {
+            let _ = win.add_event_listener_with_callback("keydown", keys.as_ref().unchecked_ref());
+        }
+        keys.forget(); // one page, one listener
+    }
+
     // ---- load path ----
     // /forest: shaped tree + contexts + current in one round trip; the
     // derived indexes (JS indexTagTree's byId/allLeaves/rankRoots
@@ -937,10 +976,10 @@ pub fn App() -> impl IntoView {
     let side = view! {
         <nav class="side">
             <ViewTab name="pages" label="pages" view=view set_view=set_view />
-            <ViewTab name=events::VIEW label="events" view=view set_view=set_view />
-            <ViewTab name=hooks::VIEW label="hooks" view=view set_view=set_view />
             <ViewTab name=tags::VIEW label="tags" view=view set_view=set_view />
+            <ViewTab name=hooks::VIEW label="hooks" view=view set_view=set_view />
             <ViewTab name=adblock::VIEW label="adblock" view=view set_view=set_view />
+            <ViewTab name=events::VIEW label="events" view=view set_view=set_view />
         </nav>
     };
 
@@ -1784,7 +1823,6 @@ fn page_node(nd: Node, cx: RowCtx, depth: usize) -> AnyView {
                         let page2 = page.clone();
                         let page3 = page.clone();
                         let ids = page.tag_ids.clone();
-                        let ids2 = page.tag_ids.clone();
                         let on_seg: tf::SegCb = {
                             let tag2 = tag.clone();
                             Arc::new(move |depth: usize, el: &HtmlElement| {
@@ -1800,49 +1838,10 @@ fn page_node(nd: Node, cx: RowCtx, depth: usize) -> AnyView {
                                 set_tags(page3.id, next);
                             })
                         };
-                        // addChild (JS addChild): prompt -> create_tag
-                        // -> append the new id (the epoch hint re-pulls)
-                        let on_add_child: tf::VoidCb = {
-                            let page4 = page.clone();
-                            let ids4 = std::sync::Arc::new(ids2.clone());
-                            let tid = tag.id;
-                            Arc::new(move || {
-                                let Some(name) = web_sys::window()
-                                    .and_then(|w| {
-                                        w.prompt_with_message_and_default(
-                                            "New child tag name",
-                                            "",
-                                        )
-                                        .ok()
-                                    })
-                                    .flatten()
-                                else {
-                                    return;
-                                };
-                                let page5 = page4.clone();
-                                let ids6 = Arc::clone(&ids4);
-                                spawn_local(async move {
-                                    match http::create_tag(tid, &name).await {
-                                        Ok(id) => {
-                                            let mut next = (*ids6).clone();
-                                            next.push(id);
-                                            let _ = http::verb(
-                                                "/set_tags",
-                                                serde_json::json!({
-                                                    "page_id": page5.id,
-                                                    "tag_ids": next,
-                                                }),
-                                            )
-                                            .await;
-                                        }
-                                        Err(e) => web_sys::console::warn_1(
-                                            &format!("create_tag: {e}").into(),
-                                        ),
-                                    }
-                                });
-                            })
-                        };
-                        tf::capsule(path, on_seg, Some(on_remove), Some(on_add_child))
+                        // The row only ASSIGNS tags — the tree is where a tag is
+                        // created, renamed or moved — so the capsule carries no
+                        // "add child" arm: one control, one meaning.
+                        tf::capsule(path, on_seg, Some(on_remove), None)
                     }
                 }
             />

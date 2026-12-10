@@ -1144,7 +1144,10 @@ impl<'a, R: Runtime> Controller<'a, R> {
     }
 
     /// POST /create_tag {parent_id, name} — idempotent under (parent,
-    /// name); returns the node id, created or found (Python parity).
+    /// name); returns the node id, created or found (Python parity). The field
+    /// is `tag_id`, not `id`: the WS answer carries the REQUEST's id under
+    /// `id`, so a payload field of that name would be overwritten by the
+    /// envelope and the caller would read its own request number as a tag.
     pub fn create_tag(&mut self, body: &Value) -> Result<Value, String> {
         let name = body
             .get("name")
@@ -1161,7 +1164,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
         if created {
             self.rt.notify(self.store.epoch().map_err(serr)?);
         }
-        Ok(json!({"id": k.id}))
+        Ok(json!({ "tag_id": k.id }))
     }
 
     /// POST /set_rank {page_id, axis, value} — a page's own numbers.

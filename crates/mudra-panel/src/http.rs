@@ -173,20 +173,6 @@ pub async fn shot(page_id: u64) -> Result<Option<String>, String> {
         .data)
 }
 
-#[derive(serde::Deserialize)]
-struct TagId {
-    id: u32,
-}
-
-pub async fn create_tag(parent_id: u32, name: &str) -> Result<u32, String> {
-    Ok(call_json::<TagId>(
-        "/create_tag",
-        serde_json::json!({ "parent_id": parent_id, "name": name }),
-    )
-    .await?
-    .id)
-}
-
 // ---- the two operator surfaces the CLI used to own alone -------------
 // (`/events` = ns 8's replay window, `/hook_list` = ns 9's rule set)
 

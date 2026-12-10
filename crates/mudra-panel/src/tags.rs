@@ -30,6 +30,30 @@ const ROW_H: f64 = 30.0;
 /// re-pulls the forest (the panel's push fills in what the write changed).
 type Post = Arc<dyn Fn(&'static str, serde_json::Value) + Send + Sync>;
 
+/// What a new node is called until its editor commits a name. The store refuses
+/// an empty name and takes (parent, name) as a sibling's identity, so a blank
+/// node still needs a name — and a free one, or `create_tag` answers with the
+/// node that already holds it and the editor opens on somebody else's tag.
+const BLANK: &str = "new tag";
+
+/// The first placeholder free among a node's children: `new tag`, `new tag 2`, …
+/// — `create_tag` is idempotent on (parent, name), so a taken name would answer
+/// with the node that already holds it instead of creating a new one.
+fn free_name(taken: &[String]) -> String {
+    let mut name = BLANK.to_string();
+    let mut n = 1;
+    while taken.contains(&name) {
+        n += 1;
+        name = format!("{BLANK} {n}");
+    }
+    name
+}
+
+/// Add a child under a node and open its editor: `(parent, names of its
+/// children)`. The name is not asked for beforehand — the name belongs in the
+/// tree, next to the siblings it has to be distinct from.
+type Create = Arc<dyn Fn(u32, Vec<String>) + Send + Sync>;
+
 #[derive(Clone, PartialEq)]
 struct Placed {
     id: u32,
@@ -114,6 +138,9 @@ pub fn TagsView(roots: ReadSignal<Arc<Vec<TagNode>>>, tick: ReadSignal<u64>) -> 
     let editing = RwSignal::new(None::<u32>);
     let dragging = RwSignal::new(None::<u32>);
     let over = RwSignal::new(None::<u32>);
+    // a creation in flight: the (parent, name) the editor must open on once the
+    // pushed row carrying it exists
+    let (wanted, set_wanted) = signal(None::<(u32, String)>);
 
     let post: Post = Arc::new(move |verb: &'static str, body: serde_json::Value| {
         spawn_local(async move {
@@ -129,6 +156,33 @@ pub fn TagsView(roots: ReadSignal<Arc<Vec<TagNode>>>, tick: ReadSignal<u64>) -> 
 
     provide_context(Arc::clone(&post));
 
+    // "+" creates the node first and then puts the caret in it. The old path
+    // asked for the name in a browser dialog before anything existed, which put
+    // the one thing being edited outside the tree it belongs to.
+    //
+    // The id is not taken from the answer: the WS envelope writes the REQUEST's
+    // id under `id` on every reply, so a payload field of that name is lost. The
+    // new node is found the way the reader finds it — by (parent, free name) —
+    // once the push carrying it lands.
+    let create: Create = Arc::new(move |parent: u32, taken: Vec<String>| {
+        let name = free_name(&taken);
+        spawn_local(async move {
+            match http::verb(
+                "/create_tag",
+                serde_json::json!({ "parent_id": parent, "name": name }),
+            )
+            .await
+            {
+                Ok(()) => {
+                    set_err.set(String::new());
+                    set_wanted.set(Some((parent, name)));
+                }
+                Err(e) => set_err.set(e),
+            }
+        });
+    });
+    provide_context(Arc::clone(&create));
+
     let model = Memo::new(move |_| {
         let _ = tick.get();
         let _ = seq.get();
@@ -140,6 +194,27 @@ pub fn TagsView(roots: ReadSignal<Arc<Vec<TagNode>>>, tick: ReadSignal<u64>) -> 
         (placed, rows, width)
     });
 
+    // A "+" lands here: the row it created is only in the tree after the push,
+    // and its id is read from the tree — never from the verb's answer.
+    Effect::new(move |_| {
+        let Some((parent, name)) = wanted.get() else { return };
+        let (placed, ..) = model.get();
+        if let Some(p) = placed.iter().find(|p| p.parent == Some(parent) && p.name == name) {
+            editing.set(Some(p.id));
+            set_wanted.set(None);
+        }
+    });
+
+    // where the editor goes, if one is open: the editing node's box, taken from
+    // the tree. `None` while the node is still on its way (a "+" sets `editing`
+    // before the push that carries the new row).
+    let target = Memo::new(move |_| {
+        let id = editing.get()?;
+        let (placed, ..) = model.get();
+        let p = placed.iter().find(|p| p.id == id)?;
+        Some((p.id, p.x(), p.y(), p.name.clone()))
+    });
+
     view! {
         <section class="tagmap">
             <Show when=move || !err.get().is_empty() fallback=|| ()>
@@ -149,41 +224,77 @@ pub fn TagsView(roots: ReadSignal<Arc<Vec<TagNode>>>, tick: ReadSignal<u64>) -> 
                 when=move || !model.get().0.is_empty()
                 fallback=|| view! { <p class="tagmap-empty">"no tags yet — tag a page first"</p> }
             >
-                {move || {
-                    let (placed, rows, width) = model.get();
-                    let height = (rows.max(1) as f64) * ROW_H + NODE_H;
-                    let paths = placed
-                        .iter()
-                        .filter_map(|c| {
-                            let parent = c.parent?;
-                            placed.iter().find(|n| n.id == parent).map(|p| edge(p, c))
-                        })
-                        .collect::<Vec<String>>();
-                    let edges = paths
-                        .iter()
-                        .map(|d| view! { <path class="tedge" d=d.clone()/> }.into_any())
-                        .collect::<Vec<_>>();
-                    let nodes = placed
-                        .iter()
-                        .cloned()
-                        .map(|n| {
-                            view! {
-                                <TagNode node=n editing=editing dragging=dragging over=over />
+                <div
+                    class="tagmap-canvas"
+                    style=move || {
+                        let (_, rows, width) = model.get();
+                        format!(
+                            "width:{}px;height:{}px",
+                            width + 32.0,
+                            rows.max(1) as f64 * ROW_H + NODE_H + 32.0,
+                        )
+                    }
+                >
+                    {move || {
+                        let (placed, rows, width) = model.get();
+                        let height = (rows.max(1) as f64) * ROW_H + NODE_H;
+                        let paths = placed
+                            .iter()
+                            .filter_map(|c| {
+                                let parent = c.parent?;
+                                placed.iter().find(|n| n.id == parent).map(|p| edge(p, c))
+                            })
+                            .collect::<Vec<String>>();
+                        let edges = paths
+                            .iter()
+                            .map(|d| view! { <path class="tedge" d=d.clone()/> }.into_any())
+                            .collect::<Vec<_>>();
+                        let kids: std::collections::HashMap<u32, Vec<String>> = {
+                            let mut m: std::collections::HashMap<u32, Vec<String>> =
+                                std::collections::HashMap::new();
+                            for c in &placed {
+                                if let Some(p) = c.parent {
+                                    m.entry(p).or_default().push(c.name.clone());
+                                }
                             }
-                        })
-                        .collect::<Vec<_>>();
-                    view! {
-                        <div
-                            class="tagmap-canvas"
-                            style=format!("width:{}px;height:{}px", width + 32.0, height + 32.0)
-                        >
+                            m
+                        };
+                        let nodes = placed
+                            .iter()
+                            .cloned()
+                            .map(|n| {
+                                // the names a new child of this node must not take:
+                                // the sibling set is the identity the store upserts on
+                                let taken = kids.get(&n.id).cloned().unwrap_or_default();
+                                view! {
+                                    <TagNode node=n taken=taken editing=editing dragging=dragging over=over />
+                                }
+                            })
+                            .collect::<Vec<_>>();
+                        view! {
                             <svg class="tagmap-edges" width=width + 32.0 height=height + 32.0>
                                 {edges}
                             </svg>
                             {nodes}
-                        </div>
-                    }
-                }}
+                        }
+                    }}
+                    // The editor sits NEXT TO the rebuilt block, not inside a node. Any epoch push
+                    // re-creates every node, so an editor rendered in one of them is
+                    // destroyed mid-keystroke — the blur that follows then reads as "the
+                    // reader left" and closes it. This target is a memo so an unchanged
+                    // tree does not re-mount the field; it first becomes Some when the
+                    // pushed node arrives, which is how a "+" opens an editor on a node
+                    // that does not exist yet.
+                    <Show when=move || target.get().is_some() fallback=|| ()>
+                        {move || match target.get() {
+                            Some((id, x, y, name)) => view! {
+                                <EditBox id=id name=name at=(x, y) editing=editing />
+                            }
+                            .into_any(),
+                            None => ().into_any(),
+                        }}
+                    </Show>
+                </div>
             </Show>
         </section>
     }
@@ -195,11 +306,14 @@ pub fn TagsView(roots: ReadSignal<Arc<Vec<TagNode>>>, tick: ReadSignal<u64>) -> 
 #[component]
 fn TagNode(
     node: Placed,
+    /// the node's children's names — what a new child's placeholder must avoid
+    taken: Vec<String>,
     editing: RwSignal<Option<u32>>,
     dragging: RwSignal<Option<u32>>,
     over: RwSignal<Option<u32>>,
 ) -> impl IntoView {
     let post: Post = expect_context();
+    let create: Create = expect_context();
     let id = node.id;
     let rank = node.rank;
     let name = node.name.clone();
@@ -207,21 +321,8 @@ fn TagNode(
     let style = format!("left:{}px;top:{}px;width:{}px", node.x(), node.y(), NODE_W);
 
     let add = {
-        let post = Arc::clone(&post);
-        move |_| {
-            let Some(name) = web_sys::window()
-                .and_then(|w| w.prompt_with_message("New child tag name").ok())
-                .flatten()
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-            else {
-                return;
-            };
-            post(
-                "/create_tag",
-                serde_json::json!({ "name": name, "parent_id": id as i64 }),
-            );
-        }
+        let create = Arc::clone(&create);
+        move |_| (create)(id, taken.clone())
     };
     let del = {
         let post = Arc::clone(&post);
@@ -275,15 +376,7 @@ fn TagNode(
                 }
             }
         >
-            <Show
-                when=move || editing.get() == Some(id)
-                fallback={
-                    let name = name.clone();
-                    move || view! { <span class="nm" on:dblclick=move |_| editing.set(Some(id))>{name.clone()}</span> }
-                }
-            >
-                <EditBox id=id name=name.clone() editing=editing />
-            </Show>
+            <span class="nm" on:dblclick=move |_| editing.set(Some(id))>{name.clone()}</span>
             <span class="ops">
                 <button class="top" title="add a child tag" on:click=add>
                     "+"
@@ -299,14 +392,20 @@ fn TagNode(
     }
 }
 
-/// The in-place name editor: Enter commits, Escape drops, the caret is in it the
-/// moment it appears.
+/// The in-place name editor: a field laid over the node it renames. Enter
+/// commits, Escape drops, the caret is in it the moment it appears.
 #[component]
-fn EditBox(id: u32, name: String, editing: RwSignal<Option<u32>>) -> impl IntoView {
+fn EditBox(id: u32, name: String, at: (f64, f64), editing: RwSignal<Option<u32>>) -> impl IntoView {
     let post: Post = expect_context();
     let el = NodeRef::<leptos::html::Input>::new();
+    let seed = name.clone();
     Effect::new(move |_| {
         if let Some(i) = el.get() {
+            // The value is set HERE rather than by `prop:value`: the attribute
+            // lands after this effect, so select() would run on an empty field
+            // and the first keystroke would append to the placeholder instead of
+            // replacing it.
+            i.set_value(&seed);
             let _ = i.focus();
             let _ = i.select();
         }
@@ -326,11 +425,15 @@ fn EditBox(id: u32, name: String, editing: RwSignal<Option<u32>>) -> impl IntoVi
             );
         })
     };
+    let style = format!(
+        "left:{}px;top:{}px;width:{}px;height:{}px",
+        at.0, at.1, NODE_W, NODE_H
+    );
     view! {
         <input
             class="tn-edit"
             node_ref=el
-            prop:value=name
+            style=style
             on:click=move |e: leptos::ev::MouseEvent| e.stop_propagation()
             on:blur={
                 let commit = Arc::clone(&commit);
