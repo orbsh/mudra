@@ -170,7 +170,7 @@ textarea + `execCommand("copy")`。成功与否都在状态条上落一行字（
 
 `hintChars`（字符池，顺序即分配顺序；默认 `asdfghjkl;qwertyuiopzxcv`，含 `;`，池里每个
 字符都必须能敲进去）、`hintFontSize`、`statusHeight/Font/Fg/Bg`、
-`insertFg/Bg`、`hintFg/Bg`、`hintOpacity`（默认 1——标签是不透明的亮黄小块，忙碌的页面也压得住；调低才透出底下的字）、`statusBlur`（默认 12，只管状态条与命令面板）、`statusOpacity`（默认 0.1）、
+`insertFg/Bg`、`hintFg/Bg`、`hintOpacity`（默认 0.42——标签是毛玻璃，页面的字透过来但被模糊掉；1 退回不透明的小块，0.3 更透、白字开始吃力）、`statusBlur`（默认 12，状态条、命令面板与 hint 标签共用）、`statusOpacity`（默认 0.1）、
 `cmdBg`/`cmdFg`/`cmdOpacity`/`cmdScrollbar`（命令面板的色相、文字色、alpha、候选列表滚动条宽度 px）、
 `progressHeight`（默认 2）/`progressColors`（纯色填充，颜色随进度从首色走到末色，空格分隔；默认 `#fabd2f #b8bb26`，黄→绿）、
 `seqTimeout`（序列等待毫秒数，默认 1200）、
@@ -188,7 +188,7 @@ worker 每次同步都跟上文件，改文件即改外观；`:set` 写过的键
 ctx、数字前缀、模式名、tag 胶囊都不再画：chip 让掉了左半边，模式只从底色色相看出来。
 **颜色**：chip 底色默认半透明（`bg "rgba(0,0,0,.55)"`、insert 模式另用
 `insertBg "rgba(232,232,232,.62)"`、hint 模式的深蓝 `rgba(32,64,128,.62)` 同理），配
-`statusBlur`（毛玻璃/backdrop-filter 半径，`0` = 只留半透明；chip 与命令面板共用这一个半径；hint 标签默认不透明、不模糊）。**条本身的透明度单独一个
+`statusBlur`（毛玻璃/backdrop-filter 半径，`0` = 只留半透明；chip、命令面板与 hint 标签共用这一个半径）。**条本身的透明度单独一个
 旋钮**：`bar.opacity`（默认 0.1）——色相仍由 `bg` 给，alpha 由它接管。
 **命令模式是另一块面，颜色也是它自己的**：`:` 弹出居中浮动面板（`#mudra-cmdpanel`：上沿
 `100vh / 3`、最大高度同为 `100vh / 3`（到 2/3 处为止）、宽 `50vw`、6px 圆角 + 投影），输入行
@@ -202,9 +202,11 @@ chip 隐去（`visibility:hidden`），免得两处读数。`insertBg`/`insertFg
 文字色默认深灰 `#666666`；写 `"auto"` 则按背景色算 WCAG 相对亮度、取黑/白里对比度高的
 那个（alpha 不参与判色——半透明下真实底色是网页内容，静态算不出来，所以按配置的色相判）；
 写死别的颜色即锁死。**hint 标签（`s` 的小方块）也是毛玻璃**：底色 `hintBg`（默认 gruvbox
-淡黄 `#fbf1c7`，同样是色相）、alpha 走 `hint.opacity`（默认 0.65，高于 `bar.opacity` 但
-远低于 1——要能看见桌面上透过来的模糊，同时压得住底下的页面文字），模糊半径同 `statusBlur`；
-文字色按 `hintFg`（`"auto"` 时由 `hintBg` 亮度取黑/白）。insert 模式的多输入框 picker 用同一套。
+暗灰 `#282828`——亮色配低 alpha 只显得发白，暗色配模糊才读得出"玻璃"）、alpha 走
+`hint.opacity`（默认 0.42——页面上的字透过来、被 `bar { blur }` 糊掉，白字仍要一眼读到），
+模糊半径与 chip、命令面板共用；边缘另有两道一像素线（暗灰 0.45 的外环 + 白 0.2 的内亮），
+否则这个 alpha 下看不出标签到哪里为止。文字色按 `hintFg`（`"auto"` 时按 `hintBg` 亮度取黑/白，
+暗底色即白字）。insert 模式的多输入框 picker 用同一套。
 
 **加载进度条**：页面顶部一条 `progress { height … colors … }` 的横条，默认 2px 高、gruvbox 六色
 从左到右的多段渐变（`#fb4934 #fe8019 #fabd2f #b8bb26 #83a598 #d3869b`，空格分隔的多色列表；

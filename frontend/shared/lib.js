@@ -12,9 +12,9 @@ const MudraConfig = {
     statusBg: "rgba(0,0,0,.55)",     // normal mode: translucent, frosted by statusBlur
     insertFg: "auto",
     insertBg: "rgba(232,232,232,.62)",
-    hintFg: "auto",
-    hintBg: "#fabd2f",               // gruvbox bright yellow — opaque by default: the label must be the first thing that reads on a busy page
-    hintOpacity: 1,                  // hint label alpha; 1 = solid. Lower it to let the page show through, at the cost of the label's lead
+    hintFg: "auto",                  // "auto" = white on a dark tint, black on a bright one
+    hintBg: "#282828",               // gruvbox dark gray — a dark tint over blurred page text is what reads as glass; a bright hue just looks solid
+    hintOpacity: 0.42,               // hint label alpha: the page reads through the frost; a white label still clears 3:1 on a light page (radius is `statusBlur`)
     statusBlur: 12,                  // px of frosted glass; 0 = translucency only
     statusOpacity: 0.1,              // the strip's own alpha (the tint still comes from statusBg)
     cmdBg: "#fbf1c7",                // command panel hue: same gruvbox light yellow

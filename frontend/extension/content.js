@@ -1248,16 +1248,20 @@
         `left:${Math.max(0, r.left + r.width / 2)}px`, `top:${Math.max(0, r.top + r.height / 2)}px`,
         "transform:translate(-50%,-50%)",
         `font:${c.hintFontSize}px monospace`,
-        // An opaque chip by default: the label has to win against whatever is
-        // under it, and a busy page swallows a thin tint. The hue is
-        // `bar hintBg`, the alpha `hint.opacity` (1 = solid; lower it to let the
-        // page show through), and `hintFg`/auto keeps the text readable against
-        // whatever hue is configured. No backdrop blur: at full alpha there is
-        // nothing to blur, and a translucent tint only wants the page's own
-        // pixels, not a frozen copy of them.
+        // Frosted glass, not a solid chip: the hue is `hintBg`, the tint alpha
+        // `hintOpacity`, and `statusBlur` (the one frost radius) blurs whatever
+        // of the page sits under the label. The hairline ring is in the same hue at a higher alpha —
+        // without it a translucent label on a similarly lit page has no edge to
+        // read, which is the one thing the frost must not cost. `hintFg`/auto
+        // picks the text against the hue, since the real backdrop is page content
+        // and cannot be known in advance.
         `color:${MudraConfig.fgFor(c.hintBg, c.hintFg)}`,
         `background:${MudraConfig.withAlpha(c.hintBg, c.hintOpacity)}`,
-        "padding:0 2px", "border-radius:2px", "white-space:pre",
+        ...MudraConfig.frost(c.statusBlur),
+        // the ring is the chip's edge, the inset line is its thickness: at this
+        // alpha the tint alone does not say where the label ends
+        `box-shadow:0 0 0 1px ${MudraConfig.withAlpha(c.hintBg, 0.45)}, inset 0 0 0 1px rgba(255,255,255,0.18)`,
+        "padding:0 2px", "border-radius:3px", "white-space:pre",
       ].join(";");
       overlay.appendChild(d);
       return { el, seq: seqs[i], span: d };

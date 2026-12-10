@@ -29,15 +29,15 @@ bar {
     insertFg "auto"
     insertBg "rgba(232,232,232,.62)"
     hintFg "auto"              // hint labels: "auto" = black/white by hintBg
-    hintBg "#fabd2f"           // gruvbox bright yellow — an opaque chip reads first on a busy page
-    blur 12                    // frosted-glass radius px (bar and command panel); 0 = off
+    hintBg "#282828"           // gruvbox dark gray — dark tint + blur is what reads as glass; its alpha is `hint { opacity }`
+    blur 12                    // frosted-glass radius px (bar, command panel and hint labels); 0 = off
     opacity 0.1                // the strip's own alpha; the tint comes from bg
 }
 
 hint {
     chars "asdfghjkl;qwertyuiopzxcv" // character pool; assignment follows this order
     fontSize 14                // hint label font size px — read at a glance over page text
-    opacity 1                  // hint label alpha; 1 = solid (the label must read first); lower = see the page through it
+    opacity 0.42               // hint label alpha: the page shows through the frost (0.3 glassier, 0.55 more body)
 }
 
 command {
