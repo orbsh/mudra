@@ -1467,9 +1467,11 @@ fn page_node(nd: Node, cx: RowCtx, depth: usize) -> AnyView {
             .into_any()
         } else {
             // The hollow square is the window itself: press it to close. A pinned closed row wears the
-            // same square with a dot inside, disabled — "this page is stopped, and it is anchored":
-            // the dot is what the pin's ring carries, shrunk to fit the plainer shape, so the two
-            // stopped states are told apart without a second metaphor.
+            // same square with a square dot inside, disabled — "this page is stopped, and it is
+            // anchored". The inner mark is a square because the outer shape is: one square drawn
+            // inside another reads as the same figure in two sizes, while a round dot in a square
+            // reads as a second, unrelated mark. (The pin's own glyph stays a ring around a dot —
+            // that is the pin, not the state slot.)
             view! {
                 <svg
                     viewBox="0 0 24 24"
@@ -1482,7 +1484,16 @@ fn page_node(nd: Node, cx: RowCtx, depth: usize) -> AnyView {
                     <path d="M5.5 5.5h13v13h-13z"/>
                     {pinned_now
                         .then(|| {
-                            view! { <circle cx="12" cy="12" r="1.9" fill="currentColor" stroke="none"/> }
+                            view! {
+                                <rect
+                                    x="10.0"
+                                    y="10.0"
+                                    width="4.0"
+                                    height="4.0"
+                                    fill="currentColor"
+                                    stroke="none"
+                                />
+                            }
                         })}
                 </svg>
             }
