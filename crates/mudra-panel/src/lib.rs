@@ -368,12 +368,25 @@ pub fn App() -> impl IntoView {
     let (qtext, set_qtext) = signal(String::new());
     let (qrun, set_qrun) = signal(String::new());
     let (sort_by, set_sort_by) = {
-        let (c, _i, _u) = ui.tree_state();
+        let (c, _i, _u, _d) = ui.tree_state();
         signal(SortKey::from_code(c))
     };
     let (thr, set_thr) = {
-        let (_c, i, u) = ui.tree_state();
+        let (_c, i, u, _d) = ui.tree_state();
         signal((i, u))
+    };
+    // descending is the default (newest / largest first) — the direction the list has always had
+    let (sort_desc, set_sort_desc) = {
+        let (_c, _i, _u, d) = ui.tree_state();
+        signal(d == 0)
+    };
+    // The filter pill's menu: open while the pointer is on it. Local state, never persisted.
+    let (fmenu, set_fmenu) = signal(false);
+    // row density: three steps of the row's own padding. A view setting, so it lives in the same
+    // localStorage cache as the filters and survives a reload.
+    let (row_pad, set_row_pad) = {
+        let px = ui.row_pad();
+        signal(px)
     };
     let (roots, set_roots) = signal(Roots::default());
     let (by_id, set_by_id) = signal(IdMap::default());
@@ -381,6 +394,31 @@ pub fn App() -> impl IntoView {
     let (pages, set_pages) = signal(Pages::default());
 
     let (filters, set_filters) = signal(Arc::new(ui.filters()));
+    // The two verbs of that menu, built once: "pick" switches the whole filter to one tag (a second
+    // click on the one already alone clears it), "clear" drops it. As Arcs they can be cloned into
+    // per-item handlers without moving the UI cache out of the render closure.
+    // StoredValue, not Arc: it is Copy, so a render closure (which must be `Fn`) can capture it
+    // and still build a fresh handler per row without moving anything out.
+    let pick_filter: StoredValue<Arc<dyn Fn(u32) + Send + Sync>> = StoredValue::new({
+        let ui = ui.clone();
+        Arc::new(move |id: u32| {
+            let cur = filters.get_untracked();
+            let next: Vec<u32> = if cur.len() == 1 && cur[0] == id {
+                Vec::new()
+            } else {
+                vec![id]
+            };
+            set_filters.set(Arc::new(next.clone()));
+            ui.save_filters(&next);
+        })
+    });
+    let clear_filter: StoredValue<Arc<dyn Fn() + Send + Sync>> = StoredValue::new({
+        let ui = ui.clone();
+        Arc::new(move || {
+            set_filters.set(Arc::new(Vec::new()));
+            ui.save_filters(&[]);
+        })
+    });
     let (collapsed, set_collapsed) = signal(Arc::new(ui.collapsed()));
     let (menu, set_menu) = signal(None::<Menu>);
     // Escape closes the popup. A click on the background already dismisses it
@@ -551,6 +589,10 @@ pub fn App() -> impl IntoView {
 
     // ---- derived page tree ----
     let (tree, set_tree) = signal(Vec::<Node>::new());
+    // How many rows of it are drawn. The list grows a batch at a time when the tail comes into
+    // view, and drops back to one batch whenever the list is rebuilt (a new filter, a new sort, a
+    // new query): scrolling to the end of a different list means the same thing as starting over.
+    let (limit, set_limit) = signal(PAGE_BATCH);
     {
         let (pages, filters, collapsed, qtext) = (pages, filters, collapsed, qtext);
         Effect::new(move || {
@@ -558,6 +600,7 @@ pub fn App() -> impl IntoView {
             let fl = filters.get();
             let coll = collapsed.get();
             let order = sort_by.get();
+            let desc = sort_desc.get();
             let (ti, tu) = thr.get();
             let text = qtext.get().trim().to_lowercase();
             // one visibility rule, applied to tags AND text; the text reads
@@ -574,7 +617,14 @@ pub fn App() -> impl IntoView {
                             .contains(&text))
             };
             let visible: Vec<u64> = list.iter().filter(|p| hit(p)).map(|p| p.id).collect();
-            fn build(pid: u64, list: &Pages, vis: &[u64], coll: &[u64], order: SortKey) -> Vec<Node> {
+            fn build(
+                pid: u64,
+                list: &Pages,
+                vis: &[u64],
+                coll: &[u64],
+                order: SortKey,
+                desc: bool,
+            ) -> Vec<Node> {
                 let mut rows: Vec<Arc<PageInfo>> = list
                     .iter()
                     .filter(|p| vis.contains(&p.id))
@@ -589,22 +639,26 @@ pub fn App() -> impl IntoView {
                     })
                     .cloned()
                     .collect();
-                // the chosen order, newest as the tiebreak: two rows with the
-                // same number still read top-down by recency
+                // the chosen order, recency as the tiebreak: two rows with the same number still
+                // read top-down by time. Ascending mirrors the whole comparison, not just the
+                // number — "oldest first" that still put the newest of each tie on top would be
+                // two orders at once.
                 rows.sort_by(|a, b| {
-                    order
-                        .of(b)
-                        .cmp(&order.of(a))
-                        .then_with(|| b.opened_at.cmp(&a.opened_at))
+                    let c = order
+                        .of(a)
+                        .cmp(&order.of(b))
+                        .then_with(|| a.opened_at.cmp(&b.opened_at));
+                    if desc { c.reverse() } else { c }
                 });
                 rows.into_iter()
                     .map(|p| {
-                        let kids = build(p.id, list, vis, coll, order);
+                        let kids = build(p.id, list, vis, coll, order, desc);
                         Node { open: !coll.contains(&p.id), p, kids }
                     })
                     .collect()
             }
-            set_tree.update(|t| *t = build(0, &list, &visible, &coll, order));
+            set_limit.set(PAGE_BATCH);
+            set_tree.update(|t| *t = build(0, &list, &visible, &coll, order, desc));
         });
     }
 
@@ -854,6 +908,38 @@ pub fn App() -> impl IntoView {
                     let ui = ui.clone();
                     // The same chip the row's meta line carries, opened downwards: the header has
                     // one row of pixels to spare, and the card hangs from the mark.
+                    // The sort control is a button group, not a page grouping: three keys as the
+                    // glyphs the rows already use for the same things (a stopwatch for time, the
+                    // star and the flag for the two numbers), and the direction as one arrow on the
+                    // right. Same object, same picture.
+                    let sort_btns = [
+                        (SortKey::Recent, "time", "var(--sel)", sort_svg("time")),
+                        (SortKey::Importance, "importance", "var(--on)", sort_svg("importance")),
+                        (SortKey::Urgency, "urgency", "#cc241d", sort_svg("urgency")),
+                    ]
+                        .into_iter()
+                        .map(|(key, label, tint, glyph)| {
+                            let ui = ui.clone();
+                            let on = move || sort_by.get() == key;
+                            let title = format!("sort: {label}");
+                            view! {
+                                <button
+                                    class="sortb"
+                                    class:on=on
+                                    style=format!("--tint: {tint}")
+                                    title=title
+                                    on:click=move |_| {
+                                        set_sort_by.set(key);
+                                        ui.save_tree_state(
+                                            key.code(),
+                                            thr.get_untracked(),
+                                            sort_desc.get_untracked(),
+                                        );
+                                    }
+                                >{glyph}</button>
+                            }
+                        })
+                        .collect::<Vec<_>>();
                     let thr_btns = [
                         ("imp", "importance", 0usize, "var(--on)"),
                         ("urg", "urgency", 1usize, "#cc241d"),
@@ -879,7 +965,11 @@ pub fn App() -> impl IntoView {
                                     n[k] = v.unwrap_or(0);
                                     let next = (n[0], n[1]);
                                     set_thr.set(next);
-                                    ui.save_tree_state(sort_by.get_untracked().code(), next);
+                                    ui.save_tree_state(
+                                        sort_by.get_untracked().code(),
+                                        next,
+                                        sort_desc.get_untracked(),
+                                    );
                                 },
                             )
                         })
@@ -917,51 +1007,69 @@ pub fn App() -> impl IntoView {
                             }
                         />
                         <div class="filts">
-                            <For
-                                each=move || group_leaves(&leaves.get())
-                                key=|g: &(String, Vec<(u32, String)>)| g.0.clone()
-                                children={
-                                    let ui = ui.clone();
-                                    move |(prefix, segs): (String, Vec<(u32, String)>)| {
-                                        let ui = ui.clone();
-                                        view! {
-                                            <span class="fgrp">
-                                                {(!prefix.is_empty())
-                                                    .then(|| view! { <span class="gp">{prefix.clone()}</span> })}
-                                                <For
-                                                    each=move || segs.clone()
-                                                    key=|(id, _): &(u32, String)| *id
-                                                    children={
-                                                        let ui = ui.clone();
-                                                        move |(id, label): (u32, String)| {
-                                                            let on = move || filters.get().contains(&id);
-                                                            let onclick: tf::VoidCb = {
-                                                                let ui = ui.clone();
-                                                                Arc::new(move || {
-                                                                    let mut next: Vec<u32> = Vec::new();
-                                                                    set_filters.update(|f| {
-                                                                        let mut n: Vec<u32> = (**f).clone();
-                                                                        match n.iter().position(|t| *t == id) {
-                                                                            Some(i) => {
-                                                                                n.remove(i);
-                                                                            }
-                                                                            None => n.push(id),
-                                                                        }
-                                                                        next = n.clone();
-                                                                        *f = Arc::new(n);
-                                                                    });
-                                                                    ui.save_filters(&next);
-                                                                })
-                                                            };
-                                                            tf::chip(label, on, onclick)
-                                                        }
+                            // The pill names ONE level — the one being filtered — and hovering it
+                            // opens the three levels around that one: the parent's candidates, this
+                            // level's, and the child's. A column that does not exist is not drawn, so
+                            // a root selection shows two columns and a leaf shows two as well.
+                            <span
+                                class="fpath-wrap"
+                                on:mouseenter=move |_| set_fmenu.set(true)
+                                on:mouseleave=move |_| set_fmenu.set(false)
+                            >
+                                <button
+                                    class="fpath"
+                                    title="the level you filter at — hover for the levels around it; click to clear"
+                                    on:click=move |_| clear_filter.with_value(|f| f())
+                                >
+                                    {move || level_label(&roots.get(), &filters.get())}
+                                </button>
+                                <Show when=move || fmenu.get()>
+                                    {move || {
+                                        let levels = tag_levels(&roots.get());
+                                        let sel = selected_path(&levels, &filters.get());
+                                        let cols = level_cols(&levels, &sel);
+                                        let heads = ["parent", "this level", "child"];
+                                        let mut out: Vec<AnyView> = Vec::new();
+                                        for (i, col) in cols.iter().enumerate() {
+                                            if col.is_empty() {
+                                                continue;
+                                            }
+                                            let mut items: Vec<AnyView> = Vec::new();
+                                            for (id, path) in col {
+                                                let id = *id;
+                                                let on = filters.get().contains(&id);
+                                                let label =
+                                                    path.rsplit("::").next().unwrap_or(path).to_string();
+                                                let full = path.clone();
+
+                                                items.push(
+                                                    view! {
+                                                        <button
+                                                            class="fitem"
+                                                            class:on=on
+                                                            title=full
+                                                            on:click=move |_| {
+                                                                pick_filter.with_value(|f| f(id))
+                                                            }
+                                                        >{label}</button>
                                                     }
-                                                />
-                                            </span>
+                                                    .into_any(),
+                                                );
+                                            }
+                                            out.push(
+                                                view! {
+                                                    <div class="fcol">
+                                                        <div class="fcol-h">{heads[i]}</div>
+                                                        {items}
+                                                    </div>
+                                                }
+                                                .into_any(),
+                                            );
                                         }
-                                    }
-                                }
-                            />
+                                        view! { <div class="fmenu">{out}</div> }
+                                    }}
+                                </Show>
+                            </span>
                         </div>
                         // the two numbers as view controls: "at least n",
                         // and what the tree is ordered by. A page that fails a
@@ -971,28 +1079,51 @@ pub fn App() -> impl IntoView {
                         // disappear behind a row that did not match.
                         <span class="rankctl">
                             {thr_btns}
-                            <select
-                                class="sortsel"
-                                title="what the tree is ordered by (newest breaks ties)"
-                                prop:value=move || sort_by.get().code().to_string()
-                                on:change={
+                            <button
+                                class="rowpad"
+                                title=move || {
+                                    let name = match row_pad.get() {
+                                        1 => "tight",
+                                        5 => "loose",
+                                        _ => "normal",
+                                    };
+                                    format!("row spacing: {name} — click to change")
+                                }
+                                on:click={
                                     let ui = ui.clone();
-                                    move |ev: leptos::ev::Event| {
-                                        let next = ev
-                                            .target()
-                                            .and_then(|t| t.dyn_ref::<web_sys::HtmlSelectElement>().cloned())
-                                            .and_then(|s| s.value().parse::<u8>().ok())
-                                            .map(SortKey::from_code)
-                                            .unwrap_or(SortKey::Recent);
-                                        set_sort_by.set(next);
-                                        ui.save_tree_state(next.code(), thr.get_untracked());
+                                    move |_| {
+                                        let next = match row_pad.get_untracked() {
+                                            1 => 2,
+                                            2 => 5,
+                                            _ => 1,
+                                        };
+                                        set_row_pad.set(next);
+                                        ui.save_row_pad(next);
                                     }
                                 }
-                            >
-                                <option value="0">"sort: recent"</option>
-                                <option value="1">"sort: importance"</option>
-                                <option value="2">"sort: urgency"</option>
-                            </select>
+                            >"≡"</button>
+                            <span class="sortgrp" title="what the tree is ordered by; the arrow is the direction">
+                                {sort_btns}
+                                <button
+                                    class="sortb dir"
+                                    title=move || {
+                                        if sort_desc.get() { "descending — click for ascending" }
+                                        else { "ascending — click for descending" }
+                                    }
+                                    on:click={
+                                        let ui = ui.clone();
+                                        move |_| {
+                                            let next = !sort_desc.get_untracked();
+                                            set_sort_desc.set(next);
+                                            ui.save_tree_state(
+                                                sort_by.get_untracked().code(),
+                                                thr.get_untracked(),
+                                                next,
+                                            );
+                                        }
+                                    }
+                                >{move || if sort_desc.get() { "↓" } else { "↑" }}</button>
+                            </span>
                         </span>
                         </div>
                     }
@@ -1006,15 +1137,74 @@ pub fn App() -> impl IntoView {
     // allocations, so changed rows rebuild — the Solid memo-rebuild
     // semantics the JS panel relied on); the other two views are
     // components of their own, so this file stays the shell.
+    // The tail of the list is the trigger: when it is within a screen of the bottom (or the whole
+    // list already fits, which is the same thing for a short first batch), another batch is handed
+    // out. A scroll listener plus a post-render check rather than an IntersectionObserver: the
+    // observer would want another web-sys feature for the same one line of arithmetic, and it does
+    // not answer the "list shorter than the window" case any better than this does.
+    let tree_ref = NodeRef::<leptos::html::Main>::new();
+    let maybe_grow = {
+        let tree = tree;
+        move || {
+            let Some(el) = tree_ref.get_untracked() else {
+                return;
+            };
+            let total = flatten(&tree.get_untracked(), usize::MAX).len();
+            if limit.get_untracked() >= total {
+                return;
+            }
+            // Not laid out yet (the effect can fire inside the same tick as the DOM change, and a
+            // zero-height box would otherwise read as "the tail is visible" on every pass and load
+            // the whole history in one go).
+            if el.client_height() == 0 || el.scroll_height() == 0 {
+                return;
+            }
+            let near_bottom = el.scroll_top() + el.client_height() + 240 >= el.scroll_height();
+            if near_bottom {
+                set_limit.update(|l| *l += PAGE_BATCH);
+            }
+        }
+    };
+    // Fill the window even when nothing is scrollable yet, and keep filling as the batch lands. The
+    // check waits a frame: right after a batch is inserted the box still measures the OLD height, so
+    // a synchronous check loads one batch too many every time.
+    {
+        let grow = maybe_grow.clone();
+        Effect::new(move |_| {
+            let _ = limit.get();
+            let _ = tree.get();
+            let grow = grow.clone();
+            leptos::leptos_dom::helpers::set_timeout(move || grow(), std::time::Duration::from_millis(0));
+        });
+    }
     let main = view! {
-        <main class="tree">
+        <main
+            class="tree"
+            node_ref=tree_ref
+            style=move || format!("--rowpad: {}px", row_pad.get())
+            on:scroll=move |_| maybe_grow()
+        >
             <Show when=move || view.get() == "pages" fallback=|| ()>
                 <For
-                    each=move || tree.get()
-                    key=|n| Arc::as_ptr(&n.p) as usize
+                    each=move || flatten(&tree.get(), limit.get())
+                    // The key carries depth as well: a row that moved a level (re-parented, or a
+                    // filter un-hid its ancestor) is a different row, and its indent is its own.
+                    key=|(depth, n): &(usize, Node)| {
+                        (
+                            *depth,
+                            Arc::as_ptr(&n.p) as usize,
+                            n.p.read,
+                            n.p.pinned,
+                            n.p.done_at,
+                            n.p.pin_at,
+                            n.p.opens,
+                            n.p.importance,
+                            n.p.urgency,
+                        )
+                    }
                     children={
                         let cx = cx.clone();
-                        move |nd: Node| page_node(nd, cx.clone())
+                        move |(depth, nd): (usize, Node)| page_node(nd, cx.clone(), depth)
                     }
                 />
             </Show>
@@ -1137,7 +1327,31 @@ fn ViewTab(
 
 /// One page row (JS `PageNode` port). Returns `AnyView`: recursion with
 /// `impl IntoView` cannot name its own type; boxed views break the cycle.
-fn page_node(nd: Node, cx: RowCtx) -> AnyView {
+/// How many rows one batch of the list costs. The list is drawn flat (depth as padding, not as
+/// nesting) so that a long history can be handed out in batches: rendering every row of an
+/// unbounded log is the one thing that does not scale here.
+const PAGE_BATCH: usize = 30;
+
+/// Depth-first slice of the tree, at most `limit` rows, children of a collapsed node skipped.
+/// Depth rides along because the rows are no longer nested: one flat `For` draws them all.
+fn flatten(nodes: &[Node], limit: usize) -> Vec<(usize, Node)> {
+    fn walk(nodes: &[Node], depth: usize, limit: usize, out: &mut Vec<(usize, Node)>) {
+        for n in nodes {
+            if out.len() >= limit {
+                return;
+            }
+            out.push((depth, n.clone()));
+            if n.open {
+                walk(&n.kids, depth + 1, limit, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(nodes, 0, limit, &mut out);
+    out
+}
+
+fn page_node(nd: Node, cx: RowCtx, depth: usize) -> AnyView {
     let p = Arc::clone(&nd.p);
     let closed = p.closed;
     let page_id = p.id;
@@ -1158,13 +1372,13 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
     };
 
 
-    // one glyph for the row's state: ⨯ closes the live window, and the same
-    // slot becomes 🗑 once the row is closed — that click is the only delete
-    // path from this list (the old pair kept them side by side, which read as
-    // two independent verbs for one state machine)
-    // A pinned row cannot be deleted at all — the store refuses it (lifecycle::delete_page). The
-    // glyph says so: the tear is gone and only the frame is left, and the button is disabled, so
-    // the picture never promises a verb that will come back as an error.
+    // One slot, one verb at a time, and the verb is the shape: a hollow square closes the live
+    // window, an X deletes the closed row, and that X is the only delete path in this list.
+    //
+    // A pinned row cannot be deleted at all — the store refuses it (lifecycle::delete_page) — so
+    // its slot keeps the square and is disabled: the same "the row is here, nothing to do" reading
+    // as the live state, which is exactly true, and no picture ever promises a verb that will come
+    // back as an error.
     let pinned_now = p.pinned;
     let state_path = if closed { "/delete" } else { "/close" };
     let hint = if pinned_now {
@@ -1186,46 +1400,44 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
                     let _ = http::verb(path, body).await;
                 });
             }}
-        >{if pinned_now {
-            // The frame the tear would have been in: same 12×14 silhouette, no sawtooth. Reading
-            // "this page is here and is not going anywhere" without a second metaphor.
+        >{if closed && !pinned_now {
+            // An X for the closed row: the only delete path in the list, and the one shape that says
+            // "take it away" without borrowing the window's own mark.
             view! {
                 <svg
                     viewBox="0 0 24 24"
                     aria-hidden="true"
                     fill="none"
                     stroke="currentColor"
-                    stroke-width="1.2"
-                    stroke-linejoin="round"
-                >
-                    <path d="M6 19V5H18V19Z"/>
-                </svg>
-            }
-            .into_any()
-        } else if closed {
-            // A page torn out along its top edge: the row IS a page, and the sawtooth says this one was
-            // taken out of the pad — which is what "delete from the list" is. Two teeth, not four: at
-            // 16px a fine tear collapses into a thick straight line, so the tear is drawn as one whole
-            // tooth and one half — it enters on a corner, breaks at one peak, and leaves halfway up the
-            // last slope, the way a tear that runs off the page does. The body is 12 wide by 11 tall,
-            // 14 with the teeth: taller than that and it reads as a tag, shorter and the teeth turn it
-            // into a hat. Stroke 1.2, lighter than the check's 2.6, so the frame stays a frame.
-            view! {
-                <svg
-                    viewBox="0 0 24 24"
-                    aria-hidden="true"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.2"
-                    stroke-linejoin="round"
+                    stroke-width="1.4"
                     stroke-linecap="round"
                 >
-                    <path d="M6 19V8L9.5 5L13 8L16.5 5L18 6.5V19Z"/>
+                    <path d="M7 7l10 10M17 7L7 17"/>
                 </svg>
             }
             .into_any()
         } else {
-            view! { "⨯" }.into_any()
+            // The hollow square is the window itself: press it to close. A pinned closed row wears the
+            // same square with a dot inside, disabled — "this page is stopped, and it is anchored":
+            // the dot is what the pin's ring carries, shrunk to fit the plainer shape, so the two
+            // stopped states are told apart without a second metaphor.
+            view! {
+                <svg
+                    viewBox="0 0 24 24"
+                    aria-hidden="true"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.2"
+                    stroke-linejoin="round"
+                >
+                    <path d="M5.5 5.5h13v13h-13z"/>
+                    {pinned_now
+                        .then(|| {
+                            view! { <circle cx="12" cy="12" r="1.9" fill="currentColor" stroke="none"/> }
+                        })}
+                </svg>
+            }
+            .into_any()
         }}</button>
     };
     // ▾/▸ collapse twisty (local UI state: persisted to localStorage,
@@ -1600,33 +1812,13 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
         </div>
     };
 
-    // Children are read from the live tree, never captured: a delta can move a
-    // deep child while its ancestors stay untouched, and a captured list would
-    // keep showing the child's state from build time (a reopened child row kept
-    // its bin icon and its grey title for ever).
-    let kids = {
-        let tree = cx.tree;
-        move || -> Vec<Node> {
-            fn find(nodes: &[Node], id: u64) -> Option<Vec<Node>> {
-                for n in nodes {
-                    if n.p.id == id {
-                        return Some(n.kids.clone());
-                    }
-                    if let Some(k) = find(&n.kids, id) {
-                        return Some(k);
-                    }
-                }
-                None
-            }
-            find(&tree.get(), page_id).unwrap_or_default()
-        }
-    };
-    // One container per page, children nested inside it: a page's kids sit in
-    // their own `.kids` block, so the indent is the nesting itself (each level
-    // adds one `--indent`, config.kdl `ui.indent`, em) instead of a level
-    // number multiplied by a hardcoded pixel step.
+    // One container per page, and the list is flat: the depth that used to be the nesting is now a
+    // padding, because a nested `For` cannot be cut off at a row budget — a batch has to stop
+    // somewhere in document order, and document order is only knowable once the rows are siblings.
+    // `--indent` still carries the step (config.kdl `ui.indent`), multiplied by the row's depth.
+    let indent_style = format!("--depth: {depth}");
     view! {
-        <div class=node_cls>
+        <div class=node_cls style=indent_style>
                 <div class="ncard"
                     on:click={move |e: leptos::ev::MouseEvent| {
                         // the row is the page's click target; its controls
@@ -1643,34 +1835,42 @@ fn page_node(nd: Node, cx: RowCtx) -> AnyView {
                 // line (its `＋` under the title read as a second page)
                 <div class="row1">{twbtn}{read_mark}{state}{link}{meta}{log_layer}{ranks}{row2}</div>
             </div>
-            <div class="kids">
-                <For
-                    each=kids
-                    // The key carries the activation record as well: the delta
-                    // patches a row in place (same Arc, same pointer), so a
-                    // pointer-only key left the printed count frozen at the
-                    // value the node was built with.
-                    key=|n| {
-                        (
-                            Arc::as_ptr(&n.p) as usize,
-                            n.p.read,
-                            n.p.pinned,
-                            n.p.done_at,
-                            n.p.pin_at,
-                            n.p.opens,
-                            n.p.importance,
-                            n.p.urgency,
-                        )
-                    }
-                    children={
-                        let cx = cx.clone();
-                        move |k: Node| page_node(k, cx.clone())
-                    }
-                />
-            </div>
         </div>
     }
     .into_any()
+}
+
+/// The three sort keys as glyphs — the same stops the rows use: a stopwatch for time, the star
+/// and the flag the marks already carry, so the bar and the list speak one language.
+fn sort_svg(kind: &'static str) -> AnyView {
+    match kind {
+        "importance" => view! {
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                    d="M12 2.4l2.95 6.1 6.55.9-4.75 4.6 1.15 6.6L12 17.5l-5.9 3.1 1.15-6.6L2.5 9.4l6.55-.9z"
+                    fill="currentColor"
+                />
+            </svg>
+        }
+        .into_any(),
+        "urgency" => view! {
+            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor"
+                stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+                <path d="M6 21V3.4"/>
+                <path d="M6 4.2h11.6l-2.9 3.7 2.9 3.7H6z" fill="currentColor" stroke="none"/>
+            </svg>
+        }
+        .into_any(),
+        _ => view! {
+            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor"
+                stroke-width="1.8" stroke-linecap="round">
+                <circle cx="12" cy="13.4" r="7.2"/>
+                <path d="M12 13.2V9"/>
+                <path d="M9.6 3.4h4.8M12 3.4v2.2"/>
+            </svg>
+        }
+        .into_any(),
+    }
 }
 
 /// A tag a page can actually carry: not a rank pip, not a rank axis (those
@@ -1743,19 +1943,81 @@ fn drill_menu(
 /// `situation::work` become one capsule whose head names the tree once,
 /// instead of the tree name being repeated in every chip. Order is first
 /// appearance in the forest walk, so a group does not jump between renders.
-fn group_leaves(list: &Leaves) -> Vec<(String, Vec<(u32, String)>)> {
-    let mut out: Vec<(String, Vec<(u32, String)>)> = Vec::new();
-    for (id, path) in list.iter() {
-        let (prefix, label) = match path.rsplit_once("::") {
-            Some((p, l)) => (p.to_string(), l.to_string()),
-            None => (String::new(), path.clone()),
-        };
-        match out.iter_mut().find(|(p, _)| *p == prefix) {
-            Some((_, segs)) => segs.push((*id, label)),
-            None => out.push((prefix, vec![(*id, label)])),
+/// Every selectable tag as `(depth, id, path)`, in forest order. The cascade needs the tags that
+/// carry children — the leaves index deliberately holds only the ones that do not.
+fn tag_levels(roots: &[TagNode]) -> Vec<(usize, u32, String)> {
+    // Depth comes from the path, not from the walk: the forest hangs off synthetic roots whose
+    // nesting says nothing about how deep a tag is (`work` and `work::reading` are both plain
+    // children of one of them). The path's segment count is the level the reader sees.
+    fn walk(n: &TagNode, out: &mut Vec<(usize, u32, String)>) {
+        if !n.root && n.rank.is_none() && n.rank_axis.is_none() {
+            if let Some(p) = &n.path {
+                out.push((p.split("::").count(), n.id, p.clone()));
+            }
+        }
+        for c in &n.children {
+            walk(c, out);
         }
     }
+    let mut out = Vec::new();
+    for r in roots {
+        walk(r, &mut out);
+    }
     out
+}
+
+fn parent_of(path: &str) -> &str {
+    path.rsplit_once("::").map(|(p, _)| p).unwrap_or("")
+}
+
+/// The selected tag's path, empty when nothing is filtered: the pill names THIS level.
+fn selected_path(levels: &[(usize, u32, String)], filters: &[u32]) -> String {
+    let Some(id) = filters.first() else {
+        return String::new();
+    };
+    levels
+        .iter()
+        .find(|(_, i, _)| i == id)
+        .map(|(_, _, p)| p.clone())
+        .unwrap_or_default()
+}
+
+/// What the pill says: the filtered level, or `tags` at rest.
+fn level_label(roots: &[TagNode], filters: &[u32]) -> String {
+    let levels = tag_levels(roots);
+    let sel = selected_path(&levels, filters);
+    if sel.is_empty() { "tags".to_string() } else { sel }
+}
+
+/// The three columns around the selected level — `[parent, this level, child]`. Each column is the
+/// neighbourhood of the path at that depth (siblings of the parent, siblings of the selection, the
+/// selection's children), so moving one column left or right is moving one level in the same branch.
+fn level_cols(
+    levels: &[(usize, u32, String)],
+    sel: &str,
+) -> [Vec<(u32, String)>; 3] {
+    // The level with nothing selected is the shallowest one the forest actually has (a forest whose
+    // tags all live one segment down has no depth-1 entries at all).
+    let min_d = levels.iter().map(|(d, _, _)| *d).min().unwrap_or(1);
+    let d = levels
+        .iter()
+        .find(|(_, _, p)| p == sel)
+        .map(|(d, _, _)| *d)
+        .unwrap_or(min_d);
+    let sel_parent = parent_of(sel).to_string();
+    let mut cols: [Vec<(u32, String)>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+    for (depth, id, path) in levels {
+        if d > 0 && *depth == d - 1 && parent_of(path) == parent_of(&sel_parent) {
+            cols[0].push((*id, path.clone()));
+        }
+        if *depth == d && (sel.is_empty() || parent_of(path) == sel_parent) {
+            cols[1].push((*id, path.clone()));
+        }
+        if !sel.is_empty() && *depth == d + 1 && parent_of(path) == sel {
+            cols[2].push((*id, path.clone()));
+        }
+    }
+    cols
 }
 
 /// the window's inner height, for a layer that must not fall off the bottom

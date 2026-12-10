@@ -24,8 +24,11 @@
 
 const K_FILTERS: &str = "ui/filters";
 const K_COLLAPSED: &str = "ui/collapsed";
-/// One fixed record: sort key, then the three "at least n" thresholds.
+/// One fixed record: sort key, then the three "at least n" thresholds, then the direction.
 const K_TREE: &str = "ui/tree";
+/// One byte: the row padding in px (one of three steps). A view density, not a filter — it is
+/// persisted because a reader who set it did not set it for one page load.
+const K_ROW: &str = "ui/row";
 
 /// The same two names as the withdrawn engine wrote them — standard base64 of the key
 /// bytes, which is what `b64_encode(b"ui/filters")` produced. Spelled out as constants so
@@ -99,10 +102,12 @@ impl UiState {
     /// record is all defaults: the tree is newest-first with no threshold.
     /// the sort code and the two "at least n" thresholds (importance, urgency);
     /// the reader's rating used to be a third and is gone with the axis
-    pub fn tree_state(&self) -> (u8, u8, u8) {
+    /// The fourth byte is the sort direction (0 = descending, 1 = ascending); a record written
+    /// before the direction existed simply reads as descending, which is what it used to do.
+    pub fn tree_state(&self) -> (u8, u8, u8, u8) {
         match self.get(K_TREE) {
-            Some(b) if b.len() >= 3 => (b[0], b[1], b[2]),
-            _ => (0, 0, 0),
+            Some(b) if b.len() >= 3 => (b[0], b[1], b[2], b.get(3).copied().unwrap_or(0)),
+            _ => (0, 0, 0, 0),
         }
     }
 
@@ -126,8 +131,20 @@ impl UiState {
         self.put(K_FILTERS, v);
     }
 
-    pub fn save_tree_state(&self, sort: u8, thr: (u8, u8)) {
-        self.put(K_TREE, vec![sort, thr.0, thr.1]);
+    pub fn save_tree_state(&self, sort: u8, thr: (u8, u8), desc: bool) {
+        self.put(K_TREE, vec![sort, thr.0, thr.1, u8::from(!desc)]);
+    }
+
+    /// Row padding in px; anything unreadable falls back to the middle step.
+    pub fn row_pad(&self) -> u8 {
+        match self.get(K_ROW) {
+            Some(b) if b.len() == 1 && matches!(b[0], 1 | 2 | 5) => b[0],
+            _ => 2,
+        }
+    }
+
+    pub fn save_row_pad(&self, px: u8) {
+        self.put(K_ROW, vec![px]);
     }
 
     pub fn save_collapsed(&self, ids: &[u64]) {
@@ -292,14 +309,24 @@ mod tests {
         assert!(ui.filters().is_empty()); // writes dropped: defaults hold
     }
 
-    /// The tree record is four bytes (sort + three thresholds); a build with
-    /// no store answers all-defaults and drops the write, like every other key.
+    /// The tree record is four bytes (sort, two thresholds, direction); a build with no store
+    /// answers all-defaults and drops the write, like every other key.
     #[test]
     fn tree_state_is_all_defaults_without_a_store() {
         let ui = UiState::open();
-        assert_eq!(ui.tree_state(), (0, 0, 0));
-        ui.save_tree_state(2, (1, 5));
-        assert_eq!(ui.tree_state(), (0, 0, 0), "writes dropped: defaults hold");
+        assert_eq!(ui.tree_state(), (0, 0, 0, 0));
+        ui.save_tree_state(2, (1, 5), true);
+        assert_eq!(ui.tree_state(), (0, 0, 0, 0), "writes dropped: defaults hold");
+    }
+
+    /// The row density is one byte and only the three steps are legal; anything else is the
+    /// middle step (a stale or hand-edited value must not shrink a row to nothing).
+    #[test]
+    fn row_pad_is_one_of_three_steps() {
+        let ui = UiState::open();
+        assert_eq!(ui.row_pad(), 2, "no store: the middle step");
+        ui.save_row_pad(5);
+        assert_eq!(ui.row_pad(), 2, "writes dropped: the middle step holds");
     }
 
     #[test]

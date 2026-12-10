@@ -110,11 +110,26 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 .fuse-card.row > .thr { border-radius: 6px 0 0 6px; }
 .fuse-card > .thr:hover { border-color: transparent; color: var(--muted); }
 .fuse-card > .thr.on { color: var(--tint); border-color: var(--tint); background: transparent; }
-.rankctl .sortsel {
-  height: var(--cap-h); font-size: 11px; color: var(--fg); background: var(--chip);
-  border: 1px solid var(--line); border-radius: 5px; padding: 0 2px; cursor: pointer;
+/* The sort control is one button group: three keys and the direction arrow inside a single frame,
+   so "what am I looking at" reads as one mode with three settings, not as three loose buttons. */
+.sortgrp {
+  display: inline-flex; align-items: stretch; height: var(--cap-h);
+  background: var(--chip); border: 1px solid var(--line); border-radius: 5px; overflow: hidden;
 }
-.rankctl .sortsel:focus { outline: none; border-color: var(--sel); }
+.sortgrp .sortb {
+  background: none; border: none; color: var(--muted); cursor: pointer;
+  display: inline-flex; align-items: center; padding: 0 4px;
+}
+.sortgrp .sortb:hover { color: var(--fg); }
+.sortgrp .sortb.on { color: var(--tint); background: var(--panel); }
+.sortgrp .sortb svg { width: 13px; height: 13px; display: block; }
+.sortgrp .dir { border-left: 1px solid var(--line); font-size: 11px; line-height: 1; padding: 0 5px; }
+/* row density: one button, three steps — the glyph is the row stack the setting changes */
+.rowpad {
+  height: var(--cap-h); background: var(--chip); border: 1px solid var(--line); border-radius: 5px;
+  color: var(--muted); cursor: pointer; font-size: 11px; line-height: 1; padding: 0 6px;
+}
+.rowpad:hover { color: var(--fg); border-color: var(--sel); }
 
 .count { color: var(--muted); }
 .b { background: var(--chip); border: 1px solid var(--line); color: var(--fg); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
@@ -123,14 +138,34 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
          line-height: 1; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; }
 /* the tag filters sit inline with the rest of the filter row; when a surface
    has more tags than fit they scroll sideways rather than push a second line */
-.filts { display: flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 0;
-         overflow-x: auto; scrollbar-width: none; }
-.filts::-webkit-scrollbar { display: none; }
-/* One capsule per tag-tree prefix: the head names the tree (it is a label and
-   not a filter), the segments after it are the toggles. Geometry lives in the
-   shared `.capsule, .fgrp` rule below — this block only splits head/segments. */
-.fgrp .gp { background: var(--sel); color: var(--on-sel); font-weight: 600; }
-.fgrp .chip { border: none; border-left: 1px solid var(--line); border-radius: 0; background: transparent; padding: 0 7px; }
+/* One pill, not a strip: nothing to scroll, and the menu that opens under it must NOT be clipped
+   by its container (an `overflow-x: auto` here hid the whole cascade behind the header). */
+.filts { display: flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 0; }
+/* The filter is ONE pill naming the level you are at, not a strip of every tag: hovering it opens
+   the three levels around that one (parent / this level / child), each a column of candidates. A
+   column that does not exist is simply not drawn. */
+.fpath-wrap { position: relative; display: inline-flex; }
+.fpath {
+  height: var(--cap-h); background: var(--chip); border: 1px solid var(--line); border-radius: 12px;
+  padding: 0 10px; font-size: 11px; line-height: 1; color: var(--fg); cursor: pointer;
+  white-space: nowrap; max-width: 22em; overflow: hidden; text-overflow: ellipsis;
+}
+.fpath:hover { border-color: var(--sel); }
+.fmenu {
+  position: absolute; top: calc(var(--cap-h) + 4px); left: 0; z-index: 60;
+  display: flex; align-items: stretch; background: var(--bg);
+  border: 1px solid var(--line); border-radius: 7px; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.22);
+  padding: 4px;
+}
+.fcol { display: flex; flex-direction: column; min-width: 88px; max-height: 320px; overflow-y: auto; padding: 0 4px; }
+.fcol + .fcol { border-left: 1px solid var(--line); }
+.fcol-h { font-size: 9px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); padding: 3px 6px 2px; }
+.fitem {
+  text-align: left; background: none; border: none; color: var(--fg); font-size: 11px;
+  padding: 3px 6px; border-radius: 4px; cursor: pointer; white-space: nowrap;
+}
+.fitem:hover { background: var(--panel); }
+.fitem.on { background: var(--on); color: #3c3836; }
 .chip { display: inline-flex; align-items: center; height: var(--cap-h); background: var(--chip); border: 1px solid var(--line);
         color: var(--fg); border-radius: 12px; padding: 0 7px; cursor: pointer; font-size: 11px; line-height: 1;
         flex: 0 0 auto; white-space: nowrap; }
@@ -140,14 +175,17 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 /* ---- tree ---- */
 .tree { flex: 1; overflow: auto; padding: 0 0 6px; }
 
-/* ---- page nodes: one container per page, kids nested in `.kids` ---- */
-.node { display: flex; flex-direction: column; }
-.ncard { padding: 2px 10px; cursor: pointer; }
+/* ---- page nodes: one container per page, one flat row each ---- */
+/* The list is flat — every row a sibling — so a row's level is a padding, not a nesting: one
+   `--indent` per depth, the step still coming from config.kdl `ui.indent`. */
+.node { display: flex; flex-direction: column; padding-left: calc(var(--indent) * var(--depth, 0)); }
+/* Row height is the row's own padding, and the padding is a view setting (three steps, the
+   `--rowpad` written on the tree by the header's ≡ button). */
+.ncard { padding: var(--rowpad, 2px) 10px; cursor: pointer; }
 .ncard:hover { background: var(--panel); }
 /* The page this console last activated. A click has to leave a mark: the row is
    what you pressed, and the browser window it raised may be on another
    workspace, so the list is the only place the press can show. */
-.kids { padding-left: var(--indent); }
 .row1 { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .tw { background: none; border: none; color: var(--muted); width: 16px; text-align: center; cursor: pointer; font-size: 11px; padding: 0; flex-shrink: 0; }
 .link { color: var(--sel); text-decoration: none; cursor: pointer; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -166,10 +204,10 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 .row1 > .act + .link { margin-left: calc(1em - 6px); }
 /* a closed page is dimmed, not struck through: the strike read as "deleted",
    and these rows are history you reopen from the title, not corpses */
-/* A page's colour is its own. `.kids` nests the child's `.node` INSIDE the
-   parent's, so a descendant selector paints every live child with its closed
-   parent's colour — and an active parent would spread to its whole subtree.
-   Every state rule stops at the row's own `.ncard`. */
+/* A page's colour is its own: every state rule stops at the row's own `.ncard`,
+   never at the subtree. (The rows used to nest, so a descendant selector painted
+   a whole subtree with its root's colour; the list is flat now, and the child
+   selector stays because a row's colour still must not leak into its own tags.) */
 .node.closed > .ncard .link { color: var(--muted); }
 
 /* The row you pressed reads as active by colour alone — the page's own blue,
@@ -179,6 +217,11 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 .node.on:not(.closed) > .ncard .link { color: var(--sel); }
 /* tags stay on the link's line; more capsules than fit scroll sideways */
 .tags { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+/* the row's capsules and its ＋ are one notch smaller than the filter bar's: they sit on a line of
+   title text, and at `--cap-h` they were taller than the chip they imitate, with padding to match */
+.tags .capsule { height: 16px; font-size: 10.5px; border-radius: 10px; }
+.tags .capsule > * { padding: 0 5px; }
+.tags .b.add { width: 16px; height: 16px; font-size: 11px; }
 .tags::-webkit-scrollbar { display: none; }
 /* ---- the meta line: a mark for what its time means, and the log behind it ---- */
 /* the count and the time; which instant that time is, the row's leading mark says */
@@ -253,11 +296,11 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
    the dividers run the full height, and every child is itself a flex box, so
    its glyph sits on the centre line instead of on the text baseline — the
    height therefore stays `--cap-h` no matter which glyph is inside. */
-.capsule, .fgrp { display: inline-flex; align-items: stretch; flex: 0 0 auto;
+.capsule { display: inline-flex; align-items: stretch; flex: 0 0 auto;
                   height: var(--cap-h); font-size: 11px; line-height: 1;
                   background: var(--chip); border: 1px solid var(--line);
                   border-radius: 12px; overflow: hidden; }
-.capsule > *, .fgrp > * { display: flex; align-items: center; height: auto; padding: 0 6px; white-space: nowrap; }
+.capsule > * { display: flex; align-items: center; height: auto; padding: 0 6px; white-space: nowrap; }
 .cp-x { background: none; border: none; color: var(--red); cursor: pointer; padding: 0 5px; font-size: 10px; opacity: .7; }
 .cp-x:hover { opacity: 1; }
 .seg { padding: 0 7px; cursor: pointer; border-right: 1px solid var(--line); }
