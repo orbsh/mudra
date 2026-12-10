@@ -890,9 +890,18 @@ pub fn App() -> impl IntoView {
                 let levels = match http::tag_layers().await {
                     Ok(l) => l,
                     Err(e) => {
-                        // an daemon without the verb answers "unknown endpoint":
-                        // say it instead of opening nothing at all
-                        web_sys::console::warn_1(&format!("tag_layers: {e}").into());
+                        // The popup is the only surface this path has, and an
+                        // empty click reads as "nothing happened": the reason is
+                        // shown where the menu would have been. (An older daemon
+                        // answers "unknown endpoint /tag_layers".)
+                        set_menu.set(Some(Menu {
+                            x,
+                            y,
+                            title: Some("tags unavailable".into()),
+                            items: Arc::new(vec![(0, e)]),
+                            cols: None,
+                            cb: Arc::new(move |_| set_menu.set(None)),
+                        }));
                         return;
                     }
                 };
@@ -2099,6 +2108,38 @@ fn level_cols(
         }
     }
     cols
+}
+
+/// Run `f` once, `ms` from now, cancelling whatever the same slot armed before.
+///
+/// A burst of hints is one reason to re-read, not N of them: the epoch bumps on
+/// every page and tag write, while the collections the log, hook and adblock
+/// views read never bump it — so a page-open burst used to fire one pull per
+/// hint, N round trips for one changed list. The slot belongs to the caller:
+/// two views must not cancel each other's pull.
+pub(crate) fn later<F>(slot: &std::rc::Rc<std::cell::Cell<i32>>, ms: i32, f: F)
+where
+    F: FnOnce() + 'static,
+{
+    use wasm_bindgen::JsCast;
+    // `once_into_js` wants an FnMut: the callable is taken out of the slot on
+    // the first (and only) run, so a leaked timer cannot run it twice
+    let mut once = Some(f);
+    let cb = wasm_bindgen::prelude::Closure::<dyn FnMut()>::once_into_js(move || {
+        if let Some(f) = once.take() {
+            f();
+        }
+    });
+    let Some(win) = web_sys::window() else { return };
+    if slot.get() != 0 {
+        win.clear_timeout_with_handle(slot.get());
+    }
+    if let Ok(id) = win.set_timeout_with_callback_and_timeout_and_arguments_0(
+        cb.unchecked_ref::<js_sys::Function>(),
+        ms,
+    ) {
+        slot.set(id);
+    }
 }
 
 /// the window's inner height, for a layer that must not fall off the bottom

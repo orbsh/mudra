@@ -33,21 +33,33 @@ pub fn AdblockView(view: ReadSignal<String>, tick: ReadSignal<u64>) -> impl Into
     let filter = Arc::new(std::sync::Mutex::new(String::new()));
     let note = Arc::new(std::sync::Mutex::new(String::new()));
 
+    // One pull per burst, not one per hint: the slot is this view's own, so a
+    // hint arriving 150ms after the last one moves the pull instead of stacking
+    // a second round trip behind it.
+    let pull_at = std::rc::Rc::new(std::cell::Cell::new(0i32));
+    let pull = {
+        let pull_at = std::rc::Rc::clone(&pull_at);
+        move || {
+            crate::later(&pull_at, 150, move || {
+                spawn_local(async move {
+                    match http::adblock_list().await {
+                        Ok(r) => {
+                        set_rows.set(Arc::new(r.rules));
+                        set_err.set(String::new());
+                    }
+                        Err(e) => set_err.set(e),
+                    }
+                });
+            });
+        }
+    };
     Effect::new(move || {
         if view.get() != VIEW {
             return;
         }
         let _ = tick.get();
         let _ = seq.get();
-        spawn_local(async move {
-            match http::adblock_list().await {
-                Ok(r) => {
-                    set_rows.set(Arc::new(r.rules));
-                    set_err.set(String::new());
-                }
-                Err(e) => set_err.set(e),
-            }
-        });
+        pull();
     });
 
     let post: Arc<dyn Fn(&'static str, Value) + Send + Sync> = Arc::new(move |path, body| {

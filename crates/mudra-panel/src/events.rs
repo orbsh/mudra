@@ -34,25 +34,37 @@ pub fn EventsView(view: ReadSignal<String>, tick: ReadSignal<u64>) -> impl IntoV
     let (sel, set_sel) = signal(Arc::new(Vec::<String>::new()));
     let (err, set_err) = signal(String::new());
 
-    // the switch builds this component, so the first effect run IS the
-    // entry pull; after that every epoch hint re-pulls. The `view` guard
-    // covers the one racing case: a hint landing while the branch is
-    // being torn down must not fire a fetch.
+    // The switch builds this component, so the first effect run IS the entry
+    // pull; after that a hint re-pulls — and a burst of hints pulls once, `later`
+    // holds the window. The `view` guard covers the one racing case: a hint
+    // landing while the branch is being torn down must not fire a fetch.
+    // One pull per burst, not one per hint: the slot is this view's own, so a
+    // hint arriving 150ms after the last one moves the pull instead of stacking
+    // a second round trip behind it.
+    let pull_at = std::rc::Rc::new(std::cell::Cell::new(0i32));
+    let pull = {
+        let pull_at = std::rc::Rc::clone(&pull_at);
+        move || {
+            crate::later(&pull_at, 150, move || {
+                spawn_local(async move {
+                    match http::events(TAIL).await {
+                        Ok(r) => {
+                        set_head.set(r.head);
+                        set_rows.set(Arc::new(r.events));
+                        set_err.set(String::new());
+                    }
+                        Err(e) => set_err.set(e),
+                    }
+                });
+            });
+        }
+    };
     Effect::new(move || {
         if view.get() != VIEW {
             return;
         }
         let _ = tick.get();
-        spawn_local(async move {
-            match http::events(TAIL).await {
-                Ok(r) => {
-                    set_head.set(r.head);
-                    set_rows.set(Arc::new(r.events));
-                    set_err.set(String::new());
-                }
-                Err(e) => set_err.set(e),
-            }
-        });
+        pull();
     });
 
     // kinds in first-seen order: the chips must not reshuffle between
