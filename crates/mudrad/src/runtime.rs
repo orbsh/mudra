@@ -97,6 +97,19 @@ pub fn devtools_json(port: u16, path: &str) -> Result<serde_json::Value, String>
     Ok(json)
 }
 
+/// The three moments a thumbnail can be taken from (see `Runtime::page_report`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageStage {
+    /// Still fetching the document.
+    Loading,
+    /// `readyState == "complete"` — the load event ran; images and layout may
+    /// yet move.
+    Loaded,
+    /// Loaded, fonts in, images decoded, and nothing changed since the last
+    /// sample: the moment a picture is worth keeping.
+    Settled,
+}
+
 /// Everything control can do. `Real` talks to the machine; tests use
 /// `Fake` (see tests/control_test.rs).
 pub trait Runtime {
@@ -182,9 +195,18 @@ pub trait Runtime {
     /// `xdg-open` cannot ask for a background open.
     fn open_external(&mut self, url: &str) -> Result<(), String>;
 
-    /// `document.readyState == "complete"` — the page has run its load event,
-    /// which is the earliest moment a thumbnail is worth taking.
-    fn page_ready(&mut self, port: u16, target_id: &str) -> bool;
+    /// How far a live target's own load has got, plus a shape fingerprint of
+    /// what it currently looks like. Playwright's screenshot path waits past
+    /// `load` before it takes the picture (fonts in, nothing moving); this is
+    /// that question asked from the daemon's side, one CDP eval per sample.
+    ///
+    /// The fingerprint is what lets a caller tell "the same page, later" from
+    /// "the page changed under me" without keeping a copy of the pixels:
+    /// scroll height, body text length and image count.
+    ///
+    /// `None` when the target is gone or the eval failed — a page that cannot
+    /// answer must not be mistaken for one that answered `Loading`.
+    fn page_report(&mut self, port: u16, target_id: &str) -> Option<(PageStage, String)>;
     /// A webp thumbnail of the live target, scaled to `width` CSS px at
     /// `quality` (0-100), as encoded bytes. `None` when the target is gone.
     ///
@@ -449,16 +471,46 @@ impl Runtime for Real {
             .map_err(|e| format!("xdg-open {url}: {e}"))
     }
 
-    fn page_ready(&mut self, port: u16, target_id: &str) -> bool {
-        match self.page_command(
-            port,
-            target_id,
-            "Runtime.evaluate",
-            serde_json::json!({"expression": "document.readyState", "returnByValue": true}),
-        ) {
-            Ok(Some(v)) => v["result"]["value"].as_str() == Some("complete"),
-            _ => false,
-        }
+    fn page_report(&mut self, port: u16, target_id: &str) -> Option<(PageStage, String)> {
+        // One eval answers all three questions: the document's own state,
+        // whether the fonts are in and the images decoded, and whether the
+        // page's SHAPE moved since the last sample (a global the page keeps, so
+        // it resets with the document on navigation).
+        //
+        // The shape is scrollHeight / text length / image count — a cheap stand
+        // in for Playwright's "two frames without a layout change". It misses a
+        // background image swapping in, and catches the cases that matter: a
+        // document still growing as scripts and hydration arrive.
+        const PROBE: &str = r#"(() => {
+  const imgs = [...document.images].filter((i) => i.currentSrc || i.src);
+  const shape = [
+    document.documentElement.scrollHeight,
+    document.body ? document.body.innerText.length : 0,
+    imgs.length,
+  ].join('/');
+  const prev = window.__mudraShape;
+  window.__mudraShape = shape;
+  if (document.readyState !== 'complete') return {s: 'loading', shape};
+  const fonts = !document.fonts || document.fonts.status === 'loaded';
+  const decoded = imgs.every((i) => i.complete && i.naturalWidth > 0);
+  return {s: fonts && decoded && prev === shape ? 'settled' : 'loaded', shape};
+})()"#;
+        let answer = self
+            .page_command(
+                port,
+                target_id,
+                "Runtime.evaluate",
+                serde_json::json!({"expression": PROBE, "returnByValue": true}),
+            )
+            .ok()
+            .flatten()?;
+        let value = &answer["result"]["value"];
+        let stage = match value["s"].as_str()? {
+            "settled" => PageStage::Settled,
+            "loaded" => PageStage::Loaded,
+            _ => PageStage::Loading,
+        };
+        Some((stage, value["shape"].as_str()?.to_owned()))
     }
 
     fn thumb(

@@ -209,9 +209,13 @@ impl Runtime for Fake {
         Ok(())
     }
 
-    fn page_ready(&mut self, _port: u16, _target_id: &str) -> bool {
-        // the fake has no page to be ready
-        false
+    fn page_report(
+        &mut self,
+        _port: u16,
+        _target_id: &str,
+    ) -> Option<(mudrad::runtime::PageStage, String)> {
+        // the fake has no page to look at
+        None
     }
 
     fn thumb(

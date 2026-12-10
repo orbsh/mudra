@@ -29,7 +29,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex, broadcast};
 
-use crate::runtime::Runtime;
+use crate::runtime::{PageStage, Runtime};
 use tokio_tungstenite::tungstenite::Message;
 
 use mudra_store::{MudraStore, TargetInfo};
@@ -1347,21 +1347,62 @@ pub async fn inject_pages(port: u16, ctx: &str, infos: &[TargetInfo], hooks: &[S
 /// The scheduler loop (port of `run()`): every 2s, spawn watchers for
 /// running, /proc-alive instances not already watched. The watcher owns
 /// its teardown; a finished handle frees the slot for the next round.
-/// Page thumbnails: one webp per open page, captured once the page is ready.
+/// Page thumbnails: one webp per open page, kept current while the page is
+/// young.
 ///
 /// Shape is the scheduler's — a 2s walk of the open rows — because the fact it
 /// waits on ("this page has finished loading") has no event on our side: the
-/// watcher reports targets, not their readystate, and a capture taken too early
-/// is a picture of a blank window. A page that is not ready yet is simply looked
-/// at again on the next tick.
+/// watcher reports targets, not their readystate.
+///
+/// The first picture is taken as soon as the load event has run, so a hover has
+/// something the moment the reader can see the row. But `load` is not "this is
+/// what the page looks like": hydration, a lazy image and a feed's first batch
+/// all land after it. So the walk keeps asking for a while — the page's shape
+/// (scroll height, text length, image count) against the shape the picture was
+/// taken from — and takes another picture whenever a CALM page has changed,
+/// overwriting the file. Playwright's screenshot path makes the same judgement
+/// from inside (fonts in, a bounding box that stops moving); this is that
+/// question asked from outside the page.
+///
+/// The watching is bounded on purpose: `WATCH` after the first picture, at most
+/// `MAX_SHOTS` pictures, `MIN_GAP` between two of them. A live ticker never
+/// calms down, so it is re-shot on the patience clock instead; a page that stays
+/// still keeps its first picture and costs nothing.
 ///
 /// The key is the page id, so a navigation overwrites the same file and a hover
-/// never chases a moving name. Which url a file was taken from lives in memory:
-/// after a restart the first sight of each open page re-captures it once, which
-/// is cheap and leaves no stale picture behind.
+/// never chases a moving name; a changed url restarts the watch. Which url a
+/// file was taken from lives in memory: after a restart the first sight of each
+/// open page re-captures it, which is cheap and leaves no stale picture.
+/// What the thumbnail walk knows about one page's picture.
+struct Watch {
+    url: String,
+    /// The shape the picture in the file was taken from.
+    shape: String,
+    /// When the first picture was taken: the watch window runs from here.
+    first: std::time::Instant,
+    /// When the last picture was taken: `MIN_GAP` runs from here.
+    last: std::time::Instant,
+    shots: u8,
+}
+
 pub async fn thumbs(d: Arc<Daemon>) {
+    /// How long after its first picture a page may still earn another one: long
+    /// enough for hydration, a lazy image or a first batch of a feed, short
+    /// enough that the walk does not sit on one page all afternoon.
+    const WATCH: std::time::Duration = std::time::Duration::from_secs(45);
+    /// A page that never calls itself settled (a live ticker) is still re-shot
+    /// on a change after this long, instead of never.
+    const SETTLE_PATIENCE: std::time::Duration = std::time::Duration::from_secs(15);
+    /// Least time between two pictures of the same page: a capture rasters the
+    /// whole viewport, and a page that keeps changing would otherwise be shot
+    /// on every tick.
+    const MIN_GAP: std::time::Duration = std::time::Duration::from_secs(4);
+    /// Pictures per page per url. Two are the point (loaded, then settled);
+    /// the third is for a page that hydrates in two visible steps.
+    const MAX_SHOTS: u8 = 3;
+
     let mut ticker = tokio::time::interval(std::time::Duration::from_secs(2));
-    let mut captured: HashMap<u64, String> = HashMap::new();
+    let mut watches: HashMap<u64, Watch> = HashMap::new();
     loop {
         ticker.tick().await;
         let live: Vec<(u64, u16, String, String)> = {
@@ -1385,21 +1426,49 @@ pub async fn thumbs(d: Arc<Daemon>) {
             }
             out
         };
-        captured.retain(|id, _| live.iter().any(|(i, ..)| i == id));
+        watches.retain(|id, _| live.iter().any(|(i, ..)| i == id));
         let Some((width, quality)) = d.thumb_size() else {
             continue;
         };
         for (id, port, target, url) in live {
-            if captured.get(&id) == Some(&url) {
+            let now = std::time::Instant::now();
+            // A picture of another url is a picture of another page: the watch
+            // restarts from nothing.
+            let prev = watches.get(&id).filter(|w| w.url == url);
+            if let Some(w) = prev {
+                if w.shots >= MAX_SHOTS || now.duration_since(w.first) > WATCH {
+                    continue; // this page has had its pictures for this url
+                }
+            }
+            let Some((stage, shape)) = ({
+                let mut rt = d.rt.lock().await;
+                rt.page_report(port, &target)
+            }) else {
+                continue; // target gone or the eval failed: ask again next tick
+            };
+            if stage == PageStage::Loading {
+                continue; // no load event yet: a capture now is a blank window
+            }
+            // Shoot when there is no picture for this url yet, or when the page
+            // has visibly changed since the one in the file AND it is calm
+            // enough to be worth looking at (`Settled`), or — for a page that
+            // never calms down — once the patience clock has run out.
+            let changed = prev.is_some_and(|w| w.shape != shape);
+            let shoot = match prev {
+                None => true,
+                Some(w) => {
+                    changed
+                        && now.duration_since(w.last) >= MIN_GAP
+                        && (stage == PageStage::Settled
+                            || now.duration_since(w.first) > SETTLE_PATIENCE)
+                }
+            };
+            if !shoot {
                 continue;
             }
             let shot = {
                 let mut rt = d.rt.lock().await;
-                if rt.page_ready(port, &target) {
-                    rt.thumb(port, &target, width, quality).ok().flatten()
-                } else {
-                    None
-                }
+                rt.thumb(port, &target, width, quality).ok().flatten()
             };
             let Some(bytes) = shot else { continue };
             let file = d.thumbs_dir.join(format!("{id}.webp"));
@@ -1407,9 +1476,31 @@ pub async fn thumbs(d: Arc<Daemon>) {
                 eprintln!("[mudrad] thumb write {}: {e}", file.display());
                 continue;
             }
-            captured.insert(id, url);
+            watch_insert(&mut watches, id, url, shape, now);
         }
     }
+}
+
+/// Record a picture just taken: the first one starts the watch window, and the
+/// shot budget counts up.
+fn watch_insert(
+    watches: &mut HashMap<u64, Watch>,
+    id: u64,
+    url: String,
+    shape: String,
+    now: std::time::Instant,
+) {
+    let prev = watches.get(&id).filter(|w| w.url == url);
+    watches.insert(
+        id,
+        Watch {
+            shape,
+            first: prev.map(|w| w.first).unwrap_or(now),
+            last: now,
+            shots: prev.map(|w| w.shots).unwrap_or(0) + 1,
+            url,
+        },
+    );
 }
 
 pub async fn scheduler(d: Arc<Daemon>) {
