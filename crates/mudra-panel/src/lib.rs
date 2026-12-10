@@ -447,6 +447,10 @@ pub fn App() -> impl IntoView {
     let (by_id, set_by_id) = signal(IdMap::default());
     let (leaves, set_leaves) = signal(Leaves::default());
     let (pages, set_pages) = signal(Pages::default());
+    // rows the daemon left out of the list (built-in exclusions + pages.exclude):
+    // the header's total reads "n+h" so the number on screen reconciles with
+    // what the store holds instead of looking short for no stated reason
+    let (hidden, set_hidden) = signal(None::<u32>);
 
     let (filters, set_filters) = signal(Arc::new(ui.filters()));
     // The two verbs of that menu, built once: "pick" switches the whole filter to one tag (a second
@@ -571,9 +575,12 @@ pub fn App() -> impl IntoView {
         let q = qrun.get_untracked();
         spawn_local(async move {
             match http::pages(&q).await {
-                Ok(r) => set_pages.update(|p| {
-                    *p = Arc::new(r.pages.into_iter().map(Arc::new).collect())
-                }),
+                Ok(r) => {
+                    set_hidden.set(r.hidden);
+                    set_pages.update(|p| {
+                        *p = Arc::new(r.pages.into_iter().map(Arc::new).collect())
+                    })
+                }
                 Err(e) => web_sys::console::warn_1(&format!("pages: {e}").into()),
             }
         });
@@ -1252,6 +1259,28 @@ pub fn App() -> impl IntoView {
                                         }
                                     }
                                 >{move || if sort_desc.get() { "↓" } else { "↑" }}</button>
+                            </span>
+                            // The list's own size, and how much of the store it
+                            // does not show. A total nobody can reconcile with
+                            // storage is worse than no total: this one says both
+                            // numbers, and the tooltip says where the rest went.
+                            <span
+                                class="count"
+                                title=move || match hidden.get() {
+                                    None => "live pages the daemon listed".to_string(),
+                                    Some(0) => "every live page in the store is in the tree".to_string(),
+                                    Some(h) => format!(
+                                        "{h} live pages are excluded from the tree: built-ins (chrome://, about:, extension pages) and pages.exclude"
+                                    ),
+                                }
+                            >
+                                {move || {
+                                    let n = pages.get().len();
+                                    match hidden.get() {
+                                        Some(h) if h > 0 => format!("{n}+{h}"),
+                                        _ => format!("{n}"),
+                                    }
+                                }}
                             </span>
                         </span>
                         </div>

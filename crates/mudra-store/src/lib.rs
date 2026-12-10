@@ -1701,8 +1701,10 @@ impl MudraStore {
             }
         }
         rows.sort_by_key(|(id, _, _)| *id);
-        let by_id: std::collections::HashMap<u32, (i32, String)> =
-            rows.iter().map(|(id, p, n)| (*id, (*p, n.clone()))).collect();
+        let by_id: std::collections::HashMap<u32, (i32, String)> = rows
+            .iter()
+            .map(|(id, p, n)| (*id, (*p, n.clone())))
+            .collect();
         let mut out: Vec<Vec<(u32, String)>> = vec![Vec::new(); depth.max(1)];
         for (id, parent, name) in rows {
             let mut segs = vec![name];
@@ -1713,7 +1715,9 @@ impl MudraStore {
                 if up < 0 {
                     break;
                 }
-                let Some((p, n)) = by_id.get(&(up as u32)) else { break };
+                let Some((p, n)) = by_id.get(&(up as u32)) else {
+                    break;
+                };
                 segs.push(n.clone());
                 up = *p;
             }

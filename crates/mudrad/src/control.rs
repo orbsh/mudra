@@ -1115,13 +1115,22 @@ impl<'a, R: Runtime> Controller<'a, R> {
         // than one
         let states = self.store.page_states().map_err(serr)?;
         let mut out = Vec::new();
+        // Rows this answer leaves out, counted rather than dropped silently:
+        // the panel shows a total, and a total that cannot be reconciled with
+        // storage is a number nobody can check. Two causes, one tally — what a
+        // reader needs is "how many are not here", not a taxonomy.
+        let mut hidden = 0u32;
         for (ik, inst) in insts {
             let mut pages = by_inst.remove(&ik.id).unwrap_or_default();
             pages.sort_by_key(|(_, p)| p.position);
             // rows written before the filter existed (or by an older daemon)
             // are hidden here rather than deleted: the list is a view
+            let before = pages.len();
             pages.retain(|(_, p)| !crate::pages::hidden_in(&exclude, &p.url));
+            hidden += (before - pages.len()) as u32;
             for (pk, p) in pages {
+                // a committed query narrows the list on purpose — that is
+                // visible in the box, so it is not "hidden"
                 if keep.as_ref().is_some_and(|k| !k.contains(&pk.id)) {
                     continue;
                 }
@@ -1130,7 +1139,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
                 out.push(page_row(pk, &p, &inst, tag_ids, &state));
             }
         }
-        Ok(json!({"pages": out}))
+        Ok(json!({ "pages": out, "hidden": hidden }))
     }
 
     /// POST /set_tags {page_id, tag_ids} — replace the page's whole tag

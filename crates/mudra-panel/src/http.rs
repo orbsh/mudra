@@ -148,6 +148,13 @@ pub struct PageInfo {
 #[derive(serde::Deserialize, Clone, Debug)]
 pub struct Pages {
     pub pages: Vec<PageInfo>,
+    /// Rows the daemon left out of this answer: the built-in exclusion list
+    /// (`chrome://`, `about:`, extension pages) plus `pages.exclude`. Counted so
+    /// the panel's total can be reconciled with what storage holds — a total
+    /// nobody can check is worse than none. `None` is a daemon that does not
+    /// count yet: "nothing hidden" and "not reported" must not read the same.
+    #[serde(default)]
+    pub hidden: Option<u32>,
 }
 
 /// GET /tag_layers — the tree's first three levels, each a list of `(id, path)`.

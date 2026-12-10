@@ -400,7 +400,10 @@ fn a_pinned_page_cannot_be_deleted() {
     s.set_mark(k.id, PageMark::Pinned, 1200).unwrap();
 
     let before = s.epoch().unwrap();
-    assert!(s.delete_page(&k, 1300).is_err(), "a pinned page must not be deletable");
+    assert!(
+        s.delete_page(&k, 1300).is_err(),
+        "a pinned page must not be deletable"
+    );
     assert_eq!(s.epoch().unwrap(), before, "a refused delete must not bump");
     assert_eq!(s.pages.get_row(&k).unwrap().unwrap().deleted_at, 0);
 
@@ -879,11 +882,14 @@ fn tag_layers_lists_the_first_three_levels_with_their_paths() {
 
     let layers = s.tag_layers(3).unwrap();
     assert_eq!(layers.len(), 3, "one list per level asked for");
-    let paths = |level: usize| -> Vec<String> {
-        layers[level].iter().map(|(_, p)| p.clone()).collect()
-    };
+    let paths =
+        |level: usize| -> Vec<String> { layers[level].iter().map(|(_, p)| p.clone()).collect() };
     assert_eq!(paths(0), vec!["topic", "situation"], "roots are level one");
-    assert_eq!(paths(1), vec!["topic::AI"], "a child carries its parent's name");
+    assert_eq!(
+        paths(1),
+        vec!["topic::AI"],
+        "a child carries its parent's name"
+    );
     assert_eq!(paths(2), vec!["topic::AI::ml"]);
     // the id is the row's, so a picker can assign without re-deriving paths
     assert_eq!(layers[1][0].0, ai.id);
