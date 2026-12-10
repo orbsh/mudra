@@ -402,6 +402,10 @@ struct RowCtx {
     open_seg: Arc<dyn Fn(PageInfo, TagNode, usize, f64, f64) + Send + Sync>,
     add_tag: Arc<dyn Fn(u64, Vec<u32>, f64, f64) + Send + Sync>,
     hover: Arc<dyn Fn(u64, f64, f64) + Send + Sync>,
+    /// The pointer left a title: cancel the shot it armed. Without this the
+    /// 250 ms timer fires after the pointer has gone and the preview appears
+    /// somewhere the reader is not.
+    hover_end: Arc<dyn Fn() + Send + Sync>,
 }
 
 /// Panel root: the frame link (epoch bus) + all view state.
@@ -994,6 +998,25 @@ pub fn App() -> impl IntoView {
         })
     };
 
+    let hover_end: Arc<dyn Fn() + Send + Sync> = {
+        let (set_pending, set_generation, timer_id, set_timer_id) =
+            (set_pending, set_generation, timer_id, set_timer_id);
+        Arc::new(move || {
+            // Bump the generation so a timer that is already in flight finds
+            // itself superseded, and drop the request itself: the picture
+            // belongs to the title under the pointer and the pointer is gone.
+            set_generation.update(|g| *g += 1);
+            set_pending.set(None);
+            let last = timer_id.get();
+            if last != 0 {
+                if let Some(win) = web_sys::window() {
+                    win.clear_timeout_with_handle(last);
+                }
+                set_timer_id.set(0);
+            }
+        })
+    };
+
     let active = RwSignal::new(None::<u64>);
     let cx = RowCtx {
         collapsed: set_collapsed,
@@ -1009,6 +1032,7 @@ pub fn App() -> impl IntoView {
         open_seg: Arc::clone(&open_seg),
         add_tag: Arc::clone(&add_tag),
         hover,
+        hover_end,
     };
 
     // header: one row. The surface switch, the tree's own controls (context
@@ -1710,6 +1734,7 @@ fn page_node(nd: Node, cx: RowCtx, depth: usize) -> AnyView {
     // refuses it; reopening is the only way the link can "activate" it).
     let title = p.title.clone();
     let hover_cb = Arc::clone(&cx.hover);
+    let hover_end = Arc::clone(&cx.hover_end);
     let thumbs = cx.thumbnails;
     let shot_sig = cx.shot;
     let url = p.url.clone();
@@ -1755,7 +1780,13 @@ fn page_node(nd: Node, cx: RowCtx, depth: usize) -> AnyView {
                 }
                 hover_cb(page_id, e.client_x() as f64, e.client_y() as f64);
             }}
-            on:mouseleave={move |_| shot_sig.set(None)}
+            on:mouseleave={
+                let end = Arc::clone(&hover_end);
+                move |_| {
+                    shot_sig.set(None);
+                    end(); // a shot armed 100 ms ago must not arrive after this
+                }
+            }
         >{title}</a>
     };
     // the mark, walked by one click per step: unread (a dot) → read (a check) →

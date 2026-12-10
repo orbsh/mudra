@@ -1373,6 +1373,47 @@ pub async fn inject_pages(port: u16, ctx: &str, infos: &[TargetInfo], hooks: &[S
 /// never chases a moving name; a changed url restarts the watch. Which url a
 /// file was taken from lives in memory: after a restart the first sight of each
 /// open page re-captures it, which is cheap and leaves no stale picture.
+/// Delete the pictures of pages that no longer exist. A closed page still has
+/// its row — a delete empties it (tombstone) — so `deleted_at` is the only
+/// question asked here; the file name is the page id and nothing else.
+async fn reap_thumbs(d: &Arc<Daemon>) {
+    let keep: std::collections::HashSet<u64> = {
+        let store = d.store.lock().await;
+        let Ok(keys) = mudra_store::all_keys(&store.pages) else {
+            return;
+        };
+        let mut keep = std::collections::HashSet::new();
+        for k in keys {
+            if store
+                .pages
+                .get_row(&k)
+                .ok()
+                .flatten()
+                .is_some_and(|p| p.deleted_at == 0)
+            {
+                keep.insert(k.id);
+            }
+        }
+        keep
+    };
+    let Ok(dir) = std::fs::read_dir(&d.thumbs_dir) else {
+        return;
+    };
+    for entry in dir.flatten() {
+        let name = entry.file_name();
+        let Some(stem) = name.to_str().and_then(|n| n.strip_suffix(".webp")) else {
+            continue;
+        };
+        let Ok(id) = stem.parse::<u64>() else { continue };
+        if keep.contains(&id) {
+            continue;
+        }
+        if let Err(e) = std::fs::remove_file(entry.path()) {
+            eprintln!("[mudrad] thumb reap {}: {e}", entry.path().display());
+        }
+    }
+}
+
 /// What the thumbnail walk knows about one page's picture.
 struct Watch {
     url: String,
@@ -1403,8 +1444,18 @@ pub async fn thumbs(d: Arc<Daemon>) {
 
     let mut ticker = tokio::time::interval(std::time::Duration::from_secs(2));
     let mut watches: HashMap<u64, Watch> = HashMap::new();
+    let mut tick: u64 = 0;
     loop {
         ticker.tick().await;
+        tick += 1;
+        // A picture belongs to a page row. Closing a page keeps the row (the
+        // reader may come back), so it keeps its picture; DELETING the row
+        // leaves nothing to hover, so the file is debris. Reap once a minute —
+        // the delete verb is not the only way a row can go, and a file whose
+        // row is gone would sit there for the life of the store.
+        if tick % 30 == 0 {
+            reap_thumbs(&d).await;
+        }
         let live: Vec<(u64, u16, String, String)> = {
             let store = d.store.lock().await;
             let Ok(pages) = store.live_pages() else { continue };
