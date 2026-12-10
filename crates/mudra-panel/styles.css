@@ -218,10 +218,15 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 /* tags stay on the link's line; more capsules than fit scroll sideways */
 /* ONE pill for the whole row, not a pill per tag: this strip is a single control
    (read, remove, add), so it reads as one box and the ＋ closes it on the right. */
-.tags { display: flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0;
+.tags { display: flex; align-items: center; gap: 3px; flex: 0 1 auto; min-width: 0;
         overflow-x: auto; scrollbar-width: none;
-        height: 18px; box-sizing: border-box; padding: 0 3px 0 4px;
+        height: 18px; box-sizing: border-box; padding: 0;
         border: 1px solid var(--line); border-radius: 9px; }
+/* Nothing to enclose yet: the ＋ stands alone, and it is the ring then — the
+   pill's own outline would be a second circle around nothing. */
+.tags.only { border-color: transparent; }
+/* Inside the pill the ＋ is a glyph, not a second capsule: no ring of its own. */
+.tags:not(.only) .b.add { border: none; background: none; }
 /* the row's capsules and its ＋ are one notch smaller than the filter bar's: they sit on a line of
    title text, and at `--cap-h` they were taller than the chip they imitate, with padding to match */
 /* the segments inside that pill carry no frame of their own — a box inside a box
@@ -409,3 +414,16 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 .tn-edit::selection { background: var(--sel); color: var(--on-sel); }
 .tagmap-err { color: var(--red); font-size: 12px; padding: 2px 8px; }
 .tagmap-empty { color: var(--muted); padding: 12px; }
+
+/* A root tag starts here: the blank area under the tree, at its left edge. */
+.tn-root { position: absolute; width: 20px; height: 20px; padding: 0;
+           background: none; border: 1px dashed var(--line); border-radius: 6px;
+           color: var(--muted); font-size: 12px; line-height: 1; cursor: pointer;
+           display: inline-flex; align-items: center; justify-content: center; }
+.tn-root:hover { border-color: var(--sel); color: var(--fg); }
+
+/* A picker with no level to drill from: the tree's first three levels, side by
+   side, every entry a click away. */
+.mcols { display: flex; gap: 12px; align-items: flex-start; }
+.mcol { display: flex; flex-direction: column; min-width: 76px; }
+.mcol-h { font-size: 10px; color: var(--muted); padding: 2px 6px 4px; }

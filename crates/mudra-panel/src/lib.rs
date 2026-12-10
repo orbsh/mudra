@@ -366,6 +366,11 @@ struct Menu {
     y: f64,
     title: Option<String>,
     items: Arc<Vec<(u32, String)>>,
+    /// when set, the popup draws these columns instead of `items`: a head (may
+    /// be empty) and entries as `(id, label, path)` — label is the last segment,
+    /// path the tooltip. A picker over the whole tree has no level to drill
+    /// from, so it shows the levels themselves, side by side.
+    cols: Option<Arc<Vec<(String, Vec<(u32, String, String)>)>>>,
     cb: Arc<dyn Fn(u32) + Send + Sync>,
 }
 
@@ -862,6 +867,7 @@ pub fn App() -> impl IntoView {
                 y,
                 title: None,
                 items: Arc::new(siblings),
+                cols: None,
                 cb: Arc::new(move |id: u32| {
                     let mut ids: Vec<u32> =
                         cur.iter().copied().filter(|t| *t != tag_id).collect();
@@ -872,38 +878,61 @@ pub fn App() -> impl IntoView {
             }));
         })
     };
-    // ＋ on the row: a drill-down picker over the tag forest. It opens at the
-    // pointer (it used to sit at 0,0 = the page's top-left corner) and walks
-    // one level per click — roots first, then their children — instead of
-    // dumping every leaf as a full path.
+    // ＋ on the row: three columns — the tree's first three levels — straight
+    // from the daemon's own scan. A page's tags are a set, not a place, so there
+    // is no "current level" here to centre a neighbourhood on: the picker shows
+    // the levels themselves and every entry is assignable in one click.
     let add_tag: Arc<dyn Fn(u64, Vec<u32>, f64, f64) + Send + Sync> = {
-        let (roots, set_menu, set_tags) = (roots, set_menu, Arc::clone(&set_tags));
+        let (set_menu, set_tags) = (set_menu, Arc::clone(&set_tags));
         Arc::new(move |page_id: u64, cur: Vec<u32>, x: f64, y: f64| {
-            let forest = roots.get();
-            // every plain root is offered, including one with no children: the
-            // drill assigns a pick that has nowhere deeper to go, so filtering
-            // `!r.children.is_empty()` here only made leaf roots (a `topic`
-            // standing alone) impossible to assign at all. Rank roots stay out:
-            // they are the axis row, not tags.
-            let items: Vec<(u32, String)> = forest
-                .iter()
-                .filter(|r| plain_tag(r))
-                .map(|r| (r.id, r.name.clone()))
-                .collect();
-            if items.is_empty() {
-                set_menu.set(None);
-                return;
-            }
-            set_menu.set(Some(drill_menu(
-                x,
-                y,
-                page_id,
-                Arc::new(cur),
-                Arc::clone(&forest),
-                items,
-                Arc::clone(&set_tags),
-                set_menu,
-            )));
+            let set_tags = Arc::clone(&set_tags);
+            spawn_local(async move {
+                let levels = match http::tag_layers().await {
+                    Ok(l) => l,
+                    Err(e) => {
+                        // an daemon without the verb answers "unknown endpoint":
+                        // say it instead of opening nothing at all
+                        web_sys::console::warn_1(&format!("tag_layers: {e}").into());
+                        return;
+                    }
+                };
+                let mut cols: Vec<(String, Vec<(u32, String, String)>)> = Vec::new();
+                for col in levels {
+                    if col.is_empty() {
+                        continue;
+                    }
+                    // the column shows the last segment; the full path is the
+                    // tooltip, so a name never has to spell its way home
+                    let items: Vec<(u32, String, String)> = col
+                        .into_iter()
+                        .map(|(id, path)| {
+                            let label = path.rsplit("::").next().unwrap_or(&path).to_string();
+                            (id, label, path)
+                        })
+                        .collect();
+                    cols.push((String::new(), items));
+                }
+                if cols.is_empty() {
+                    set_menu.set(None);
+                    return;
+                }
+                let cur = Arc::new(cur);
+                set_menu.set(Some(Menu {
+                    x,
+                    y,
+                    title: Some("Assign tag".into()),
+                    items: Arc::new(Vec::new()),
+                    cols: Some(Arc::new(cols)),
+                    cb: Arc::new(move |picked: u32| {
+                        let mut next: Vec<u32> = (*cur).clone();
+                        if !next.contains(&picked) {
+                            next.push(picked);
+                        }
+                        (set_tags)(page_id, next);
+                        set_menu.set(None);
+                    }),
+                }));
+            });
         })
     };
 
@@ -1318,12 +1347,24 @@ pub fn App() -> impl IntoView {
     let popups = view! {
         // An empty item list never renders: the popup used to show up as a
         // bare strip when the clicked level had no children to offer.
-        <Show when=move || menu.get().is_some_and(|m| !m.items.is_empty()) fallback=|| ()>
+        <Show
+            when=move || menu.get().is_some_and(|m| !m.items.is_empty() || m.cols.is_some())
+            fallback=|| ()
+        >
             <div
                 class="menu"
                 style=move || {
                     menu.get()
-                        .map(|m| format!("left:{}px;top:{}px", m.x, m.y))
+                        // never open past the bottom edge: the popup scrolls
+                        // inside 320px, and a menu whose last rows sit under the
+                        // window cannot be used at all
+                        .map(|m| {
+                            format!(
+                                "left:{}px;top:{}px",
+                                m.x,
+                                m.y.min((window_height() - 336.0).max(8.0))
+                            )
+                        })
                         .unwrap_or_default()
                 }
                 on:click=|e: leptos::ev::MouseEvent| e.stop_propagation()
@@ -1336,23 +1377,57 @@ pub fn App() -> impl IntoView {
                         {move || menu.get().and_then(|m| m.title).unwrap_or_default()}
                     </div>
                 </Show>
-                <For
-                    each=move || {
-                        menu.get()
-                            .map(|m| (*m.items).clone())
-                            .unwrap_or_default()
-                    }
-                    key=|(id, _)| *id
-                    children=move |(id, label): (u32, String)| view! {
-                        // the callback decides whether the menu closes or
-                        // replaces itself with the next level
-                        <button class="menu-item" on:click={move |_| {
-                            if let Some(m) = menu.get_untracked() {
-                                (m.cb)(id);
+                {move || {
+                    let Some(m) = menu.get() else { return ().into_any() };
+                    // Every item calls the menu's own callback: whether a pick
+                    // closes the popup is the caller's business, not the view's.
+                    match m.cols {
+                        Some(cols) => {
+                            let mut out: Vec<AnyView> = Vec::new();
+                            for (head, items) in cols.iter() {
+                                let mut btns: Vec<AnyView> = Vec::new();
+                                for (id, label, path) in items {
+                                    let (id, label, path) = (*id, label.clone(), path.clone());
+                                    let cb = Arc::clone(&m.cb);
+                                    btns.push(
+                                        view! {
+                                            <button class="menu-item" title=path
+                                                on:click=move |_| (cb)(id)>{label}</button>
+                                        }
+                                        .into_any(),
+                                    );
+                                }
+                                out.push(
+                                    view! {
+                                        <div class="mcol">
+                                            {(!head.is_empty()).then(|| view! {
+                                                <div class="mcol-h">{head.clone()}</div>
+                                            })}
+                                            {btns}
+                                        </div>
+                                    }
+                                    .into_any(),
+                                );
                             }
-                        }}>{label}</button>
+                            view! { <div class="mcols">{out}</div> }.into_any()
+                        }
+                        None => {
+                            let mut btns: Vec<AnyView> = Vec::new();
+                            for (id, label) in m.items.iter() {
+                                let (id, label) = (*id, label.clone());
+                                let cb = Arc::clone(&m.cb);
+                                btns.push(
+                                    view! {
+                                        <button class="menu-item"
+                                            on:click=move |_| (cb)(id)>{label}</button>
+                                    }
+                                    .into_any(),
+                                );
+                            }
+                            view! { <div>{btns}</div> }.into_any()
+                        }
                     }
-                />
+                }}
             </div>
         </Show>
         <Show when=move || shot.get().is_some() fallback=|| ()>
@@ -1790,8 +1865,9 @@ fn page_node(nd: Node, cx: RowCtx, depth: usize) -> AnyView {
         }
         out
     };
+    let only_add = Arc::clone(&cur_tags);
     let row2 = view! {
-        <div class="tags">
+        <div class="tags" class:only=move || only_add.is_empty()>
             <For
                 each={
                     let cur_tags = std::sync::Arc::clone(&cur_tags);
@@ -1942,52 +2018,6 @@ fn find_tag(nodes: &[TagNode], id: u32) -> Option<&TagNode> {
         }
     }
     None
-}
-
-/// One level of the add-tag drill. The popup shows the first level and walks
-/// down one click at a time: a pick with children replaces the menu with the
-/// next level, a leaf pick assigns and closes. Shared by every level, so no
-/// label ever has to spell a full path.
-#[allow(clippy::too_many_arguments)]
-fn drill_menu(
-    x: f64,
-    y: f64,
-    page_id: u64,
-    cur: Arc<Vec<u32>>,
-    forest: Arc<Vec<TagNode>>,
-    items: Vec<(u32, String)>,
-    set_tags: Arc<dyn Fn(u64, Vec<u32>) + Send + Sync>,
-    set_menu: WriteSignal<Option<Menu>>,
-) -> Menu {
-    let cb: Arc<dyn Fn(u32) + Send + Sync> = Arc::new(move |picked: u32| {
-        let kids: Vec<(u32, String)> = find_tag(&forest, picked)
-            .map(|n| {
-                n.children
-                    .iter()
-                    .filter(|c| plain_tag(c))
-                    .map(|c| (c.id, c.name.clone()))
-                    .collect()
-            })
-            .unwrap_or_default();
-        if kids.is_empty() {
-            let mut next: Vec<u32> = (*cur).clone();
-            next.push(picked);
-            (set_tags)(page_id, next);
-            set_menu.set(None);
-        } else {
-            set_menu.set(Some(drill_menu(
-                x,
-                y,
-                page_id,
-                Arc::clone(&cur),
-                Arc::clone(&forest),
-                kids,
-                Arc::clone(&set_tags),
-                set_menu,
-            )));
-        }
-    });
-    Menu { x, y, title: Some("Assign tag".into()), items: Arc::new(items), cb }
 }
 
 /// The filter chips grouped by tag-tree prefix: `situation::inbox` and

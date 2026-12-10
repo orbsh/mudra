@@ -83,7 +83,8 @@ fn free_name(taken: &[String]) -> String {
 /// Add a child under a node and open its editor: `(parent, names of its
 /// children)`. The name is not asked for beforehand — the name belongs in the
 /// tree, next to the siblings it has to be distinct from.
-type Create = Arc<dyn Fn(u32, Vec<String>) + Send + Sync>;
+/// `None` is a root: a new tree starts with nothing to hang a child on.
+type Create = Arc<dyn Fn(Option<u32>, Vec<String>) + Send + Sync>;
 
 #[derive(Clone, PartialEq)]
 struct Placed {
@@ -192,8 +193,8 @@ pub fn TagsView(roots: ReadSignal<Arc<Vec<TagNode>>>, tick: ReadSignal<u64>) -> 
     let dragging = RwSignal::new(None::<u32>);
     let over = RwSignal::new(None::<u32>);
     // a creation in flight: the (parent, name) the editor must open on once the
-    // pushed row carrying it exists
-    let (wanted, set_wanted) = signal(None::<(u32, String)>);
+    // pushed row carrying it exists. `None` as the parent means a root.
+    let (wanted, set_wanted) = signal(None::<(Option<u32>, String)>);
 
     let post: Post = Arc::new(move |verb: &'static str, body: serde_json::Value| {
         spawn_local(async move {
@@ -217,12 +218,15 @@ pub fn TagsView(roots: ReadSignal<Arc<Vec<TagNode>>>, tick: ReadSignal<u64>) -> 
     // id under `id` on every reply, so a payload field of that name is lost. The
     // new node is found the way the reader finds it — by (parent, free name) —
     // once the push carrying it lands.
-    let create: Create = Arc::new(move |parent: u32, taken: Vec<String>| {
+    let create: Create = Arc::new(move |parent: Option<u32>, taken: Vec<String>| {
         let name = free_name(&taken);
+        // the store says "root" with an id of its own: -1 is the parent of
+        // everything that has none
+        let parent_id = parent.map(|p| p as i64).unwrap_or(-1);
         spawn_local(async move {
             match http::verb(
                 "/create_tag",
-                serde_json::json!({ "parent_id": parent, "name": name }),
+                serde_json::json!({ "parent_id": parent_id, "name": name }),
             )
             .await
             {
@@ -252,7 +256,7 @@ pub fn TagsView(roots: ReadSignal<Arc<Vec<TagNode>>>, tick: ReadSignal<u64>) -> 
     Effect::new(move |_| {
         let Some((parent, name)) = wanted.get() else { return };
         let (placed, ..) = model.get();
-        if let Some(p) = placed.iter().find(|p| p.parent == Some(parent) && p.name == name) {
+        if let Some(p) = placed.iter().find(|p| p.parent == parent && p.name == name) {
             editing.set(Some(p.id));
             set_wanted.set(None);
         }
@@ -331,6 +335,32 @@ pub fn TagsView(roots: ReadSignal<Arc<Vec<TagNode>>>, tick: ReadSignal<u64>) -> 
                             {nodes}
                         }
                     }}
+                    // A root tag starts in the blank area UNDER the tree, at its
+                    // left edge: the nodes' own ＋ adds beneath a node, and an
+                    // empty tree has no node to hang one on.
+                    <button
+                        class="tn-root"
+                        title="new root tag"
+                        style=move || {
+                            let (_, rows, _) = model.get();
+                            format!(
+                                "left:0px;top:{}px",
+                                rows.max(1) as f64 * ROW_H + NODE_H + 8.0
+                            )
+                        }
+                        on:click={
+                            let create = Arc::clone(&create);
+                            move |_| {
+                                let (placed, ..) = model.get_untracked();
+                                let taken: Vec<String> = placed
+                                    .iter()
+                                    .filter(|p| p.parent.is_none())
+                                    .map(|p| p.name.clone())
+                                    .collect();
+                                (create)(None, taken);
+                            }
+                        }
+                    >"＋"</button>
                     // The editor sits NEXT TO the rebuilt block, not inside a node. Any epoch push
                     // re-creates every node, so an editor rendered in one of them is
                     // destroyed mid-keystroke — the blur that follows then reads as "the
@@ -375,7 +405,7 @@ fn TagNode(
 
     let add = {
         let create = Arc::clone(&create);
-        move |_| (create)(id, taken.clone())
+        move |_| (create)(Some(id), taken.clone())
     };
     let del = {
         let post = Arc::clone(&post);
