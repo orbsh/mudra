@@ -12,6 +12,7 @@
 use std::sync::Arc;
 
 use leptos::prelude::*;
+use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
 
 use crate::http::{self, TagNode};
@@ -21,10 +22,40 @@ pub const VIEW: &str = "tags";
 
 /// Node box and the gaps between columns/rows: one place, so the SVG edges and
 /// the boxes cannot disagree about where a node ends.
-const NODE_W: f64 = 148.0;
 const NODE_H: f64 = 24.0;
 const COL_GAP: f64 = 52.0;
 const ROW_H: f64 = 30.0;
+/// One node's horizontal chrome: 6px of padding each side and the two borders.
+const NODE_PAD: f64 = 14.0;
+/// No node is narrower than this, so a one-character tag is still a box.
+const NODE_MIN: f64 = 40.0;
+
+/// The width a name needs at the node's own type. Measured, not guessed: the
+/// nodes are absolutely placed, so a column's geometry has to exist before the
+/// DOM does — a tree whose columns are guessed draws edges into empty space.
+fn name_width(name: &str) -> f64 {
+    thread_local! {
+        static CTX: std::cell::RefCell<Option<web_sys::CanvasRenderingContext2d>> =
+            std::cell::RefCell::new(None);
+    }
+    CTX.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if slot.is_none() {
+            let Some(doc) = web_sys::window().and_then(|w| w.document()) else { return NODE_MIN };
+            let Ok(el) = doc.create_element("canvas") else { return NODE_MIN };
+            let Ok(canvas) = el.dyn_into::<web_sys::HtmlCanvasElement>() else { return NODE_MIN };
+            let Ok(Some(raw)) = canvas.get_context("2d") else { return NODE_MIN };
+            let Ok(ctx) = raw.dyn_into::<web_sys::CanvasRenderingContext2d>() else { return NODE_MIN };
+            ctx.set_font("12px \"Noto Sans CJK SC\", sans-serif");
+            *slot = Some(ctx);
+        }
+        match slot.as_ref() {
+            Some(ctx) => (ctx.measure_text(name).map(|m| m.width()).unwrap_or(0.0) + NODE_PAD)
+                .max(NODE_MIN),
+            None => NODE_MIN,
+        }
+    })
+}
 
 /// One verb poster, shared by every node: a write, then the epoch hint that
 /// re-pulls the forest (the panel's push fills in what the write changed).
@@ -65,12 +96,12 @@ struct Placed {
     row: usize,
     parent: Option<u32>,
     rank: bool,
+    /// the box: `x` from the column's left edge, `w` the name's measured width
+    x: f64,
+    w: f64,
 }
 
 impl Placed {
-    fn x(&self) -> f64 {
-        self.depth as f64 * (NODE_W + COL_GAP)
-    }
     fn y(&self) -> f64 {
         self.row as f64 * ROW_H
     }
@@ -103,6 +134,8 @@ fn layout(roots: &[TagNode]) -> (Vec<Placed>, usize) {
                 row: 0,
                 parent,
                 rank: n.rank.is_some() || n.rank_axis.is_some(),
+                x: 0.0,
+                w: 0.0,
             });
             if n.children.is_empty() {
                 out[at].row = *rows;
@@ -118,6 +151,26 @@ fn layout(roots: &[TagNode]) -> (Vec<Placed>, usize) {
     let mut out = Vec::new();
     let mut rows = 0usize;
     walk(roots, 0, None, "", &mut rows, &mut out);
+    // A column is as wide as its widest node and the columns accumulate left to
+    // right: per-node widths alone would leave a ragged left edge, and the
+    // indent is what says "this box is one level down".
+    let mut cols: Vec<f64> = Vec::new();
+    for p in &mut out {
+        p.w = name_width(&p.name);
+        if cols.len() <= p.depth {
+            cols.resize(p.depth + 1, NODE_MIN);
+        }
+        cols[p.depth] = cols[p.depth].max(p.w);
+    }
+    let mut lefts: Vec<f64> = Vec::with_capacity(cols.len());
+    let mut at = 0.0;
+    for w in &cols {
+        lefts.push(at);
+        at += w + COL_GAP;
+    }
+    for p in &mut out {
+        p.x = lefts[p.depth];
+    }
     (out, rows)
 }
 
@@ -125,8 +178,8 @@ fn layout(roots: &[TagNode]) -> (Vec<Placed>, usize) {
 /// points sit at the midpoint of the gap, which is what makes the curve leave
 /// and enter horizontally instead of at an angle.
 fn edge(parent: &Placed, child: &Placed) -> String {
-    let (x1, y1) = (parent.x() + NODE_W, parent.y() + NODE_H / 2.0);
-    let (x2, y2) = (child.x(), child.y() + NODE_H / 2.0);
+    let (x1, y1) = (parent.x + parent.w, parent.y() + NODE_H / 2.0);
+    let (x2, y2) = (child.x, child.y() + NODE_H / 2.0);
     let mx = (x1 + x2) / 2.0;
     format!("M {x1} {y1} C {mx} {y1}, {mx} {y2}, {x2} {y2}")
 }
@@ -189,7 +242,7 @@ pub fn TagsView(roots: ReadSignal<Arc<Vec<TagNode>>>, tick: ReadSignal<u64>) -> 
         let (placed, rows) = layout(&roots.get());
         let width = placed
             .iter()
-            .map(|p| p.x() + NODE_W)
+            .map(|p| p.x + p.w)
             .fold(0.0_f64, f64::max);
         (placed, rows, width)
     });
@@ -212,7 +265,7 @@ pub fn TagsView(roots: ReadSignal<Arc<Vec<TagNode>>>, tick: ReadSignal<u64>) -> 
         let id = editing.get()?;
         let (placed, ..) = model.get();
         let p = placed.iter().find(|p| p.id == id)?;
-        Some((p.id, p.x(), p.y(), p.name.clone()))
+        Some((p.id, p.x, p.y(), p.w, p.name.clone()))
     });
 
     view! {
@@ -287,8 +340,8 @@ pub fn TagsView(roots: ReadSignal<Arc<Vec<TagNode>>>, tick: ReadSignal<u64>) -> 
                     // that does not exist yet.
                     <Show when=move || target.get().is_some() fallback=|| ()>
                         {move || match target.get() {
-                            Some((id, x, y, name)) => view! {
-                                <EditBox id=id name=name at=(x, y) editing=editing />
+                            Some((id, x, y, w, name)) => view! {
+                                <EditBox id=id name=name at=(x, y, w) editing=editing />
                             }
                             .into_any(),
                             None => ().into_any(),
@@ -318,7 +371,7 @@ fn TagNode(
     let rank = node.rank;
     let name = node.name.clone();
     let path = node.path.clone();
-    let style = format!("left:{}px;top:{}px;width:{}px", node.x(), node.y(), NODE_W);
+    let style = format!("left:{}px;top:{}px;width:{}px", node.x, node.y(), node.w);
 
     let add = {
         let create = Arc::clone(&create);
@@ -395,7 +448,12 @@ fn TagNode(
 /// The in-place name editor: a field laid over the node it renames. Enter
 /// commits, Escape drops, the caret is in it the moment it appears.
 #[component]
-fn EditBox(id: u32, name: String, at: (f64, f64), editing: RwSignal<Option<u32>>) -> impl IntoView {
+fn EditBox(
+    id: u32,
+    name: String,
+    at: (f64, f64, f64),
+    editing: RwSignal<Option<u32>>,
+) -> impl IntoView {
     let post: Post = expect_context();
     let el = NodeRef::<leptos::html::Input>::new();
     let seed = name.clone();
@@ -427,7 +485,7 @@ fn EditBox(id: u32, name: String, at: (f64, f64), editing: RwSignal<Option<u32>>
     };
     let style = format!(
         "left:{}px;top:{}px;width:{}px;height:{}px",
-        at.0, at.1, NODE_W, NODE_H
+        at.0, at.1, at.2, NODE_H
     );
     view! {
         <input
