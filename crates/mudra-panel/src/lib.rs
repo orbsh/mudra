@@ -319,12 +319,15 @@ impl SortKey {
         }
     }
     /// The row's value for this key — the one comparison `build` needs, so the
-    /// ranking lives in one place instead of a branch per key.
-    fn of(self, p: &PageInfo) -> u8 {
+    /// ranking lives in one place instead of a branch per key. The second
+    /// number is the tiebreak the key itself carries: inside one rating, the
+    /// page that keeps coming back outranks the one that was rated and left.
+    /// Time order has none — the instant already is its key.
+    fn of(self, p: &PageInfo) -> (u8, u32) {
         match self {
-            Self::Recent => 0,
-            Self::Importance => p.importance,
-            Self::Urgency => p.urgency,
+            Self::Recent => (0, 0),
+            Self::Importance => (p.importance, p.opens),
+            Self::Urgency => (p.urgency, p.opens),
         }
     }
 }
@@ -686,15 +689,15 @@ pub fn App() -> impl IntoView {
                     })
                     .cloned()
                     .collect();
-                // the chosen order, recency as the tiebreak: two rows with the same number still
-                // read top-down by time. Ascending mirrors the whole comparison, not just the
-                // number — "oldest first" that still put the newest of each tie on top would be
-                // two orders at once.
+                // the chosen order, recency as the tiebreak: two rows with the same number and the
+                // same count still read top-down by the clock the row is showing. Ascending
+                // mirrors the whole comparison, not just the number — "oldest first" that still
+                // put the newest of each tie on top would be two orders at once.
                 rows.sort_by(|a, b| {
                     let c = order
                         .of(a)
                         .cmp(&order.of(b))
-                        .then_with(|| a.opened_at.cmp(&b.opened_at));
+                        .then_with(|| shown_at(a).cmp(&shown_at(b)));
                     if desc { c.reverse() } else { c }
                 });
                 rows.into_iter()
@@ -1622,24 +1625,14 @@ fn page_node(nd: Node, cx: RowCtx, depth: usize) -> AnyView {
             >{glyph}</button>
         }
     };
-    // the meta line: the count when it says something, and the time — which
-    // instant that time is (last open, or the finish) the row's own leading mark
-    // already says, so the line does not repeat it
-    let opens = p.opens;
+    // the meta line: the time — which instant that time is (last open, or the
+    // finish) the row's own leading mark already says, so the line does not
+    // repeat it, and how often the page came back is the log's business, not a
+    // number beside the clock
     let opens_at = p.opens_at.clone();
-    let opened_at = if p.last_open != 0 { p.last_open } else { p.opened_at };
+    let when = shown_at(&p);
     let done_at = p.done_at;
     let finished = read && done_at != 0;
-    // a pinned page's time is the pin: its log stopped moving, so the only
-    // instant that still means something is the one the reader fixed
-    let when = if pinned && p.pin_at != 0 {
-        p.pin_at
-    } else if finished {
-        done_at
-    } else {
-        opened_at
-    };
-    let multi = opens > 1;
     // Hovering the meta opens the log itself: every instant the page came back,
     // newest first, capped at a dozen (older ones are counted, not dropped in
     // silence). The layer is fixed: the tree scrolls, and a child popover would
@@ -1709,9 +1702,6 @@ fn page_node(nd: Node, cx: RowCtx, depth: usize) -> AnyView {
             on:mouseenter=open_log
             on:mouseleave=close_log
         >
-            <Show when=move || multi fallback=|| ()>
-                <b>{format!("{opens}×")}</b>
-            </Show>
             <i>{move || time_ago(when)}</i>
         </span>
     };
@@ -2088,6 +2078,24 @@ fn window_height() -> f64 {
         .and_then(|w| w.inner_height().ok())
         .and_then(|h| h.as_f64())
         .unwrap_or(800.0)
+}
+
+/// The instant a row's meta line shows. The leading mark already says which one
+/// it is — the pin for a kept page (its log stopped moving, so the only instant
+/// still meaning anything is the one the reader fixed), the finish for a read
+/// page, otherwise the last time it came back. The tree's time order reads the
+/// same instant: a tie the reader sees is a tie between the clocks on the rows,
+/// never between times the rows are not showing.
+fn shown_at(p: &PageInfo) -> u64 {
+    if p.pinned && p.pin_at != 0 {
+        p.pin_at
+    } else if p.read && p.done_at != 0 {
+        p.done_at
+    } else if p.last_open != 0 {
+        p.last_open
+    } else {
+        p.opened_at
+    }
 }
 
 /// "12-09 11:28" in the reader's own hours: the log is read by a person, and a

@@ -223,13 +223,13 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 .tags .capsule > * { padding: 0 2px; }
 .tags .b.add { width: 16px; height: 16px; font-size: 11px; }
 .tags::-webkit-scrollbar { display: none; }
-/* ---- the meta line: a mark for what its time means, and the log behind it ---- */
-/* the count and the time; which instant that time is, the row's leading mark says */
+/* ---- the meta line: the time, and the log behind it ---- */
+/* only the time; which instant it is, the row's leading mark says, and how often
+   the page came back is the log's business, not a number beside the clock */
 .meta {
   color: var(--muted); font-size: 11px; flex-shrink: 0;
   display: inline-flex; align-items: center; gap: 3px; cursor: default;
 }
-.meta b { font-weight: 500; color: var(--fg); opacity: 0.72; }
 .meta i { font-style: normal; }
 
 /* the whole log on hover: fixed, so the tree's scroll cannot cut it off, and
