@@ -272,8 +272,12 @@ pub fn TagsView(roots: ReadSignal<Arc<Vec<TagNode>>>, tick: ReadSignal<u64>) -> 
         Some((p.id, p.x, p.y(), p.w, p.name.clone()))
     });
 
+    // The canvas scrolls inside the surface; its scrollbar is hidden like the
+    // tree's, so it reports its position to the same corner mark.
+    let set_pos: leptos::prelude::WriteSignal<Option<u32>> = expect_context();
+
     view! {
-        <section class="tagmap">
+        <section class="tagmap" on:scroll=move |ev| crate::mark_scroll(&ev, set_pos)>
             <Show when=move || !err.get().is_empty() fallback=|| ()>
                 <div class="tagmap-err">{move || err.get()}</div>
             </Show>

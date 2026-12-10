@@ -1335,12 +1335,41 @@ pub fn App() -> impl IntoView {
             leptos::leptos_dom::helpers::set_timeout(move || grow(), std::time::Duration::from_millis(0));
         });
     }
+    // Where the list is scrolled to. The console carries no scrollbar — the same
+    // rule the page bar follows on every hosted page: the classic scrollbar
+    // paints above all elements and cannot be put behind anything, so the
+    // position moves to a mark in the corner instead.
+    let (pos, set_pos) = signal(None::<u32>);
+    provide_context(set_pos);
+    // The mark must already be right before the first scroll: overflow is only
+    // known once the rows are in the DOM, so it is measured a turn later and
+    // again whenever the list changes length.
+    Effect::new(move |_| {
+        let _ = view.get();
+        let _ = tree.get();
+        let _ = pages.get();
+        let node = tree_ref;
+        leptos::leptos_dom::helpers::set_timeout(
+            move || {
+                if let Some(el) = node.get() {
+                    mark_at(el.as_ref(), set_pos);
+                }
+            },
+            // one frame, not the same tick: the rows are patched into the DOM
+            // after this effect runs, and a readout taken before the patch is a
+            // readout of the empty list
+            std::time::Duration::from_millis(16),
+        );
+    });
     let main = view! {
         <main
             class="tree"
             node_ref=tree_ref
             style=move || format!("--rowpad: {}px", row_pad.get())
-            on:scroll=move |_| maybe_grow()
+            on:scroll=move |ev| {
+                maybe_grow();
+                mark_scroll(&ev, set_pos);
+            }
         >
             <Show when=move || view.get() == "pages" fallback=|| ()>
                 <For
@@ -1507,6 +1536,14 @@ pub fn App() -> impl IntoView {
                 {main}
             </div>
             {popups}
+            // Where the list is scrolled to, in the corner: the console has no
+            // scrollbar to read it off. Hidden when the list fits — a mark that
+            // says 0% on content you can see all of is noise.
+            <Show when=move || pos.get().is_some() fallback=|| ()>
+                <span class="pos" title="where the list is scrolled to">
+                    {move || format!("{}%", pos.get().unwrap_or(0))}
+                </span>
+            </Show>
         </div>
     }
 }
@@ -2172,6 +2209,31 @@ where
 }
 
 /// the window's inner height, for a layer that must not fall off the bottom
+/// Put a scroll position into the corner mark: how far down the content is, as
+/// a percentage. `None` when the content fits, so the mark stays out of the way
+/// on a short list. The console has no scrollbar to read this off (see
+/// `styles.css`); this is the whole of that readout.
+pub(crate) fn mark_at(
+    el: &web_sys::Element,
+    set_pos: leptos::prelude::WriteSignal<Option<u32>>,
+) {
+    let max = el.scroll_height() - el.client_height();
+    set_pos.set((max > 0).then(|| ((el.scroll_top() as f64 / max as f64) * 100.0).round() as u32));
+}
+
+/// The same read, for a scroll event (the target is the scroller).
+pub(crate) fn mark_scroll(
+    ev: &leptos::ev::Event,
+    set_pos: leptos::prelude::WriteSignal<Option<u32>>,
+) {
+    use wasm_bindgen::JsCast;
+    let Some(t) = ev.target() else { return };
+    let Ok(el) = t.dyn_into::<web_sys::Element>() else {
+        return;
+    };
+    mark_at(&el, set_pos);
+}
+
 fn window_height() -> f64 {
     web_sys::window()
         .and_then(|w| w.inner_height().ok())
@@ -2182,18 +2244,24 @@ fn window_height() -> f64 {
 /// The instant a row's meta line shows. The leading mark already says which one
 /// it is — the pin for a kept page (its log stopped moving, so the only instant
 /// still meaning anything is the one the reader fixed), the finish for a read
-/// page, otherwise the last time it came back. The tree's time order reads the
-/// same instant: a tie the reader sees is a tie between the clocks on the rows,
-/// never between times the rows are not showing.
+/// page, otherwise the **first** open. The tree's time order reads the same
+/// instant: a tie the reader sees is a tie between the clocks on the rows, never
+/// between times the rows are not showing.
+///
+/// First open, not the last one: "last opened" moves every time the row is
+/// clicked, so an order keyed on it reshuffles under the reader's own hand —
+/// the list re-sorts while they are still reading it. First open is fixed for
+/// the page's whole life; the finish time replaces it once the page is read, so
+/// a finished page sorts by when it was finished and a live one never moves.
 fn shown_at(p: &PageInfo) -> u64 {
     if p.pinned && p.pin_at != 0 {
         p.pin_at
     } else if p.read && p.done_at != 0 {
         p.done_at
-    } else if p.last_open != 0 {
-        p.last_open
-    } else {
+    } else if p.opened_at != 0 {
         p.opened_at
+    } else {
+        p.last_open
     }
 }
 
