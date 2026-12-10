@@ -173,6 +173,31 @@ pub trait Runtime {
     /// ui.launch parity). Returns the child pid.
     fn launch_panel(&mut self) -> Result<u32, String>;
 
+    /// Hand a url to the session's default browser, detached and without
+    /// touching any window mudrad owns. The console's row action rides this:
+    /// the click says "open this", not "bring that window here", so the
+    /// console keeps the focus it had.
+    ///
+    /// Whether the browser raises its own window is the browser's decision —
+    /// `xdg-open` cannot ask for a background open.
+    fn open_external(&mut self, url: &str) -> Result<(), String>;
+
+    /// `document.readyState == "complete"` — the page has run its load event,
+    /// which is the earliest moment a thumbnail is worth taking.
+    fn page_ready(&mut self, port: u16, target_id: &str) -> bool;
+    /// A webp thumbnail of the live target, scaled to `width` CSS px at
+    /// `quality` (0-100), as encoded bytes. `None` when the target is gone.
+    ///
+    /// The shrink rides the capture's own `clip.scale` — Chromium scales the
+    /// image, not the page, so a thumbnail never reflows the site. Encoding is
+    /// webp from the same call: an 8-bit wide shot of a text page is a few KB.
+    fn thumb(
+        &mut self,
+        port: u16,
+        target_id: &str,
+        width: f64,
+        quality: u8,
+    ) -> Result<Option<Vec<u8>>, String>;
     /// Screenshot a live target via page-level CDP (port of
     /// ctl.screenshot): returns the base64 PNG data URL, or Ok(None)
     /// when the capture is unavailable (page gone, no url). The Python
@@ -411,6 +436,86 @@ impl Runtime for Real {
         Ok(self
             .cdp_command(port, target_id, method, params)?
             .map(|v| v["result"].clone()))
+    }
+
+    fn open_external(&mut self, url: &str) -> Result<(), String> {
+        let mut cmd = std::process::Command::new("xdg-open");
+        cmd.arg(url)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        crate::spawn::spawn_detached_session(&mut cmd)
+            .map(|_| ())
+            .map_err(|e| format!("xdg-open {url}: {e}"))
+    }
+
+    fn page_ready(&mut self, port: u16, target_id: &str) -> bool {
+        match self.page_command(
+            port,
+            target_id,
+            "Runtime.evaluate",
+            serde_json::json!({"expression": "document.readyState", "returnByValue": true}),
+        ) {
+            Ok(Some(v)) => v["result"]["value"].as_str() == Some("complete"),
+            _ => false,
+        }
+    }
+
+    fn thumb(
+        &mut self,
+        port: u16,
+        target_id: &str,
+        width: f64,
+        quality: u8,
+    ) -> Result<Option<Vec<u8>>, String> {
+        let Some(m) = self.page_command(port, target_id, "Page.getLayoutMetrics", serde_json::json!({}))?
+        else {
+            return Ok(None);
+        };
+        let vw = m["cssLayoutViewport"]["clientWidth"]
+            .as_f64()
+            .unwrap_or(1200.0);
+        let vh = m["cssLayoutViewport"]["clientHeight"]
+            .as_f64()
+            .unwrap_or(800.0);
+        // The clip is measured in CSS pixels but the image comes back in device
+        // pixels, so a 2x screen would double the file: divide by the page's
+        // ratio and `width` stays what it says.
+        let dpr = self
+            .page_command(
+                port,
+                target_id,
+                "Runtime.evaluate",
+                serde_json::json!({"expression": "window.devicePixelRatio", "returnByValue": true}),
+            )
+            .ok()
+            .flatten()
+            .and_then(|v| v["result"]["value"].as_f64())
+            .unwrap_or(1.0)
+            .max(1.0);
+        // never upscale: a small window keeps its own pixels
+        let scale = (width / (vw.max(1.0) * dpr)).clamp(0.05, 1.0);
+        let Some(shot) = self.page_command(
+            port,
+            target_id,
+            "Page.captureScreenshot",
+            serde_json::json!({
+                "format": "webp",
+                "quality": quality,
+                "clip": {"x": 0, "y": 0, "width": vw, "height": vh, "scale": scale},
+            }),
+        )?
+        else {
+            return Ok(None);
+        };
+        let Some(b64) = shot["data"].as_str() else {
+            return Ok(None);
+        };
+        use base64::Engine;
+        base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .map(Some)
+            .map_err(|e| format!("thumb base64: {e}"))
     }
 
     fn screenshot(&mut self, port: u16, target_id: &str) -> Result<Option<String>, String> {

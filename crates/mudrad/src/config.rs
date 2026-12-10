@@ -73,7 +73,17 @@ const GROUP_TABLES: &[(&str, &[(&str, &str)])] = &[
         &[("height", "progressHeight"), ("colors", "progressColors")],
     ),
     ("sequence", &[("timeout", "seqTimeout")]),
-    ("ui", &[("thumbnails", "thumbnails"), ("indent", "indent")]),
+    (
+        "ui",
+        &[
+            ("thumbnails", "thumbnails"),
+            ("indent", "indent"),
+            // hover preview geometry: the width the shot is scaled to and the
+            // webp quality. Daemon-side numbers, not bar settings.
+            ("thumbWidth", "thumbWidth"),
+            ("thumbQuality", "thumbQuality"),
+        ],
+    ),
     // Launch-only, never extension config: which proxy every window is started
     // with. It is a file setting because a store row is the wrong home for it —
     // a store rebuild (SCHEMA's prototype policy) used to erase it silently.
@@ -98,6 +108,8 @@ const INT_KEYS: &[&str] = &[
     "pageOverlapPercent",
     "cmdScrollbar",
     "progressHeight",
+    "thumbWidth",
+    "thumbQuality",
     "seqTimeout",
 ];
 
@@ -711,10 +723,12 @@ scroll { stepLines 4 }
         assert_eq!(cfg["cmdScrollbar"], json!(2));
         assert_eq!(cfg["progressHeight"], json!(2));
         assert_eq!(cfg["progressColors"], json!("#fabd2f #b8bb26"));
-        assert_eq!(cfg["hintOpacity"], json!(1));
+        assert_eq!(cfg["hintOpacity"], json!(0.42));
         assert_eq!(cfg["hintFontSize"], json!(14));
         assert_eq!(cfg["seqTimeout"], json!(1200));
-        assert_eq!(cfg["thumbnails"], json!(false));
+        assert_eq!(cfg["thumbnails"], json!(true));
+        assert_eq!(cfg["thumbWidth"], json!(420));
+        assert_eq!(cfg["thumbQuality"], json!(72));
         // the export group is structured: scalars, typed ints, and a `sites`
         // map for per-host rules (keyed by node name — repeated KDL nodes fold)
         assert_eq!(cfg["export"]["dir"], json!("~/notes/mudra"));

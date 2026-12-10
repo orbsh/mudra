@@ -28,6 +28,8 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex, broadcast};
+
+use crate::runtime::Runtime;
 use tokio_tungstenite::tungstenite::Message;
 
 use mudra_store::{MudraStore, TargetInfo};
@@ -99,6 +101,12 @@ pub struct Daemon {
     /// runtime mutex behind a verb.
     pub profiles_dir: std::path::PathBuf,
     pub frontend_dir: std::path::PathBuf,
+    /// Page thumbnails (`<data>/thumbs/<page id>.webp`), captured once a page
+    /// is ready and served under `/thumbs/` by the static server.
+    pub thumbs_dir: std::path::PathBuf,
+    /// `ui { thumbnails, thumbWidth, thumbQuality }`, cached per config state
+    /// (the same mtime key as the exclusion list: an edit lands next read).
+    pub thumbs_cache: std::sync::Mutex<(Vec<Option<std::time::SystemTime>>, Option<(f64, u8)>)>,
     /// Static root: the trunk build output (crates/mudra-panel/dist).
     /// R2 slice 2 switch: the served panel is the wasm bundle — the
     /// hyperscript tree it replaces is deleted in the same slice.
@@ -143,6 +151,44 @@ impl Daemon {
         let list = crate::pages::exclusions_from(&self.config_default);
         *cache = (stamps, list.clone());
         list
+    }
+
+    /// Thumbnail geometry — `None` when `ui.thumbnails` is off (no capture, no
+    /// files: the switch gates the work, not just the hover). Cached on the
+    /// config files' mtimes, like the exclusion list: an edit lands next tick.
+    pub(crate) fn thumb_size(&self) -> Option<(f64, u8)> {
+        fn stamp(p: &std::path::Path) -> Option<std::time::SystemTime> {
+            std::fs::metadata(p).and_then(|m| m.modified()).ok()
+        }
+        let user = crate::config::user_config_path();
+        let local = crate::config::local_config_path();
+        let stamps: Vec<Option<std::time::SystemTime>> = vec![
+            stamp(&self.config_default),
+            user.as_deref().and_then(stamp),
+            local.as_deref().and_then(stamp),
+        ];
+        let mut cache = self.thumbs_cache.lock().unwrap_or_else(|e| e.into_inner());
+        if cache.0 == stamps {
+            return cache.1;
+        }
+        let cfg = crate::config::load(
+            &self.config_default,
+            user.as_deref().unwrap_or(std::path::Path::new("/nonexistent")),
+            local.as_deref().unwrap_or(std::path::Path::new("/nonexistent")),
+        )
+        .ok();
+        let empty = serde_json::Value::Null;
+        let c = cfg.as_ref().unwrap_or(&empty);
+        let size = c["thumbnails"]
+            .as_bool()
+            .unwrap_or(false)
+            .then(|| {
+                let width = c["thumbWidth"].as_f64().unwrap_or(420.0).clamp(80.0, 2000.0);
+                let quality = c["thumbQuality"].as_u64().unwrap_or(72).min(100) as u8;
+                (width, quality)
+            });
+        *cache = (stamps, size);
+        size
     }
 
     /// Shape and push what one write burst touched. Called by the sites that
@@ -571,15 +617,27 @@ pub async fn serve_panel_static(d: Arc<Daemon>) -> std::io::Result<()> {
     loop {
         let (mut sock, _) = listener.accept().await?;
         let panel = d.panel_root.clone();
+        let thumbs = d.thumbs_dir.clone();
         tokio::spawn(async move {
-            let _ = handle_static_conn(&mut sock, &panel).await;
+            let _ = handle_static_conn(&mut sock, &panel, &thumbs).await;
         });
     }
+}
+
+/// `/thumbs/<file>` -> the thumbnails dir; everything else is the panel build.
+/// Same traversal rule as the panel root: a `..` component is refused outright.
+pub fn resolve_thumbs_path(thumbs_root: &std::path::Path, path: &str) -> Option<std::path::PathBuf> {
+    let rel = path.strip_prefix("/thumbs/")?;
+    if rel.is_empty() || rel.contains("..") {
+        return None;
+    }
+    Some(thumbs_root.join(rel))
 }
 
 async fn handle_static_conn(
     sock: &mut TcpStream,
     panel_root: &std::path::Path,
+    thumbs_root: &std::path::Path,
 ) -> std::io::Result<()> {
     let mut buf = [0u8; 4096];
     let n = sock.read(&mut buf).await.unwrap_or(0);
@@ -590,7 +648,9 @@ async fn handle_static_conn(
         .map(|p| p.split('?').next().unwrap_or(p).to_string())
         .unwrap_or_else(|| "/".into());
 
-    let Some(rel) = resolve_static_path(panel_root, &path) else {
+    let Some(rel) = resolve_thumbs_path(thumbs_root, &path)
+        .or_else(|| resolve_static_path(panel_root, &path))
+    else {
         return http_response(sock, 404, b"not found", "text/plain").await;
     };
     match tokio::fs::read(&rel).await {
@@ -602,6 +662,7 @@ async fn handle_static_conn(
                 Some("json") => "application/json",
                 Some("wasm") => "application/wasm", // browsers refuse any other mime for instantiation
                 Some("png") => "image/png",
+                Some("webp") => "image/webp",
                 Some("svg") => "image/svg+xml",
                 _ => "application/octet-stream",
             };
@@ -1286,6 +1347,71 @@ pub async fn inject_pages(port: u16, ctx: &str, infos: &[TargetInfo], hooks: &[S
 /// The scheduler loop (port of `run()`): every 2s, spawn watchers for
 /// running, /proc-alive instances not already watched. The watcher owns
 /// its teardown; a finished handle frees the slot for the next round.
+/// Page thumbnails: one webp per open page, captured once the page is ready.
+///
+/// Shape is the scheduler's — a 2s walk of the open rows — because the fact it
+/// waits on ("this page has finished loading") has no event on our side: the
+/// watcher reports targets, not their readystate, and a capture taken too early
+/// is a picture of a blank window. A page that is not ready yet is simply looked
+/// at again on the next tick.
+///
+/// The key is the page id, so a navigation overwrites the same file and a hover
+/// never chases a moving name. Which url a file was taken from lives in memory:
+/// after a restart the first sight of each open page re-captures it once, which
+/// is cheap and leaves no stale picture behind.
+pub async fn thumbs(d: Arc<Daemon>) {
+    let mut ticker = tokio::time::interval(std::time::Duration::from_secs(2));
+    let mut captured: HashMap<u64, String> = HashMap::new();
+    loop {
+        ticker.tick().await;
+        let live: Vec<(u64, u16, String, String)> = {
+            let store = d.store.lock().await;
+            let Ok(pages) = store.live_pages() else { continue };
+            let mut out = Vec::new();
+            for (k, p) in pages {
+                if p.closed_at != 0 || p.target_id.is_empty() {
+                    continue;
+                }
+                let Ok(Some(inst)) = store
+                    .instances
+                    .get_row(&mudra_store::InstanceKey { id: p.instance_id })
+                else {
+                    continue;
+                };
+                if inst.running != 1 || inst.port == 0 {
+                    continue;
+                }
+                out.push((k.id, inst.port as u16, p.target_id.clone(), p.url.clone()));
+            }
+            out
+        };
+        captured.retain(|id, _| live.iter().any(|(i, ..)| i == id));
+        let Some((width, quality)) = d.thumb_size() else {
+            continue;
+        };
+        for (id, port, target, url) in live {
+            if captured.get(&id) == Some(&url) {
+                continue;
+            }
+            let shot = {
+                let mut rt = d.rt.lock().await;
+                if rt.page_ready(port, &target) {
+                    rt.thumb(port, &target, width, quality).ok().flatten()
+                } else {
+                    None
+                }
+            };
+            let Some(bytes) = shot else { continue };
+            let file = d.thumbs_dir.join(format!("{id}.webp"));
+            if let Err(e) = std::fs::write(&file, &bytes) {
+                eprintln!("[mudrad] thumb write {}: {e}", file.display());
+                continue;
+            }
+            captured.insert(id, url);
+        }
+    }
+}
+
 pub async fn scheduler(d: Arc<Daemon>) {
     let mut ticker = tokio::time::interval(std::time::Duration::from_secs(2));
     loop {
@@ -1410,6 +1536,14 @@ pub async fn run() -> Result<(), String> {
     // the default config layer ships beside `frontend/` (see
     // `config_default_path`): the data dir holds no config.kdl
     let config_default = config_default_path(&frontend, &home);
+    // One file per page, rewritten when the page navigates: a thumbnail is a
+    // fact about the page's *content*, so the name stays the page id and the
+    // bytes are replaced. Failure to create it disables previews, not the
+    // daemon.
+    let thumbs_dir = home.join("thumbs");
+    if let Err(e) = std::fs::create_dir_all(&thumbs_dir) {
+        eprintln!("[mudrad] thumbs dir: {e}");
+    }
     let real = crate::runtime::Real {
         profiles_dir: home.join("profiles"),
         default_extensions: shipped_extensions(&frontend),
@@ -1436,7 +1570,9 @@ pub async fn run() -> Result<(), String> {
         delta_tx,
         last_epoch: std::sync::atomic::AtomicU64::new(current_epoch),
         exclusion_cache: std::sync::Mutex::new((Vec::new(), Vec::new())),
+        thumbs_cache: std::sync::Mutex::new((Vec::new(), None)),
         watched: Arc::new(Mutex::new(HashMap::new())),
+        thumbs_dir,
         host: Arc::new(crate::host::Registry::default()),
         frontend_dir: frontend,
         panel_root,
@@ -1479,6 +1615,10 @@ pub async fn run() -> Result<(), String> {
     {
         let d2 = Arc::clone(&d);
         tokio::spawn(async move { scheduler(d2).await });
+    }
+    {
+        let d2 = Arc::clone(&d);
+        tokio::spawn(async move { thumbs(d2).await });
     }
     {
         let d2 = Arc::clone(&d);

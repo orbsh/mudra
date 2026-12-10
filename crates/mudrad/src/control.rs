@@ -63,6 +63,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
     pub fn handle(&mut self, path: &str, body: &Value) -> Result<Value, String> {
         match path {
             "/open" => self.open(body),
+            "/open_external" => self.open_external(body),
             "/visit" => self.visit(body),
             "/history" => self.history(body),
             "/events" => self.events(body),
@@ -275,6 +276,20 @@ impl<'a, R: Runtime> Controller<'a, R> {
     /// POST /open {url, ctx?, tabId?, proxy?, extensions?}
     /// Instance alive -> join as --app; dead -> new instance (debug port,
     /// proxy/extensions reused from the old row).
+    /// POST /open_external {url} — hand the url to the session's default
+    /// browser and leave the window stack alone. The console's row action is
+    /// this verb: a click on a title says "show me that page", and the page it
+    /// already has open is not something the console should jump to.
+    pub fn open_external(&mut self, body: &Value) -> Result<Value, String> {
+        let raw = body.get("url").and_then(Value::as_str).unwrap_or_default();
+        if raw.is_empty() {
+            return Err("need url".into());
+        }
+        let url = spawn::normalize_url(raw);
+        self.rt.open_external(&url)?;
+        Ok(json!({"url": url}))
+    }
+
     pub fn open(&mut self, body: &Value) -> Result<Value, String> {
         let raw = body.get("url").and_then(Value::as_str).unwrap_or_default();
         if raw.is_empty() {

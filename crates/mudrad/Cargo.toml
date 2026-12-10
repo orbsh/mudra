@@ -5,6 +5,7 @@ version.workspace = true
 description = "mudra daemon: chromium spawn/CDP/lifecycle + control HTTP/WS + NestStorage receiver"
 
 [dependencies]
+base64 = "0.22"
 mudra-store = { path = "../mudra-store" }
 tag-forest = { path = "../tag-forest" }
 okm-core = { workspace = true, features = ["fjall"] }

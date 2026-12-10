@@ -118,6 +118,8 @@ server {
 }
 
 ui {
-    thumbnails false   // screenshot hover preview for panel link hover
+    thumbnails true    // hover preview in the console: the daemon keeps one webp per page
+    thumbWidth 420     // preview width px — the capture is scaled, the page never is
+    thumbQuality 72    // webp quality (0-100)
     indent 1.4         // page-tree indent per nesting level, in em
 }

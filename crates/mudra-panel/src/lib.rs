@@ -391,7 +391,7 @@ struct RowCtx {
     active: RwSignal<Option<u64>>,
     ui: crate::uistate::UiState,
     by_id: ReadSignal<IdMap>,
-    shot: WriteSignal<Option<(f64, f64, String)>>,
+    shot: WriteSignal<Option<(u64, f64, f64, String)>>,
     thumbnails: ReadSignal<bool>,
     set_tags: Arc<dyn Fn(u64, Vec<u32>) + Send + Sync>,
     /// the page's own numbers, by axis name (`importance` / `urgency`) — not a
@@ -497,7 +497,9 @@ pub fn App() -> impl IntoView {
         }
         esc.forget(); // one page, one listener
     }
-    let (shot, set_shot) = signal(None::<(f64, f64, String)>);
+    // (page id, x, y, src): the id is kept for the fallback, where the panel
+    // has to ask the daemon to capture live
+    let (shot, set_shot) = signal(None::<(u64, f64, f64, String)>);
     let (thumbnails, set_thumbnails) = signal(false);
     // one nesting level of the page tree, em (config.kdl ui.indent)
     let (indent, set_indent) = signal(1.4_f64);
@@ -962,13 +964,12 @@ pub fn App() -> impl IntoView {
         if g != generation.get_untracked() {
             return; // superseded by a newer hover
         }
-        spawn_local(async move {
-            match http::shot(pid).await {
-                Ok(Some(data)) => set_shot.set(Some((x, y, data))),
-                Ok(None) => {}
-                Err(e) => web_sys::console::warn_1(&format!("shot: {e}").into()),
-            }
-        });
+        // No capture on hover: the daemon keeps one webp per page and serves it
+        // from its own static root, so a hover is one file read instead of a CDP
+        // round trip plus a full-page raster (which also froze the page for a
+        // moment). The `<img>` falls back to a live capture when the file is not
+        // there yet.
+        set_shot.set(Some((pid, x, y, format!("/thumbs/{pid}.webp"))));
     });
     let fire_fn: js_sys::Function = fire.as_ref().unchecked_ref::<js_sys::Function>().clone();
     fire.forget();
@@ -1475,7 +1476,7 @@ pub fn App() -> impl IntoView {
         </Show>
         <Show when=move || shot.get().is_some() fallback=|| ()>
             <div class="shot" style=move || {
-                let (x, y, _) = shot.get().unwrap_or((0.0, 0.0, String::new()));
+                let (_, x, y, _) = shot.get().unwrap_or((0, 0.0, 0.0, String::new()));
                 let (iw, ih) = web_sys::window()
                     .map(|w| {
                         (
@@ -1491,8 +1492,26 @@ pub fn App() -> impl IntoView {
                 )
             }>
                 <img
-                    src=move || shot.get().map(|(_, _, d)| d).unwrap_or_default()
+                    src=move || shot.get().map(|(_, _, _, d)| d).unwrap_or_default()
                     alt=""
+                    on:error=move |_| {
+                        // The thumbnail is written by the daemon once the page is
+                        // ready; a page older than this feature has no file, and a
+                        // missing file must still show something.
+                        let Some((pid, x, y, src)) = shot.get_untracked() else { return };
+                        if !src.starts_with("/thumbs/") {
+                            return; // the fallback itself failed: stop here
+                        }
+                        spawn_local(async move {
+                            match http::shot(pid).await {
+                                Ok(Some(data)) => set_shot.set(Some((pid, x, y, data))),
+                                Ok(None) => {}
+                                Err(e) => web_sys::console::warn_1(
+                                    &format!("shot: {e}").into(),
+                                ),
+                            }
+                        });
+                    }
                 />
             </div>
         </Show>
@@ -1511,6 +1530,9 @@ pub fn App() -> impl IntoView {
                 {hdr}
                 {main}
             </div>
+            // menus and the hover preview: siblings of the scroller, so nothing
+            // a popup draws is clipped by the tree's overflow
+            {popups}
         </div>
     }
 }
@@ -1691,29 +1713,42 @@ fn page_node(nd: Node, cx: RowCtx, depth: usize) -> AnyView {
     let thumbs = cx.thumbnails;
     let shot_sig = cx.shot;
     let url = p.url.clone();
-    let open_path = if closed { "/reopen" } else { "/focus_page" };
+    let act_url = url.clone();
     // The row's action, shared by the title link and the row itself: a child
     // row is indented, so the gap beside a title is exactly where a click
-    // lands, and nothing in it used to answer. Focus a live page, reopen a
-    // closed one — then mark the row as the active one.
-    let act = move || {
-        spawn_local(async move {
-            // only a press that landed may light the row: `/reopen` can refuse
-            // (the page is gone, its instance is down) and a row painted active
-            // while nothing opened is a lie the reader cannot undo
-            match http::verb(open_path, serde_json::json!({"page_id": page_id})).await {
-                Ok(_) => active.set(Some(page_id)),
-                Err(_) => active.set(None),
-            }
-        });
+    // lands, and nothing in it used to answer.
+    //
+    // What the click does is open the page, not go to it: the url goes to the
+    // default browser and no mudra window is raised, so the console keeps the
+    // focus it had. A closed row and a live one are the same click now — the
+    // browser decides whether it already has that page.
+    // An `Arc` because two handlers call it (the title link and the row box) and
+    // it owns the url now: a plain closure would have to be moved twice.
+    let act: Arc<dyn Fn() + Send + Sync> = {
+        let url = act_url.clone();
+        Arc::new(move || {
+            let url = url.clone();
+            spawn_local(async move {
+                // only a press that landed may light the row: the hand-off can fail
+                // (no browser on the session) and a row painted active while nothing
+                // opened is a lie the reader cannot undo
+                match http::verb("/open_external", serde_json::json!({"url": url})).await {
+                    Ok(_) => active.set(Some(page_id)),
+                    Err(_) => active.set(None),
+                }
+            });
+        })
     };
     let link = view! {
         <a class="link" href=url
-            on:click={move |e: leptos::ev::MouseEvent| {
-                e.prevent_default();
-                e.stop_propagation(); // the row's own handler does the rest
-                act();
-            }}
+            on:click={
+                let act = Arc::clone(&act);
+                move |e: leptos::ev::MouseEvent| {
+                    e.prevent_default();
+                    e.stop_propagation(); // the row's own handler does the rest
+                    act();
+                }
+            }
             on:mousemove={move |e: leptos::ev::MouseEvent| {
                 if !thumbs.get_untracked() {
                     return; // ui.thumbnails=false: no request, no render
@@ -1986,6 +2021,11 @@ fn page_node(nd: Node, cx: RowCtx, depth: usize) -> AnyView {
     // somewhere in document order, and document order is only knowable once the rows are siblings.
     // `--indent` still carries the step (config.kdl `ui.indent`), multiplied by the row's depth.
     let indent_style = format!("--depth: {depth}");
+    // the row box's own click, sharing the title's action
+    let row_act = {
+        let act = Arc::clone(&act);
+        move || act()
+    };
     view! {
         <div class=node_cls style=indent_style>
                 <div class="ncard"
@@ -1998,7 +2038,7 @@ fn page_node(nd: Node, cx: RowCtx, depth: usize) -> AnyView {
                         {
                             return;
                         }
-                        act();
+                        row_act();
                     }}>
                 // the page's tags live on the link's own line: a page is one
                 // line (its `＋` under the title read as a second page)

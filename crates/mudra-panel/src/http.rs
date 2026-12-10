@@ -48,13 +48,33 @@ pub async fn ui() -> Ui {
     fn default_indent() -> f64 {
         Ui::default().indent
     }
+    /// One macrotask of waiting. The boot read below races the page's socket
+    /// handshake: `/config` is a verb like any other, so a call made before the
+    /// WS is open answers "socket down" — and believing that would leave the
+    /// console with previews off for its whole lifetime (the read happens once).
+    async fn wait_ms(ms: i32) {
+        let promise = js_sys::Promise::new(&mut |resolve, _| {
+            if let Some(w) = web_sys::window() {
+                let _ = w.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms);
+            }
+        });
+        let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
+    }
     #[derive(serde::Deserialize)]
     struct Wrap {
         config: Cfg,
     }
-    let Ok(v) = crate::remote::call("/config", Value::Null).await else {
-        return Ui::default();
-    };
+    // ~2 s of patience: a socket that is not open in that time is not going to
+    // be, and the view must still draw.
+    let mut v = None;
+    for _ in 0..10 {
+        if let Ok(answer) = crate::remote::call("/config", Value::Null).await {
+            v = Some(answer);
+            break;
+        }
+        wait_ms(200).await;
+    }
+    let Some(v) = v else { return Ui::default() };
     serde_json::from_value::<Wrap>(v)
         .map(|w| Ui { thumbnails: w.config.thumbnails, indent: w.config.indent })
         .unwrap_or_default()

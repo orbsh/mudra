@@ -201,6 +201,29 @@ impl Runtime for Fake {
     fn notify(&mut self, epoch: u64) {
         self.calls.push(Call::Notify(epoch));
     }
+    fn open_external(&mut self, url: &str) -> Result<(), String> {
+        self.calls.push(Call::LaunchJoin {
+            ctx: String::new(),
+            url: url.into(),
+        });
+        Ok(())
+    }
+
+    fn page_ready(&mut self, _port: u16, _target_id: &str) -> bool {
+        // the fake has no page to be ready
+        false
+    }
+
+    fn thumb(
+        &mut self,
+        _port: u16,
+        _target_id: &str,
+        _width: f64,
+        _quality: u8,
+    ) -> Result<Option<Vec<u8>>, String> {
+        Ok(None)
+    }
+
     fn screenshot(&mut self, port: u16, target_id: &str) -> Result<Option<String>, String> {
         self.calls.push(Call::Shot {
             port,
