@@ -1335,41 +1335,9 @@ pub fn App() -> impl IntoView {
             leptos::leptos_dom::helpers::set_timeout(move || grow(), std::time::Duration::from_millis(0));
         });
     }
-    // Where the list is scrolled to. The console carries no scrollbar — the same
-    // rule the page bar follows on every hosted page: the classic scrollbar
-    // paints above all elements and cannot be put behind anything, so the
-    // position moves to a mark in the corner instead.
-    let (pos, set_pos) = signal(None::<u32>);
-    provide_context(set_pos);
     // The mark must already be right before the first scroll: overflow is only
     // known once the rows are in the DOM, so it is measured a turn later and
     // again whenever the list changes length.
-    // The mark is read from the layout on a slow tick, not only from events.
-    // Listening alone was wrong twice on a wheel: the compositor applies that
-    // scroll after the frame's animation callback, so an event-driven read lands
-    // before the number moves — and which element reports it is not something the
-    // console should have to know. A 100 ms read of three box properties costs
-    // nothing next to a mark that lies, and it follows whatever moved the box:
-    // wheel, touchpad, keys, a script.
-    Effect::new(move |_| {
-        let handle = leptos::leptos_dom::helpers::set_interval_with_handle(
-            move || {
-                for sel in [".tagmap", ".tree"] {
-                    let Some(el) = document().query_selector(sel).ok().flatten() else {
-                        continue;
-                    };
-                    if el.scroll_height() > el.client_height() + 1 {
-                        mark_at(&el, set_pos);
-                        return;
-                    }
-                }
-                set_pos.set(None);
-            },
-            std::time::Duration::from_millis(100),
-        );
-        let Ok(handle) = handle else { return };
-        on_cleanup(move || handle.clear());
-    });
     let main = view! {
         <main
             class="tree"
@@ -1377,7 +1345,6 @@ pub fn App() -> impl IntoView {
             style=move || format!("--rowpad: {}px", row_pad.get())
             on:scroll=move |ev| {
                 maybe_grow();
-                mark_scroll(&ev, set_pos);
             }
         >
             <Show when=move || view.get() == "pages" fallback=|| ()>
@@ -1544,15 +1511,6 @@ pub fn App() -> impl IntoView {
                 {hdr}
                 {main}
             </div>
-            {popups}
-            // Where the list is scrolled to, in the corner: the console has no
-            // scrollbar to read it off. Hidden when the list fits — a mark that
-            // says 0% on content you can see all of is noise.
-            <Show when=move || pos.get().is_some() fallback=|| ()>
-                <span class="pos" title="where the list is scrolled to">
-                    {move || format!("{}%", pos.get().unwrap_or(0))}
-                </span>
-            </Show>
         </div>
     }
 }
@@ -2218,31 +2176,6 @@ where
 }
 
 /// the window's inner height, for a layer that must not fall off the bottom
-/// Put a scroll position into the corner mark: how far down the content is, as
-/// a percentage. `None` when the content fits, so the mark stays out of the way
-/// on a short list. The console has no scrollbar to read this off (see
-/// `styles.css`); this is the whole of that readout.
-pub(crate) fn mark_at(
-    el: &web_sys::Element,
-    set_pos: leptos::prelude::WriteSignal<Option<u32>>,
-) {
-    let max = el.scroll_height() - el.client_height();
-    set_pos.set((max > 0).then(|| ((el.scroll_top() as f64 / max as f64) * 100.0).round() as u32));
-}
-
-/// The same read, for a scroll event (the target is the scroller).
-pub(crate) fn mark_scroll(
-    ev: &leptos::ev::Event,
-    set_pos: leptos::prelude::WriteSignal<Option<u32>>,
-) {
-    use wasm_bindgen::JsCast;
-    let Some(t) = ev.target() else { return };
-    let Ok(el) = t.dyn_into::<web_sys::Element>() else {
-        return;
-    };
-    mark_at(&el, set_pos);
-}
-
 fn window_height() -> f64 {
     web_sys::window()
         .and_then(|w| w.inner_height().ok())

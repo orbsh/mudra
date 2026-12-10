@@ -1738,7 +1738,11 @@
     await MudraBar.mount();
     await refreshBar();
     if (role !== "console") await syncStatus(); // the console page belongs to no ctx; skip the reverse lookup
-    addEventListener("scroll", refreshBar, { passive: true });
+    // capture, not bubble: `scroll` does not bubble, so a listener on `window`
+    // only ever sees the document's own scroll. Any page that scrolls a
+    // container instead (the console's .tree) then never refreshes the chip —
+    // the position looked frozen there while every ordinary page worked.
+    addEventListener("scroll", refreshBar, { passive: true, capture: true });
     // A stored binding that names nothing we have is a dead key; say so once
     // instead of leaving the user to guess why `f` does nothing.
     loadKeyIndex().catch(() => {});

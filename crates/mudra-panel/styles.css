@@ -180,10 +180,7 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
    (`.pos`), the same reading the page bar gives on every hosted page. */
 .tree, .tagmap { scrollbar-width: none; }
 .tree::-webkit-scrollbar, .tagmap::-webkit-scrollbar { display: none; }
-/* bottom-right: where the list is, as a percentage of the way down */
-.pos { position: fixed; right: 7px; bottom: 3px; z-index: 40;
-       font-size: 10px; color: var(--muted); pointer-events: none;
-       font-variant-numeric: tabular-nums; }
+
 
 /* ---- page nodes: one container per page, one flat row each ---- */
 /* The list is flat — every row a sibling — so a row's level is a padding, not a nesting: one
