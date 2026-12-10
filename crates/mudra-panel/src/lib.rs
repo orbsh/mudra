@@ -1761,7 +1761,6 @@ fn page_node(nd: Node, cx: RowCtx, depth: usize) -> AnyView {
     let thumbs = cx.thumbnails;
     let shot_sig = cx.shot;
     let url = p.url.clone();
-    let act_url = url.clone();
     // The row's action, shared by the title link and the row itself: a child
     // row is indented, so the gap beside a title is exactly where a click
     // lands, and nothing in it used to answer.
@@ -1772,15 +1771,19 @@ fn page_node(nd: Node, cx: RowCtx, depth: usize) -> AnyView {
     // browser decides whether it already has that page.
     // An `Arc` because two handlers call it (the title link and the row box) and
     // it owns the url now: a plain closure would have to be moved twice.
+    // The click names the ROW, not the address: a page is an id, and opening by
+    // url would mint a second page for an article the list already holds (which
+    // lands at the top and reads as "my list reordered itself"). A live row is
+    // focused, a closed one is reopened onto the same id (/reopen hands the
+    // arriving target back to this row, see PendingRevive).
+    let open_path = if closed { "/reopen" } else { "/focus_page" };
     let act: Arc<dyn Fn() + Send + Sync> = {
-        let url = act_url.clone();
         Arc::new(move || {
-            let url = url.clone();
             spawn_local(async move {
-                // only a press that landed may light the row: the hand-off can fail
-                // (no browser on the session) and a row painted active while nothing
-                // opened is a lie the reader cannot undo
-                match http::verb("/open_external", serde_json::json!({"url": url})).await {
+                // only a press that landed may light the row: `/reopen` can refuse
+                // (the page is gone, its instance is down) and a row painted active
+                // while nothing opened is a lie the reader cannot undo
+                match http::verb(open_path, serde_json::json!({"page_id": page_id})).await {
                     Ok(_) => active.set(Some(page_id)),
                     Err(_) => active.set(None),
                 }
