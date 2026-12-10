@@ -136,6 +136,11 @@ fn rank_fuse<K, S>(
     // stylesheet knows how the mark is drawn, the page knows what the number means.
     tint: &'static str,
     horizontal: bool,
+    // `quick`: the head chip becomes the toggle — one click puts the value away and keeps it, the
+    // next puts it back. A filter wants that (out of the way in one click, back where it was in
+    // another); a rating does not, and keeps the slower "click the notch you are on" as its way out,
+    // because a star that vanishes under a mis-aimed click is a value the reader has to re-enter.
+    quick: bool,
     cur: K,
     set: S,
 ) -> AnyView
@@ -147,6 +152,9 @@ where
     // Which candidate the pointer is on, as an index: the fill counts from the chip outwards, so it
     // follows the order the marks are laid in and not their values.
     let (hover, set_hover) = signal(Option::<usize>::None);
+    // What the quick toggle put away. A gesture's memory, never sent: the next toggle overwrites it,
+    // so what comes back is always the value that was just dropped.
+    let (stash, set_stash) = signal(Option::<u8>::None);
     // bound here, not inline: `when=move || cur() > 0` puts a `>` inside the tag, and the macro
     // reads it as the end of the tag
     let has = move || cur() > 0;
@@ -206,6 +214,26 @@ where
     };
     let close = move |_: leptos::ev::MouseEvent| set_at.set(None);
     let chip = format!("{chip_class} {axis_class}");
+    // The toggle belongs to the BUTTON, not to the mark drawn inside it: the hold chip (what the
+    // line shows at rest) and the card's head (what the card shows) are one button in two states, so
+    // both answer a click and both answer it over their whole box — the padding is part of the
+    // button, and a reader aiming at a 24×18 chip is not aiming at a 13px glyph.
+    let toggle: Arc<dyn Fn() + Send + Sync> = {
+        let set = set.clone();
+        Arc::new(move || {
+            if !quick {
+                return;
+            }
+            let now = cur();
+            if now > 0 {
+                set_stash.set(Some(now));
+                set(None);
+            } else if let Some(prev) = stash.get_untracked() {
+                set(Some(prev));
+            }
+            set_at.set(None);
+        })
+    };
 
     view! {
         // the colour rides on the root as `--tint`: the card is a sibling of the chip, so one
@@ -221,6 +249,14 @@ where
                 class=chip.clone()
                 class=(("on"), move || cur() > 0)
                 class:hidden=move || at.get().is_some()
+                title=if quick { "click to put it away, click again to bring it back" } else { label }
+                on:click={
+                    let toggle = Arc::clone(&toggle);
+                    move |e: leptos::ev::MouseEvent| {
+                        e.stop_propagation();
+                        toggle()
+                    }
+                }
             >
                 {head_hold}
             </span>
@@ -231,7 +267,18 @@ where
                 style:left=move || format!("{:.1}px", at.get().map_or(0.0, |p| p.0))
                 style:top=move || format!("{:.1}px", at.get().map_or(0.0, |p| p.1))
             >
-                <span class=chip.clone() class=(("on"), move || cur() > 0)>{head_card}</span>
+                <span
+                    class=chip.clone()
+                    class:on=has
+                    title=if quick { "click to put it away, click again to bring it back" } else { label }
+                    on:click={
+                        let toggle = Arc::clone(&toggle);
+                        move |e: leptos::ev::MouseEvent| {
+                            e.stop_propagation();
+                            toggle()
+                        }
+                    }
+                >{head_card}</span>
                 <span
                     class="fuse-list"
                     on:mouseleave=move |_: leptos::ev::MouseEvent| set_hover.set(None)
@@ -958,6 +1005,8 @@ pub fn App() -> impl IntoView {
                                 "",
                                 tint,
                                 false,
+                                // a threshold IS a filter: one click and the view is unfiltered
+                                true,
                                 cur,
                                 move |v: Option<u8>| {
                                     let (i, u) = thr.get_untracked();
@@ -1693,6 +1742,8 @@ fn page_node(nd: Node, cx: RowCtx, depth: usize) -> AnyView {
                 class,
                 tint,
                 true,
+                // a rating clears by clicking the notch it is on, not by a click that drops it
+                false,
                 move || cur,
                 move |v: Option<u8>| set(page_id, axis, v.unwrap_or(0)),
             ));

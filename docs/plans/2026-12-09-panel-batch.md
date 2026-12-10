@@ -6,7 +6,10 @@
 - ① `.act` 三态换图完成；② 扁平化 + 每批 30 行完成（420px 视口实测 30→60→90）；
   ③ 行距三档 `≡` 按钮完成（1/2/5px，落 `ui/row`）；④ 行内胶囊与 ＋ 收到 16px 完成；
   ⑤ 过滤胶囊三级菜单完成（悬停出列，缺列不画，点选即"切"）；⑥ 排序改图标组 + ↑↓ 完成。
-- 未做：fluxen 组件的 `quick` 选项（暂存值语义）与面板两处 chip 的接线。
+- ⑦ 快速切换已完成（2026-12-10）：fluxen 的 interval 加 `quick`（布尔），内部存"刚放下的值"，
+  非空时点头部 = 暂存并置空，空时点头部 = 取回；面板头部两个阈值 chip 传 `quick`（一次点掉过滤，
+  再一次恢复），行内评分 chip 不传（仍靠点中同一枚 rung 取消，防误触）。reflux 门 15/15，其中
+  两条专测"放下 / 取回"。
 落点：`crates/mudra-panel/src/lib.rs`、`crates/mudra-panel/styles.css`、
 `crates/tag-forest/src/leptos.rs`（仅第 4 条可能触及）
 
