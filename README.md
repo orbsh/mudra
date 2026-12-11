@@ -6,6 +6,11 @@
 > just a way to drive the browser from the keyboard — it turns the browser entry point
 > into an **information-flow pipeline**: **capture → attribute → refine → consume**.
 >
+> **The premise**: a browser assumes a person holds single-digit pages and reads them
+> slowly; in the AI era pages arrive orders of magnitude faster than they are read, so the
+> bottleneck moved from reading to keeping. mudra is *ingestion first* — opening a page is a
+> store write first and a window second. `docs/ADR-ingestion-first.md`.
+>
 > **Design rationale lives elsewhere**: `https://github.com/orbsh/wiki/blob/main/keyboard-wm-browser-mode.md`
 > (Chinese) carries the *why* — positioning, hard constraints, selection, layer
 > boundaries, rejected paths. This README is the implementation surface: commands, storage
