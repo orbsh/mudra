@@ -1,0 +1,60 @@
+# Idea: a brief is a page whose children are the links it mentions
+
+**Status**: idea, recorded 2026-12-11. Not a decision — no ADR, no PLAN item of its own. The first slice is small enough to argue about before it is built, and two pieces of it are already in place (`/collect` with `title` + `no_thumb`, and `parent_id`).
+
+## 1. The flow this is for
+
+At the scale mudra is built for (`ADR-ingestion-first`), nobody reads the inflow. An agent reads it: it filters, merges, and writes **one brief** — a markdown file with a paragraph per item and the source link on each line. The reader skims the brief and opens two of the forty links.
+
+Today the brief is a file outside mudra and the links in it are dead text. The reader copies a url into the address line, which makes a page row with no relationship to the brief it came from — and the one thing mudra already knows how to record, *where a page came from*, is lost.
+
+## 2. The shape
+
+A brief is **a page row** — the document itself — and the links it mentions are **its children**, through the `parent_id` mudra already keeps. That is the same tree a clicked link makes inside the browser: a page has a parent because something led there. Here the something is the brief.
+
+So the reader's picture stays one list: the brief is a row, the links it mentions are rows underneath it, collapsed until expanded. `docs/SCHEMA.md` needs nothing new; `/ctx_pages` already renders a tree with `parent_id`.
+
+Ingest, as one verb:
+
+    POST /brief { ctx, title, markdown, path? }
+      → writes the brief as a page row: url = the file (file:///<path>) or a
+        brief://<site>/<date> pseudo-url, title, `no_thumb` (there is nothing to
+        look at), markdown in the page body store (see §4)
+      → extracts every http(s) link from the markdown, in order
+      → for each: a child row (`collect_page` semantics — no window, closed at
+        birth, `parent_id` = the brief), title = the link text the brief gave it
+      → answers { page_id, children: N }
+
+Extraction is the boring part and should stay boring: `[text](url)`, bare urls, and `<url>` autolinks; strip tracking parameters? No — the url the brief names is the url, and rewriting it would break dedupe against pages the reader already has.
+
+Duplicates: a url the context already holds a row for is **not** copied — the existing row is re-parented (or left where it is, with the brief linked as a second parent once `parent_id` grows into a set). For the first slice: reuse the row, do not re-parent, and say so in the answer (`{ reused: N }`).
+
+## 3. What the reader does with it
+
+Nothing new in the panel is required for the first slice: the brief expands into its links and the existing row actions apply — open, focus, reopen, tag, rank, done, pin. "A temporary console" is exactly right: the console filtered to `parent_id = this brief`.
+
+The second slice is where the panel earns its keep: a brief row's expanded children are *ranked* by the brief's own order rather than MRU (`position` already exists for exactly this), and the reader can dismiss a whole brief in one act (close the parent, close the children) instead of forty clicks.
+
+## 4. Where the markdown lives
+
+The row needs the text. Two homes, and the choice is a real one:
+
+- **The file is the truth** (row carries `url = file://…`). Editing the brief in any editor is editing what mudra reads; mudra renders it when opened. Nothing to synchronise, but the store now depends on a path outside it, and a moved file is a broken row.
+- **The store is the truth, the file is an export** (a `page_body` table keyed by page id). This is the direction `ADR-ingestion-first` points: a row should stand on its own, and the same machinery is what `docs/ideas/ai-annotation.md` wants for summaries. Cost: a new table, and the prose in a `DocumentEncode` blob rather than in a file the reader can grep.
+
+The store-as-truth version is the one to build first if the reader is expected to keep briefs; the file version is the one to build first if the briefs are produced by a script that already writes files and the reader only skims them. Recommendation: **file is the truth for slice 1** (zero schema work, `/brief` can be a shell script that writes the file and calls `/collect`), and the store gets the text when the md reader exists (§5) and turns out to be the main way the reader consumes briefs.
+
+## 5. The md reader (later)
+
+Rendering markdown inside a mudra window is a different job from the console: the console is a list of rows, a brief is running text with links in it. The reason to build it is the **hover action panel** — the same affordance the console's row 1 has (hover a title → picture, hover actions), applied to a link inside prose: open, collect without opening, tag, focus if already open.
+
+Two hard parts, in order of risk:
+
+1. **Which links are already in the store.** A brief's forty links have rows (children, §2), so the panel can say "open" vs "reopen" vs "kept" without a request per hover — one pull at render time, keyed by url.
+2. **Rendering without a framework.** The window is chromium with the mudra extension loaded; a `file://` markdown page rendered by the extension itself (a content script that turns the `<pre>` into html) keeps the whole thing inside one process and one codebase. A separate renderer (the panel's wasm) is the other option, at the cost of a second UI.
+
+## 6. What this does not change
+
+- The brief gets **no picture**: `/collect {no_thumb: true}` exists for this, because at this scale the pictures are the first thing to hit the disk.
+- The brief is **not a favourite**: no new membership bit — it is a page row like any other (`ADR-no-favorites`).
+- The brief does not talk to a model. Whatever produced it lives outside; `/brief` is the door it comes in through, and the daemon stays a control plane with no vendor and no key.

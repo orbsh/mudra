@@ -16,6 +16,7 @@ export {
     minWidth 120                            // 自然尺寸下限 px；小于它的图剔除（0 = 不过滤）
     minHeight 120
     maxImages 200
+    minChars 120                            // 正文少于这么多字符就拒绝写：抓到的是登录墙 / 验证码 / 错误页
 }
 ```
 

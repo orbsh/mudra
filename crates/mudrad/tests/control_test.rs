@@ -1858,13 +1858,16 @@ fn export_verbs_resolve_rules_and_write_the_file() {
     assert_eq!(plain["rules"]["minWidth"], json!(120));
     assert!(h.verb("/export_rules", json!({})).is_err(), "url required");
 
+    // long enough to be a document: the floor refuses what an extractor found
+    // almost nothing of (a captcha, a login wall, an error page)
+    let body = "# hi\n\n".to_string() + &"正文一句。".repeat(40) + "\n";
     let out = h
         .verb(
             "/export_md",
             json!({
                 "url": "https://mp.weixin.qq.com/s/x",
                 "title": "标题 / 带*号",
-                "markdown": "# hi\n\nbody\n",
+                "markdown": body,
             }),
         )
         .unwrap();
@@ -1872,7 +1875,7 @@ fn export_verbs_resolve_rules_and_write_the_file() {
     assert!(path.ends_with("标题-带-号.md"), "{path}");
     let text = std::fs::read_to_string(path).unwrap();
     assert!(text.contains("url: https://mp.weixin.qq.com/s/x"), "{text}");
-    assert!(text.ends_with("---\n\n# hi\n\nbody\n"), "{text}");
+    assert!(text.contains("# hi\n\n正文一句。"), "{text}");
     let shown = out["display"].as_str().unwrap_or_default();
     assert!(
         shown.starts_with("~/") || shown == path,
@@ -1887,6 +1890,20 @@ fn export_verbs_resolve_rules_and_write_the_file() {
         )
         .is_err()
     );
+
+    // and so is a body that is really a wall page: the captcha that prompted
+    // this reads as a few dozen characters of "verify you are not a robot"
+    let err = h
+        .verb(
+            "/export_md",
+            json!({
+                "url": "https://mp.weixin.qq.com/mp/wappoc_appmsgcaptcha",
+                "title": "Weixin Official Accounts Platform",
+                "markdown": "Weixin Official Accounts Platform\n\n环境异常\n\n完成验证后即可继续访问。\n",
+            }),
+        )
+        .unwrap_err();
+    assert!(err.contains("looks empty"), "{err}");
 }
 
 // ================= history =================
@@ -2696,6 +2713,45 @@ fn collect_writes_a_row_with_no_window_and_queues_the_look() {
     let again = h.verb("/collect", json!({"url": url, "ctx": "work"})).unwrap();
     assert_eq!(again["page_id"].as_u64().unwrap(), id);
     assert_eq!(h.collect.len(), 2, "a second look at the same row is fine");
+}
+
+/// A brief the caller already knows: the title travels with the row and
+/// `no_thumb` says there is nothing to look at, so no capture is queued and the
+/// row is complete the moment the verb answers.
+#[test]
+fn collect_takes_a_title_and_skips_the_look_when_asked() {
+    let mut h = Harness::new();
+    seeded(&mut h);
+    h.verb("/add", json!({"url": "https://a.test", "ctx": "work"}))
+        .unwrap();
+    let (ik, _) = h
+        .store
+        .instance_for_context("work")
+        .unwrap()
+        .expect("instance after /add");
+
+    let r = h
+        .verb(
+            "/collect",
+            json!({
+                "url": "https://brief.test/2026-12-11",
+                "ctx": "work",
+                "title": "今日简报",
+                "no_thumb": true,
+            }),
+        )
+        .unwrap();
+    let id = r["page_id"].as_u64().unwrap();
+    let row = h
+        .store
+        .pages_of_instance(ik.id, false)
+        .unwrap()
+        .into_iter()
+        .find(|(k, _)| k.id == id)
+        .map(|(_, p)| p)
+        .expect("row exists");
+    assert_eq!(row.title, "今日简报");
+    assert_eq!(h.collect.len(), 0, "no picture, no look");
 }
 
 /// A context that has never run has no instance to hang a row on, and the verb

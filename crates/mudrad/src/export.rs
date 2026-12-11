@@ -86,6 +86,22 @@ fn merge_rule(dst: &mut Value, rule: &serde_json::Map<String, Value>) {
 /// The configured directory: `~` expanded, a relative path resolved against
 /// home (the same rule as the history interchange — the daemon's cwd is
 /// nobody's idea of "here"), defaulted and never empty.
+/// The least text worth a note. An extractor that found almost nothing did not
+/// find a document: it found a login wall, a captcha, a "please enable
+/// JavaScript" interstitial or an error page, and saving that writes a note the
+/// reader has to notice and delete. `export { minChars 0 }` turns the floor off.
+pub fn min_chars(cfg: &Value) -> usize {
+    cfg.get("export")
+        .and_then(|e| e.get("minChars"))
+        .and_then(Value::as_u64)
+        .map(|n| n as usize)
+        .unwrap_or(MIN_CHARS)
+}
+
+/// Small enough that a one-paragraph page still passes, large enough that the
+/// wall pages (a captcha reads as ~30 characters) do not.
+pub const MIN_CHARS: usize = 120;
+
 pub fn dir_of(cfg: &Value) -> PathBuf {
     let raw = cfg
         .get("export")

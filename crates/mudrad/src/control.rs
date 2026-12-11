@@ -372,11 +372,29 @@ impl<'a, R: Runtime> Controller<'a, R> {
             .store
             .collect_page(ik.id, &url, crate::watch::now_ms())
             .map_err(serr)?;
-        self.collect.push(CollectJob {
-            page: id,
-            url,
-            ctx: ctx.clone(),
-        });
+        // A caller that already knows the title (an agent writing a brief) says
+        // so: the capture is then optional, and a row that will never get a
+        // picture still reads as something.
+        if let Some(title) = body
+            .get("title")
+            .and_then(Value::as_str)
+            .filter(|t| !t.trim().is_empty())
+        {
+            self.store.set_page_title(id, title.trim()).map_err(serr)?;
+        }
+        // `no_thumb`: a brief, a digest, a machine-written page. Nothing to look
+        // at, and at this scale the pictures are the first thing to hit the disk.
+        let no_thumb = body
+            .get("no_thumb")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if !no_thumb {
+            self.collect.push(CollectJob {
+                page: id,
+                url,
+                ctx: ctx.clone(),
+            });
+        }
         Ok(json!({"page_id": id, "ctx": ctx}))
     }
 
@@ -668,6 +686,16 @@ impl<'a, R: Runtime> Controller<'a, R> {
             return Err("export: markdown too large".into());
         }
         let cfg = self.export_config()?;
+        // An extractor that found almost nothing did not find a document — it
+        // found a captcha, a login wall or an error page. Writing that leaves a
+        // note the reader has to notice and delete, so it is refused here.
+        let floor = crate::export::min_chars(&cfg);
+        let chars = markdown.trim().chars().count();
+        if floor > 0 && chars < floor {
+            return Err(format!(
+                "export: page looks empty ({chars} chars < {floor}); nothing saved"
+            ));
+        }
         let (path, display) = crate::export::write_page(&cfg, url, title, markdown)?;
         Ok(json!({ "path": path.display().to_string(), "display": display }))
     }

@@ -140,6 +140,12 @@ enum Cmd {
         /// situation leaf (default: current context)
         #[arg(long)]
         ctx: Option<String>,
+        /// the title the caller already knows (an agent writing a brief)
+        #[arg(long)]
+        title: Option<String>,
+        /// do not take a picture: a brief or a digest has nothing to look at
+        #[arg(long)]
+        no_thumb: bool,
     },
     /// open the vault extension's own window (its action popup, which an --app
     /// window has no toolbar to open)
@@ -295,7 +301,7 @@ fn main() {
     let code = match opts.cmd {
         Cmd::Ls { ctx, filter } => ls(ctx, filter),
         Cmd::Open { url, ctx } => open(&url, ctx),
-        Cmd::Collect { url, ctx } => collect(&url, ctx),
+        Cmd::Collect { url, ctx, title, no_thumb } => collect(&url, ctx, title, no_thumb),
         Cmd::Vault { ctx } => vault(ctx),
         Cmd::Targets { ctx } => targets(&ctx),
         Cmd::Focus { query, ctx } => focus(&query, ctx),
@@ -414,8 +420,15 @@ fn ls(ctx: Option<String>, filter: Option<String>) -> i32 {
     0
 }
 
-fn collect(url: &str, ctx: Option<String>) -> i32 {
-    let r = ctl("/collect", with_ctx(json!( {"url": url} ), ctx));
+fn collect(url: &str, ctx: Option<String>, title: Option<String>, no_thumb: bool) -> i32 {
+    let mut body = json!({"url": url});
+    if let Some(t) = title {
+        body["title"] = json!(t);
+    }
+    if no_thumb {
+        body["no_thumb"] = json!(true);
+    }
+    let r = ctl("/collect", with_ctx(body, ctx));
     println!(
         "collected {} into ctx {} (page {})",
         repr(url),
