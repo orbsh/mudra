@@ -269,7 +269,18 @@ enum Cmd {
 }
 
 fn main() {
-    let opts = Opts::parse();
+    // `mudra https://…` — the shape a desktop `BROWSER` hook calls. `xdg-open`
+    // runs `$BROWSER <url>` and nothing else, so a lone url IS the request: read
+    // it as `open`. Without this the hook that makes mudra the session's browser
+    // would answer with a usage error.
+    let mut argv: Vec<String> = std::env::args().collect();
+    if argv.len() == 2 {
+        let a = argv[1].to_ascii_lowercase();
+        if a.starts_with("http://") || a.starts_with("https://") {
+            argv.insert(1, "open".to_string());
+        }
+    }
+    let opts = Opts::parse_from(argv);
     let code = match opts.cmd {
         Cmd::Ls { ctx, filter } => ls(ctx, filter),
         Cmd::Open { url, ctx } => open(&url, ctx),

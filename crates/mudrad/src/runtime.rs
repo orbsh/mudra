@@ -663,7 +663,32 @@ impl Runtime for Real {
             .filter(|p| !p.is_empty())
             .unwrap_or_else(|| crate::daemon::PANEL_CDP_PORT.to_string());
         cmd.arg(format!("--remote-debugging-port={cdp}"));
-        crate::spawn::spawn_detached_session(&mut cmd).map_err(|e| format!("panel spawn: {e}"))
+        let pid = crate::spawn::spawn_detached_session(&mut cmd)
+            .map_err(|e| format!("panel spawn: {e}"))?;
+        // The console is the one window mudra opens FOR the reader, so it takes
+        // the focus — explicitly, because the window rule that keeps page windows
+        // in the background matches every `--app` window of this browser,
+        // including this one. Focus is asked for once the window has mapped.
+        for _ in 0..40 {
+            let shown = self
+                .wm
+                .snapshot()
+                .map(|s| s.windows.iter().any(|w| w.pid == pid))
+                .unwrap_or(true);
+            if shown {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        if let Some(win) = self
+            .wm
+            .snapshot()
+            .ok()
+            .and_then(|s| s.windows.iter().find(|w| w.pid == pid).map(|w| w.id))
+        {
+            let _ = self.wm.focus(win);
+        }
+        Ok(pid)
     }
 
     fn wm(&mut self) -> &mut dyn crate::wm::Wm {

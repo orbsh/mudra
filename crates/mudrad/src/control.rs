@@ -290,6 +290,34 @@ impl<'a, R: Runtime> Controller<'a, R> {
         Ok(json!({"url": url}))
     }
 
+    /// Put the focus back where the reader left it after an open that was not
+    /// theirs. The window of a new instance maps AFTER `launch_new` returns and
+    /// the compositor focuses it at that moment, so focusing the old window
+    /// straight away is a second too early: wait until the new window is on
+    /// screen (bounded), then hand the focus back. A join opens a tab in a
+    /// window that is already there — one short beat is enough.
+    fn restore_focus(&mut self, back: Option<crate::wm::WmId>, new_pid: Option<u32>) {
+        let Some(id) = back else { return };
+        match new_pid {
+            Some(pid) => {
+                for _ in 0..30 {
+                    let shown = self
+                        .rt
+                        .wm()
+                        .snapshot()
+                        .map(|s| s.windows.iter().any(|w| w.pid == pid))
+                        .unwrap_or(true); // no compositor to wait for
+                    if shown {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+            }
+            None => std::thread::sleep(std::time::Duration::from_millis(150)),
+        }
+        let _ = self.rt.wm().focus(id); // best effort: a plain tiler says no
+    }
+
     pub fn open(&mut self, body: &Value) -> Result<Value, String> {
         let raw = body.get("url").and_then(Value::as_str).unwrap_or_default();
         if raw.is_empty() {
@@ -312,6 +340,25 @@ impl<'a, R: Runtime> Controller<'a, R> {
                     None => self.current_ctx()?,
                 }
             }
+        };
+        // A window mudra opens for someone else must not take the focus the reader
+        // left where it was: the compositor raises a new window by default, and an
+        // article arriving from another app is not a request to leave what you
+        // were reading. Remember the focused window, open, put the focus back.
+        // `/reopen` — the console's click on a closed row — says `foreground`,
+        // because there the reader DID ask for that page.
+        let foreground = body
+            .get("foreground")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let back = if foreground {
+            None
+        } else {
+            self.rt
+                .wm()
+                .snapshot()
+                .ok()
+                .and_then(|s| s.focused_window().map(|w| w.id))
         };
         let inst = self.store.instance_for_context(&ctx).map_err(serr)?;
         // who asked: the only place the parent link can come from — a window
@@ -398,6 +445,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
                 .history_bump(&url, &title, crate::watch::now_ms())
                 .map_err(serr)?;
             self.hand_off_parent(parent, port, &url);
+            self.restore_focus(back, None);
             return Ok(json!({"mode": "joined", "port": port, "ctx": ctx}));
         }
         // The store is a record; the machine is the truth. A browser that
@@ -431,6 +479,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
                 .history_bump(&url, &title, crate::watch::now_ms())
                 .map_err(serr)?;
             self.hand_off_parent(parent, port, &url);
+            self.restore_focus(back, None);
             return Ok(json!({ "mode": "adopted", "port": port, "pid": pid, "ctx": ctx }));
         }
         // new instance: the proxy comes from config.kdl (per-context rows no
@@ -466,6 +515,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
             .history_bump(&url, "", crate::watch::now_ms())
             .map_err(serr)?;
         self.hand_off_parent(parent, port, &url);
+        self.restore_focus(back, Some(pid));
         Ok(json!({"mode": "new", "port": port, "pid": pid, "ctx": ctx}))
     }
 
@@ -1619,7 +1669,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
         self.rt.notify(epoch);
         let url = page.url.clone();
         let parent = page.parent_id;
-        let answer = self.open(&json!({ "url": url.clone(), "ctx": ctx }))?;
+        let answer = self.open(&json!({ "url": url.clone(), "ctx": ctx, "foreground": true }))?;
         let port = answer.get("port").and_then(Value::as_u64).unwrap_or(0) as u16;
         if port > 0 {
             // The click names the row. Handing it to the watcher means the
