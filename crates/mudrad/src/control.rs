@@ -194,6 +194,9 @@ impl<'a, R: Runtime> Controller<'a, R> {
             "/export_rules" => self.export_rules(body),
             "/export_md" => self.export_md(body),
             "/exported" => self.exported(body),
+            "/export_rule_set" => self.export_rule_set(body),
+            "/export_rule_ls" => self.export_rule_ls(),
+            "/export_rule_del" => self.export_rule_del(body),
             other => Err(format!("unknown endpoint {other}")),
         }
     }
@@ -825,7 +828,88 @@ impl<'a, R: Runtime> Controller<'a, R> {
             return Err("export: url required".into());
         }
         let cfg = self.export_config()?;
-        Ok(json!({ "rules": crate::export::rules_for(&cfg, url) }))
+        let rows: Vec<mudra_store::ExportRule> = self
+            .store
+            .export_rules_all()
+            .map_err(serr)?
+            .into_iter()
+            .map(|(_, r)| r)
+            .collect();
+        Ok(json!({ "rules": crate::export::rules_for(&cfg, url, &rows) }))
+    }
+
+    /// POST /export_rule_set {key, …fields} — write one row of the export table.
+    /// `key` is `tpl:<name>` or `site:<host>`: a template, or a host's binding to
+    /// one. Absent fields are left as they were, so the console can change one
+    /// thing without sending the rest back.
+    pub fn export_rule_set(&mut self, body: &Value) -> Result<Value, String> {
+        let key = body.get("key").and_then(Value::as_str).unwrap_or("").trim();
+        if !(key.starts_with("tpl:") || key.starts_with("site:")) || key.len() < 5 {
+            return Err("export rule: key must be `tpl:<name>` or `site:<host>`".into());
+        }
+        let mut row = self
+            .store
+            .export_rule_by_key(key)
+            .map_err(serr)?
+            .map(|(_, r)| r)
+            .unwrap_or(mudra_store::ExportRule {
+                key: key.to_string(),
+                enabled: 1,
+                ..Default::default()
+            });
+        let text = |field: &str, into: &mut String| {
+            if let Some(v) = body.get(field).and_then(Value::as_str) {
+                *into = v.trim().to_string();
+            }
+        };
+        text("template", &mut row.template);
+        text("content", &mut row.content);
+        text("drop", &mut row.drop);
+        text("images", &mut row.images);
+        text("links", &mut row.links);
+        text("meta", &mut row.meta);
+        text("filename", &mut row.filename);
+        if let Some(v) = body.get("minWidth").and_then(Value::as_u64) {
+            row.min_width = v as u32;
+        }
+        if let Some(v) = body.get("h1").and_then(Value::as_bool) {
+            row.h1 = u8::from(v);
+        }
+        if let Some(v) = body.get("enabled").and_then(Value::as_bool) {
+            row.enabled = u8::from(v);
+        }
+        row.updated_at = crate::watch::now_ms();
+        let (id, created) = self.store.export_rule_put(&row).map_err(serr)?;
+        Ok(json!({"ok": true, "key": key, "id": id, "created": created}))
+    }
+
+    /// POST /export_rule_ls {} — every row of the export table, templates first.
+    pub fn export_rule_ls(&mut self) -> Result<Value, String> {
+        let rows: Vec<Value> = self
+            .store
+            .export_rules_all()
+            .map_err(serr)?
+            .into_iter()
+            .map(|(_, r)| {
+                json!({
+                    "key": r.key, "template": r.template, "content": r.content,
+                    "drop": r.drop, "minWidth": r.min_width, "images": r.images,
+                    "links": r.links, "meta": r.meta, "h1": r.h1 != 0,
+                    "filename": r.filename, "enabled": r.enabled != 0,
+                    "updated_at": r.updated_at,
+                })
+            })
+            .collect();
+        Ok(json!({"ok": true, "rules": rows}))
+    }
+
+    pub fn export_rule_del(&mut self, body: &Value) -> Result<Value, String> {
+        let key = body.get("key").and_then(Value::as_str).unwrap_or("").trim();
+        if key.is_empty() {
+            return Err("export rule: key required".into());
+        }
+        let gone = self.store.export_rule_delete(key).map_err(serr)?;
+        Ok(json!({"ok": true, "key": key, "deleted": gone}))
     }
 
     /// POST /export_md {url, title, markdown} — write one page under the

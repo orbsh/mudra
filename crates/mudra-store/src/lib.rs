@@ -368,6 +368,7 @@ pub mod state {
     pub const EVENT_ID: u8 = 13;
     pub const HOOK_ID: u8 = 14;
     pub const AD_RULE_ID: u8 = 15;
+    pub const EXPORT_RULE_ID: u8 = 16;
 }
 
 /// One opaque raw value per State slot (text settings, u64 counters, the
@@ -989,6 +990,61 @@ pub struct AdRule {
     pub updated_at: u64,
 }
 
+// ================= ExportRule (ns 11) =================
+
+/// Identity of one export rule: surrogate id, `key` is the upsert identity
+/// (indexed) — the discipline every table here follows.
+#[derive(KeyEncode, Clone, PartialEq, Eq, Debug, Default)]
+pub struct ExportRuleKey {
+    pub id: u64,
+}
+
+fn export_rule_key(rule: &ExportRule) -> [String; 1] {
+    [rule.key.clone()]
+}
+
+/// One table, two kinds of row, because one hand edits them and one read answers
+/// both: `tpl:<name>` is a template for turning a page into markdown, `site:<host>`
+/// binds a host to a template. A site row may fill the same fields as a template
+/// and win over it — the exception is written where the exception is, not as a
+/// second template.
+///
+/// In the store, not in the config file: templates are edited from the console,
+/// and the config file is for what NixOS has to own. That is the same split
+/// `/adblock` already makes (managed rules in ns 10, the hand-written list in
+/// `<config>/adblock.txt`).
+///
+/// Empty string means "not set here" for every text field, so a site row that
+/// only changes `images` does not have to repeat the template's selectors.
+#[derive(DocumentEncode, Clone, PartialEq, Eq, Debug, Default)]
+#[ok_ref(ExportRuleKey)]
+#[ok_ns(11)]
+#[ok_index(by_export_key { func(export_rule_key) })]
+pub struct ExportRule {
+    /// `tpl:<name>` or `site:<host>` — the upsert identity.
+    pub key: String,
+    /// site rows: the template this host starts from. Template rows leave it "".
+    pub template: String,
+    /// CSS chain, first hit wins ("" = built-in `article, main, [role=main]`).
+    pub content: String,
+    /// selectors to remove from the root ("" = built-in list).
+    pub drop: String,
+    /// pictures narrower or shorter than this are not content.
+    pub min_width: u32,
+    /// keep | drop | link
+    pub images: String,
+    /// keep | strip
+    pub links: String,
+    /// comma list drawn from `author, published, site, url`
+    pub meta: String,
+    /// write the title as the document's first `# ` line
+    pub h1: u8,
+    /// file name pattern: `{date}-{title}`, `{host}-{title}`, `{title}`
+    pub filename: String,
+    pub enabled: u8,
+    pub updated_at: u64,
+}
+
 // ================= PageState (ns 12) =================
 
 /// Everything about a page that is neither structure (ns 2) nor a tag: the two
@@ -1236,6 +1292,7 @@ fn sim_chars(q: &[char], target: &str) -> f64 {
 // types; `Collection::scan::<I>` takes the marker as a type parameter.
 // `pub` so the wasm panel (frame-level scans) addresses the same markers.
 pub use __OkmIndex_AdRule_by_ad_filter as ByAdFilter;
+pub use __OkmIndex_ExportRule_by_export_key as ByExportKey;
 pub use __OkmIndex_History_by_url as ByHistoryUrl;
 pub use __OkmIndex_Hook_by_name as ByHookName;
 pub use __OkmIndex_Instance_by_profile as ByProfile;
@@ -1326,6 +1383,7 @@ pub struct MudraStore {
     pub events: Collection<FjallStore, EventKey, Event>,
     pub hooks: Collection<FjallStore, HookKey, Hook>,
     pub ad_rules: Collection<FjallStore, AdRuleKey, AdRule>,
+    pub export_rules: Collection<FjallStore, ExportRuleKey, ExportRule>,
     pub states: Collection<FjallStore, PageStateKey, PageState>,
     db: FjallStore,
     /// Ids the writes since the last drain touched — the daemon shapes its
@@ -1359,6 +1417,7 @@ impl MudraStore {
             events: Collection::open(store.clone())?,
             hooks: Collection::open(store.clone())?,
             ad_rules: Collection::open(store.clone())?,
+            export_rules: Collection::open(store.clone())?,
             states: Collection::open(store.clone())?,
             db: store,
             touched: Touched::default(),
@@ -2291,6 +2350,54 @@ impl MudraStore {
     pub fn ad_rule_delete_by_filter(&mut self, filter: &str) -> StoreResult<bool> {
         match self.ad_rule_by_filter(filter)? {
             Some((k, _)) => self.ad_rules.purge(&k),
+            None => Ok(false),
+        }
+    }
+
+    // ---- export rules (ns 11): templates and per-site bindings ------------
+
+    pub fn export_rule_by_key(&self, key: &str) -> StoreResult<Option<(ExportRuleKey, ExportRule)>> {
+        Ok(self
+            .export_rules
+            .scan::<ByExportKey>(key.as_bytes())
+            .collect::<okm_core::error::Result<Vec<_>>>()?
+            .into_iter()
+            .filter_map(|(_, pk, row)| row.map(|r| (pk.decoded, r)))
+            .next())
+    }
+
+    /// Upsert on `key`. The whole row is passed because a template is ten fields
+    /// and a positional call of that length says nothing at the call site.
+    pub fn export_rule_put(&mut self, row: &ExportRule) -> StoreResult<(u64, bool)> {
+        match self.export_rule_by_key(&row.key)? {
+            Some((k, _)) => {
+                self.export_rules.put(&k, row)?;
+                Ok((k.id, false))
+            }
+            None => {
+                let k = ExportRuleKey {
+                    id: self.next_id(state::EXPORT_RULE_ID)?,
+                };
+                self.export_rules.put(&k, row)?;
+                Ok((k.id, true))
+            }
+        }
+    }
+
+    pub fn export_rules_all(&self) -> StoreResult<Vec<(ExportRuleKey, ExportRule)>> {
+        let mut rows: Vec<(ExportRuleKey, ExportRule)> = Vec::new();
+        for k in all_keys(&self.export_rules)? {
+            if let Some(r) = self.export_rules.get_row(&k)? {
+                rows.push((k, r));
+            }
+        }
+        rows.sort_by_key(|(k, _)| k.id);
+        Ok(rows)
+    }
+
+    pub fn export_rule_delete(&mut self, key: &str) -> StoreResult<bool> {
+        match self.export_rule_by_key(key)? {
+            Some((k, _)) => self.export_rules.purge(&k),
             None => Ok(false),
         }
     }

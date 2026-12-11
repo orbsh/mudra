@@ -34,39 +34,108 @@ pub fn defaults() -> Value {
         "minWidth": 120,
         "minHeight": 120,
         "maxImages": 200,
+        // shape: what the document looks like once it exists. These are the
+        // fields a template (or a site, overriding its template) changes.
+        "template": "article",
+        "h1": false,
+        "meta": "site",
+        "links": "keep",
+        "filename": "{title}",
     })
 }
 
-/// The rules for one url: defaults, then the global `export` scalars, then
-/// every matching site rule from the broadest suffix to the longest — a rule
-/// on `weixin.qq.com` shapes all its subdomains, and a rule on
-/// `mp.weixin.qq.com` refines just that one. `dir` and `frontmatter` stay
-/// daemon-side — they never travel to the extension.
-pub fn rules_for(cfg: &Value, url: &str) -> Value {
+/// The rules for one url: defaults, then the global `export` scalars, then every
+/// matching site rule from the broadest suffix to the longest — a rule on
+/// `weixin.qq.com` shapes all its subdomains, and a rule on `mp.weixin.qq.com`
+/// refines just that one. Then the managed table from the store does the same
+/// thing once more on top (config file first, console second — the hand that
+/// can only write files ships defaults, the hand that can click wins).
+///
+/// `dir` and `frontmatter` stay daemon-side — they never travel to the extension.
+pub fn rules_for(cfg: &Value, url: &str, rows: &[mudra_store::ExportRule]) -> Value {
     let mut out = defaults();
-    let Some(group) = cfg.get("export").and_then(Value::as_object) else {
-        return out;
-    };
-    merge_rule(&mut out, group);
-    let (Some(sites), Some(host)) = (group.get("sites").and_then(Value::as_object), host_of(url))
-    else {
-        return out;
-    };
-    let mut matched: Vec<(usize, &Value)> = sites
-        .iter()
-        .filter_map(|(name, rule)| {
-            let n = name.to_lowercase();
-            let hit = host == n || host.ends_with(&format!(".{n}"));
-            hit.then_some((n.len(), rule))
-        })
-        .collect();
-    matched.sort_by_key(|(len, _)| *len);
-    for (_, rule) in matched {
-        if let Value::Object(rule) = rule {
-            merge_rule(&mut out, rule);
+    if let Some(group) = cfg.get("export").and_then(Value::as_object) {
+        merge_rule(&mut out, group);
+        if let (Some(sites), Some(host)) =
+            (group.get("sites").and_then(Value::as_object), host_of(url))
+        {
+            let mut matched: Vec<(usize, &Value)> = sites
+                .iter()
+                .filter_map(|(name, rule)| {
+                    let n = name.to_lowercase();
+                    let hit = host == n || host.ends_with(&format!(".{n}"));
+                    hit.then_some((n.len(), rule))
+                })
+                .collect();
+            matched.sort_by_key(|(len, _)| *len);
+            for (_, rule) in matched {
+                if let Value::Object(rule) = rule {
+                    merge_rule(&mut out, rule);
+                }
+            }
         }
     }
+    if let Some(host) = host_of(url) {
+        apply_store_rules(&mut out, &host, rows);
+    }
     out
+}
+
+/// The managed table, applied over the config file: the template the site names
+/// (or `article`), then the site's own overrides from the broadest suffix to the
+/// longest. A site row that fills a field wins over its template's field; one
+/// that leaves it empty keeps whatever the layer below said.
+fn apply_store_rules(out: &mut Value, host: &str, rows: &[mudra_store::ExportRule]) {
+    let mut sites: Vec<&mudra_store::ExportRule> = rows
+        .iter()
+        .filter(|r| r.enabled == 1)
+        .filter(|r| {
+            r.key.strip_prefix("site:").is_some_and(|name| {
+                let n = name.to_lowercase();
+                host == n || host.ends_with(&format!(".{n}"))
+            })
+        })
+        .collect();
+    sites.sort_by_key(|r| r.key.len());
+    let template = sites
+        .iter()
+        .rev()
+        .map(|r| r.template.as_str())
+        .find(|t| !t.is_empty())
+        .unwrap_or("article")
+        .to_string();
+    let key = format!("tpl:{template}");
+    if let Some(t) = rows.iter().find(|r| r.key == key && r.enabled == 1) {
+        merge_row(out, t);
+    }
+    out["template"] = json!(template);
+    for r in sites {
+        merge_row(out, r);
+    }
+}
+
+/// Fields a row sets are written; empty text and zero numbers mean "not set
+/// here" so a site that only changes `images` does not resend the selectors.
+fn merge_row(dst: &mut Value, r: &mudra_store::ExportRule) {
+    let Value::Object(dst) = dst else { return };
+    for (key, value) in [
+        ("content", &r.content),
+        ("drop", &r.drop),
+        ("images", &r.images),
+        ("links", &r.links),
+        ("meta", &r.meta),
+        ("filename", &r.filename),
+    ] {
+        if !value.is_empty() {
+            dst.insert(key.to_string(), json!(value));
+        }
+    }
+    if r.min_width != 0 {
+        dst.insert("minWidth".to_string(), json!(r.min_width));
+    }
+    if r.h1 != 0 {
+        dst.insert("h1".to_string(), json!(true));
+    }
 }
 
 /// Copy only the keys a rule may carry. Absent fields keep the layer below —
@@ -555,7 +624,7 @@ mod tests {
 
     #[test]
     fn defaults_apply_when_the_group_is_absent() {
-        let rules = rules_for(&json!({}), "https://example.com/x");
+        let rules = rules_for(&json!({}), "https://example.com/x", &[]);
         assert_eq!(rules["content"], json!(DEFAULT_CONTENT));
         assert_eq!(rules["images"], json!("keep"));
         assert_eq!(rules["minWidth"], json!(120));
@@ -568,7 +637,7 @@ mod tests {
                 images "keep"
                 "mp.weixin.qq.com" { content "#js_content"; images "drop" }
             }"##);
-        let rules = rules_for(&c, "https://mp.weixin.qq.com/s/abc");
+        let rules = rules_for(&c, "https://mp.weixin.qq.com/s/abc", &[]);
         assert_eq!(rules["content"], json!("#js_content"));
         assert_eq!(rules["images"], json!("drop"));
         // untouched fields keep the global value
@@ -577,17 +646,71 @@ mod tests {
     }
 
     #[test]
+    fn a_managed_template_is_what_the_site_names_and_a_site_row_wins_over_it() {
+        // The config file ships nothing here: this is the console's table, and it
+        // has to be able to say "wechat looks like this" without a rebuild.
+        let c = cfg("export {}");
+        let rows = vec![
+            mudra_store::ExportRule {
+                key: "tpl:wechat".into(),
+                content: "#js_content".into(),
+                images: "drop".into(),
+                meta: "author, published".into(),
+                filename: "{date}-{title}".into(),
+                h1: 1,
+                enabled: 1,
+                ..Default::default()
+            },
+            mudra_store::ExportRule {
+                key: "site:mp.weixin.qq.com".into(),
+                template: "wechat".into(),
+                enabled: 1,
+                ..Default::default()
+            },
+        ];
+        let rules = rules_for(&c, "https://mp.weixin.qq.com/s/abc", &rows);
+        assert_eq!(rules["template"], json!("wechat"));
+        assert_eq!(rules["content"], json!("#js_content"));
+        assert_eq!(rules["images"], json!("drop"));
+        assert_eq!(rules["meta"], json!("author, published"));
+        assert_eq!(rules["filename"], json!("{date}-{title}"));
+        assert_eq!(rules["h1"], json!(true));
+
+        // a host that binds nothing gets the built-in template and the defaults
+        let other = rules_for(&c, "https://example.com/x", &rows);
+        assert_eq!(other["template"], json!("article"));
+        assert_eq!(other["content"], json!(DEFAULT_CONTENT));
+
+        // and the site row's own fields beat its template's
+        let mut narrow = rows.clone();
+        narrow.push(mudra_store::ExportRule {
+            key: "site:mp.weixin.qq.com".into(),
+            template: "wechat".into(),
+            images: "keep".into(),
+            enabled: 1,
+            ..Default::default()
+        });
+        let rules = rules_for(&c, "https://mp.weixin.qq.com/s/abc", &narrow);
+        assert_eq!(rules["images"], json!("keep"), "the site's field wins");
+        assert_eq!(
+            rules["content"],
+            json!("#js_content"),
+            "the template still supplies what the site left out"
+        );
+    }
+
+    #[test]
     fn site_rules_stack_from_broad_to_specific() {
         let c = cfg(r##"export {
                 "weixin.qq.com" { images "drop" }
                 "mp.weixin.qq.com" { content "#js_content" }
             }"##);
-        let rules = rules_for(&c, "https://mp.weixin.qq.com/s/abc");
+        let rules = rules_for(&c, "https://mp.weixin.qq.com/s/abc", &[]);
         assert_eq!(rules["content"], json!("#js_content"));
         // the shorter rule still applies for the field the longer one omits
         assert_eq!(rules["images"], json!("drop"));
         // and a sibling host only gets the shorter one
-        let other = rules_for(&c, "https://open.weixin.qq.com/x");
+        let other = rules_for(&c, "https://open.weixin.qq.com/x", &[]);
         assert_eq!(other["images"], json!("drop"));
         assert_eq!(other["content"], json!(DEFAULT_CONTENT));
     }
@@ -596,10 +719,10 @@ mod tests {
     fn non_matching_hosts_and_bare_urls_fall_back_to_defaults() {
         let c = cfg(r#"export { "example.com" { images "drop" } }"#);
         assert_eq!(
-            rules_for(&c, "https://notexample.com/x")["images"],
+            rules_for(&c, "https://notexample.com/x", &[])["images"],
             json!("keep")
         );
-        assert_eq!(rules_for(&c, "not a url")["images"], json!("keep"));
+        assert_eq!(rules_for(&c, "not a url", &[])["images"], json!("keep"));
     }
 
     #[test]
