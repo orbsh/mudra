@@ -229,8 +229,19 @@ fn Crow(
     }
 }
 
-/// One key: the name the file spells, the control, and a grey line under it when
-/// the name is not the whole story.
+/// One key, in two states.
+///
+/// Read: the name and the value, one line, nothing else — this is what a person
+/// scans, and a form does not scan. Write: the same line becomes the control, in the
+/// same place, at the same height, so the page never moves under the pointer. A
+/// hover opens it; a click on the name pins it open for as long as the row is being
+/// used (typing into a field that vanishes when the pointer drifts is worse than no
+/// field at all).
+///
+/// The two states are deliberately unequal. Reading wants one number; editing wants
+/// a slider and a number, four channels for a colour, a text box for a template.
+/// Making them the same shape is how a page ends up cluttered to read and cramped to
+/// edit.
 #[component]
 fn Row(row: http::SettingRow, post: Post) -> impl IntoView {
     let save: Arc<dyn Fn(String) + Send + Sync> = {
@@ -252,28 +263,35 @@ fn Row(row: http::SettingRow, post: Post) -> impl IntoView {
     let control = row.control.clone();
     let name = row.name.clone();
     let key_attr = row.key.clone();
+    let swap = control != "color";
+    let (pin, set_pin) = signal(false);
 
     let body = match control.as_str() {
         "color" => {
             let terms = parse(&raw);
-            let (open, set_open) = signal(false);
             let start = terms.unwrap_or((0.0, 0.0, 0.5, 1.0));
             let (h, set_h) = signal(start.0);
             let (s, set_s) = signal(start.1);
             let (l, set_l) = signal(start.2);
             let (a, set_a) = signal(start.3);
+            // What the store holds, verbatim — the box may say `#336699` and the
+            // sliders say hsl(210 50% 40%) about the same colour. A derived literal
+            // would rewrite the box the moment the sliders moved, which reads as the
+            // page having changed the value on its own.
+            let (text, set_text) = signal(raw.clone());
             let put = {
                 let save = Arc::clone(&save);
                 move || {
-                    save(literal((
+                    let v = literal((
                         h.get_untracked(),
                         s.get_untracked(),
                         l.get_untracked(),
                         a.get_untracked(),
-                    )))
+                    ));
+                    set_text.set(v.clone());
+                    save(v);
                 }
             };
-            let shown = raw.clone();
             let put_cb = Callback::new(move |_: ()| put());
             let set_h_cb = Callback::new(move |v: f64| set_h.set(v));
             let set_s_cb = Callback::new(move |v: f64| set_s.set(v / 100.0));
@@ -283,22 +301,43 @@ fn Row(row: http::SettingRow, post: Post) -> impl IntoView {
             let val_s = Signal::derive(move || s.get() * 100.0);
             let val_l = Signal::derive(move || l.get() * 100.0);
             let val_a = Signal::derive(move || a.get() * 100.0);
+            // Typing a literal is the fast path for anyone who already knows the
+            // colour: it is saved as written (the browser understands more colour
+            // syntax than this field does) and the sliders follow when it parses.
+            let typed = {
+                let save = Arc::clone(&save);
+                move |typed: String| {
+                    if let Some(t) = parse(&typed) {
+                        set_h.set(t.0);
+                        set_s.set(t.1);
+                        set_l.set(t.2);
+                        set_a.set(t.3);
+                    }
+                    set_text.set(typed.clone());
+                    save(typed);
+                }
+            };
             view! {
                 <div class="cfield">
                     <button class="cswatch"
                         style=move || swatch_style((h.get(), s.get(), l.get(), a.get()))
-                        on:click=move |_| set_open.update(|o| *o = !*o)
-                        title="click for the sliders"
+                        on:click=move |_| set_pin.update(|p| *p = !*p)
+                        title="click to keep the panel open"
                     ></button>
-                    <span class="clit">{shown}</span>
-                    <Show when=move || open.get() fallback=|| ()>
-                        <div class="cpanel">
-                            <Crow label="H" max=360.0 step=1.0 value=val_h on_set=set_h_cb on_put=put_cb />
-                            <Crow label="S" max=100.0 step=1.0 value=val_s on_set=set_s_cb on_put=put_cb />
-                            <Crow label="L" max=100.0 step=1.0 value=val_l on_set=set_l_cb on_put=put_cb />
-                            <Crow label="A" max=100.0 step=1.0 value=val_a on_set=set_a_cb on_put=put_cb />
+                    <span class="clit">{move || text.get()}</span>
+                    <div class="cpanel">
+                        <div class="crow">
+                            <span class="clabel">css</span>
+                            <input class="stext" type="text" spellcheck="false"
+                                prop:value=move || text.get()
+                                on:change=move |ev| typed(event_target_value(&ev))
+                            />
                         </div>
-                    </Show>
+                        <Crow label="H" max=360.0 step=1.0 value=val_h on_set=set_h_cb on_put=put_cb />
+                        <Crow label="S" max=100.0 step=1.0 value=val_s on_set=set_s_cb on_put=put_cb />
+                        <Crow label="L" max=100.0 step=1.0 value=val_l on_set=set_l_cb on_put=put_cb />
+                        <Crow label="A" max=100.0 step=1.0 value=val_a on_set=set_a_cb on_put=put_cb />
+                    </div>
                 </div>
             }
             .into_any()
@@ -311,25 +350,28 @@ fn Row(row: http::SettingRow, post: Post) -> impl IntoView {
             let save_range = Arc::clone(&save);
             let save_num = Arc::clone(&save);
             view! {
-                <div class="sfield">
-                    <input type="range" min=min max=max step=step
-                        prop:value=move || num(v.get(), 2)
-                        on:input=move |ev| {
-                            if let Ok(n) = event_target_value(&ev).parse::<f64>() {
-                                set_v.set(n);
-                                save_range(num(n, 2));
+                <div class="set-slot">
+                    <span class="set-val">{move || num(v.get(), 2)}</span>
+                    <div class="set-edit">
+                        <input type="range" min=min max=max step=step
+                            prop:value=move || num(v.get(), 2)
+                            on:input=move |ev| {
+                                if let Ok(n) = event_target_value(&ev).parse::<f64>() {
+                                    set_v.set(n);
+                                    save_range(num(n, 2));
+                                }
                             }
-                        }
-                    />
-                    <input class="snum" type="number" min=min max=max step=step
-                        prop:value=move || num(v.get(), 2)
-                        on:input=move |ev| {
-                            if let Ok(n) = event_target_value(&ev).parse::<f64>() {
-                                set_v.set(n);
-                                save_num(num(n, 2));
+                        />
+                        <input class="snum" type="number" min=min max=max step=step
+                            prop:value=move || num(v.get(), 2)
+                            on:input=move |ev| {
+                                if let Ok(n) = event_target_value(&ev).parse::<f64>() {
+                                    set_v.set(n);
+                                    save_num(num(n, 2));
+                                }
                             }
-                        }
-                    />
+                        />
+                    </div>
                 </div>
             }
             .into_any()
@@ -338,14 +380,19 @@ fn Row(row: http::SettingRow, post: Post) -> impl IntoView {
             let (v, set_v) = signal(raw.clone());
             let save = Arc::clone(&save);
             view! {
-                <input class="snum" type="number"
-                    prop:value=move || v.get()
-                    on:input=move |ev| {
-                        let t = event_target_value(&ev);
-                        set_v.set(t.clone());
-                        save(t);
-                    }
-                />
+                <div class="set-slot">
+                    <span class="set-val">{move || v.get()}</span>
+                    <div class="set-edit">
+                        <input class="snum" type="number"
+                            prop:value=move || v.get()
+                            on:input=move |ev| {
+                                let t = event_target_value(&ev);
+                                set_v.set(t.clone());
+                                save(t);
+                            }
+                        />
+                    </div>
+                </div>
             }
             .into_any()
         }
@@ -353,38 +400,64 @@ fn Row(row: http::SettingRow, post: Post) -> impl IntoView {
             let (v, set_v) = signal(raw == "true" || raw == "1");
             let save = Arc::clone(&save);
             view! {
-                <input type="checkbox" prop:checked=move || v.get()
-                    on:change=move |ev| {
-                        let on = event_target_checked(&ev);
-                        set_v.set(on);
-                        save(on.to_string());
-                    }
-                />
+                <div class="set-slot">
+                    <span class="set-val">{move || if v.get() { "on" } else { "off" }}</span>
+                    <div class="set-edit">
+                        <input type="checkbox" prop:checked=move || v.get()
+                            on:change=move |ev| {
+                                let on = event_target_checked(&ev);
+                                set_v.set(on);
+                                save(on.to_string());
+                            }
+                        />
+                    </div>
+                </div>
             }
             .into_any()
         }
         _ => {
-            // text, colour lists, and any literal the colour field could not read
+            // text, colour lists, and anything the colour field could not read
             let (v, set_v) = signal(raw.clone());
             let save = Arc::clone(&save);
             view! {
-                <input class="stext" type="text"
-                    prop:value=move || v.get()
-                    on:input=move |ev| {
-                        let t = event_target_value(&ev);
-                        set_v.set(t.clone());
-                        save(t);
-                    }
-                />
+                <div class="set-slot">
+                    <span class="set-val">{move || {
+                        let t = v.get();
+                        if t.is_empty() { "—".to_string() } else { t }
+                    }}</span>
+                    <div class="set-edit">
+                        <input class="stext" type="text" spellcheck="false"
+                            prop:value=move || v.get()
+                            on:input=move |ev| {
+                                let t = event_target_value(&ev);
+                                set_v.set(t.clone());
+                                save(t);
+                            }
+                        />
+                    </div>
+                </div>
             }
             .into_any()
         }
     };
 
     view! {
-        <div class="set-row" data-key=key_attr>
+        <div
+            class=move || {
+                let mut c = String::from("set-row");
+                if swap {
+                    c.push_str(" swap");
+                }
+                if pin.get() {
+                    c.push_str(" pin");
+                }
+                c
+            }
+            data-key=key_attr
+        >
             <div class="set-main">
-                <span class="set-name">{name}</span>
+                <span class="set-name" on:click=move |_| set_pin.update(|p| *p = !*p)
+                    title="click to keep the editor open">{name}</span>
                 {body}
             </div>
             {(!help.is_empty()).then(|| view! { <div class="set-help">{help.clone()}</div> })}
