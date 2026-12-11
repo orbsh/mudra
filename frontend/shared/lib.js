@@ -646,12 +646,20 @@ const MudraBar = {
         field.focus();
       },
       close,
+      // Esc, from outside the field: the same outcome as pressing it inside —
+      // the panel goes and the host is told the pick was cancelled. A widget
+      // that only cancels while the caret is in it strands itself the moment
+      // the reader clicks the page.
+      cancel() {
+        close();
+        onPick(null, field.value(), api, "cancel");
+      },
     };
 
     field.el.addEventListener("input", () => { sel = 0; onInput(field.value(), api); });
     field.el.addEventListener("keydown", async (e) => {
       e.stopPropagation();
-      if (e.key === "Escape") { e.preventDefault(); close(); onPick(null, field.value(), api, "cancel"); }
+      if (e.key === "Escape") { e.preventDefault(); api.cancel(); }
       else if (e.key === "ArrowDown") { e.preventDefault(); sel = Math.min(sel + 1, items.length - 1); renderList(); }
       else if (e.key === "ArrowUp") { e.preventDefault(); sel = Math.max(sel - 1, 0); renderList(); }
       else if (e.key === "Tab") {

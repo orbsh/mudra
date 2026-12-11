@@ -1825,29 +1825,32 @@
     t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
   document.addEventListener("keydown", async (e) => {
+    // Esc means one thing everywhere: clear what mudra has put on the page — the
+    // command panel, an open menu or a sequence waiting for its second key, hint
+    // labels, insert mode — and when nothing of ours is up it falls through to
+    // the page's own Esc, dropping the caret first (that is the default a reader
+    // means once the decorations are gone). Capture phase, and before every mode
+    // branch: a panel that lost focus is still a panel on screen, so the key
+    // must not depend on where the caret is.
+    if (e.key === "Escape") {
+      if (clearDecorations()) { e.preventDefault(); e.stopPropagation(); return; }
+      const focused = document.activeElement;
+      if (isEditable(focused)) focused.blur();
+      return;
+    }
+
     // command mode: the input handles itself (stopPropagation inside lib.js); this is only a fallback
     if (mode === "command") return;
 
-    // insert mode: Esc returns to normal (blur handled uniformly in setMode); everything else passes through
-    if (mode === "insert") {
-      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setMode("normal"); }
-      return;
-    }
+    // insert mode: everything except Esc belongs to the input
+    if (mode === "insert") return;
 
-    // Focus on an editable element outside insert mode: intercept only Esc (possibly leftover from insert), let the rest through
-    if (isEditable(e.target)) {
-      if (e.key === "Escape") { e.target.blur(); setMode("normal"); }
-      return;
-    }
+    // Focus on an editable element outside insert mode: the page keeps its keys
+    if (isEditable(e.target)) return;
 
     // Hint-selection state (link hints or input hints) shares one key set
     if (mode === "hint") {
       e.preventDefault();
-      if (e.key === "Escape") {
-        document.getElementById("mudra-hints")?.remove();
-        hintSession = null; inputHintSession = null;
-        return setMode("normal");
-      }
       if (hintSession) return hintFilter(e.key);
       if (inputHintSession) return inputHintFilter(e.key);
       return;
@@ -1862,12 +1865,11 @@
       const hit = pending.items.find((it) => it.key === e.key);
       closeOverlay();
       if (hit) { e.preventDefault(); await hit.run(); return; }
-      if (e.key === "Escape") { e.preventDefault(); return; }
       return dispatchNormal(e);
     }
     if (keymapOpen) {
       closeOverlay();
-      if (e.key === "Escape" || e.key === "?") { e.preventDefault(); return; }
+      if (e.key === "?") { e.preventDefault(); return; }
       return dispatchNormal(e);
     }
     return dispatchNormal(e);
@@ -1879,6 +1881,26 @@
   let pending = null;   // {key, items, timer} — a sequence waiting for its second key
   let menu = null;      // the open overlay, whichever of the two it is
   let keymapOpen = false;
+
+  // Esc's whole job, in one function: take back everything mudra drew and report
+  // whether there was anything. All of it in one press — a reader who wants the
+  // page back should not have to count layers — and the command panel goes
+  // through the same cancel path as its own Esc, so the host still hears that
+  // the pick was abandoned.
+  function clearDecorations() {
+    let cleared = false;
+    if (cmdApi) { cmdApi.cancel(); cleared = true; }
+    if (pending || keymapOpen || menu) { closeOverlay(); cleared = true; }
+    if (hintSession || inputHintSession || document.getElementById("mudra-hints")) {
+      document.getElementById("mudra-hints")?.remove();
+      hintSession = null;
+      inputHintSession = null;
+      setMode("normal");
+      cleared = true;
+    }
+    if (mode === "insert") { setMode("normal"); cleared = true; }
+    return cleared;
+  }
 
   function closeOverlay() {
     if (pending && pending.timer) clearTimeout(pending.timer);
