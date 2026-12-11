@@ -253,14 +253,42 @@ pub fn write_page(
     title: &str,
     markdown: &str,
 ) -> Result<(PathBuf, String), String> {
+    write_with(cfg, data_dir, url, title, markdown, &Value::Null, &defaults())
+}
+
+/// The same export, shaped by a rule set: the file name comes from the template's
+/// pattern, and the frontmatter carries the page facts the template asked for
+/// (`meta author, published, site`). What the template did not ask for stays out —
+/// a document with fields nobody reads is a document nobody trusts.
+pub fn write_with(
+    cfg: &Value,
+    data_dir: &Path,
+    url: &str,
+    title: &str,
+    markdown: &str,
+    meta: &Value,
+    rules: &Value,
+) -> Result<(PathBuf, String), String> {
     let dir = dir_of(cfg, data_dir);
-    let base = slug(title, url);
+    let base = file_base(rules, title, url);
     let mut body = String::new();
     if frontmatter(cfg) {
         body.push_str("---\n");
         body.push_str(&format!("title: \"{}\"\n", yaml_title(title)));
         if !url.trim().is_empty() {
             body.push_str(&format!("url: {}\n", url.trim()));
+        }
+        for field in ["author", "published", "site"] {
+            let asked = rules
+                .get("meta")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .split(',')
+                .any(|f| f.trim() == field);
+            let value = meta.get(field).and_then(Value::as_str).unwrap_or("").trim();
+            if asked && !value.is_empty() {
+                body.push_str(&format!("{}: {}\n", field, yaml_title(value)));
+            }
         }
         body.push_str(&format!(
             "exported: {}\n",
@@ -347,6 +375,86 @@ pub fn write_document(
     }
     let dir = dir_of(cfg, data_dir);
     write_at(&dir, &slug(title, ""), &body)
+}
+
+/// The file name from the template's pattern: `{title}` (slugged), `{date}`
+/// (yyyy-mm-dd), `{host}`. A pattern that leaves all three out, or whose result is
+/// empty, is treated as absent — an export with no name cannot be found again.
+pub fn file_base(rules: &Value, title: &str, url: &str) -> String {
+    let pattern = rules
+        .get("filename")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or_default();
+    if pattern.is_empty() {
+        return slug(title, url);
+    }
+    let date = crate::interchange::rfc3339(crate::watch::now_ms());
+    let date = date.get(..10).unwrap_or_default().to_string();
+    let host = host_of(url).unwrap_or_else(|| "page".into());
+    let mut out = String::new();
+    let mut used = false;
+    let mut rest = pattern;
+    while let Some(i) = rest.find('{') {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i..];
+        let Some(end) = tail.find('}') else {
+            out.push_str(tail);
+            rest = "";
+            break;
+        };
+        match &tail[1..end] {
+            "title" => {
+                out.push_str(&slug(title, url));
+                used = true;
+            }
+            "date" => {
+                out.push_str(&date);
+                used = true;
+            }
+            "host" => {
+                out.push_str(&host);
+                used = true;
+            }
+            other => {
+                // an unknown field is left as written: the name shows what the
+                // template asked for instead of quietly eating it
+                out.push('{');
+                out.push_str(other);
+                out.push('}');
+            }
+        }
+        rest = &tail[end + 1..];
+    }
+    out.push_str(rest);
+    let cleaned = name_chars(&out);
+    if !used || cleaned.is_empty() {
+        return slug(title, url);
+    }
+    cleaned
+}
+
+/// A file name a person can read: letters, digits, `-` and `_` survive, every run
+/// of anything else becomes one `-`. Not `slug`: that lowercases and drops the
+/// separators a date pattern needs.
+fn name_chars(s: &str) -> String {
+    let mut out = String::new();
+    let mut pending = false;
+    for c in s.chars() {
+        if c.is_alphanumeric() || c == '_' {
+            if pending && !out.is_empty() {
+                out.push('-');
+            }
+            pending = false;
+            out.push(c);
+        } else if c == '-' && !out.is_empty() {
+            out.push('-');
+            pending = false;
+        } else {
+            pending = true;
+        }
+    }
+    out.trim_matches('-').to_string()
 }
 
 /// Write `body` as `<dir>/<base>.md`, numbering collisions. Built beside the
@@ -778,6 +886,35 @@ mod tests {
                 .as_deref(),
             Some("A-page-2.md")
         );
+    }
+
+    #[test]
+    fn a_template_names_the_file_and_picks_the_frontmatter_fields() {
+        let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let dir = tmp.path().join("notes");
+        let data = tmp.path().join("data");
+        let cfg = json!({"export": {"dir": dir.to_string_lossy()}});
+        let rules = json!({"filename": "{date}-{host}-{title}", "meta": "author, published"});
+        let meta = json!({
+            "author": "张三", "published": "2026-12-10T08:00:00Z", "site": "example.com",
+        });
+        let (path, _) = write_with(
+            &cfg, &data, "https://example.com/a/b", "一篇 长文", "正文内容够长了不会被拒", &meta, &rules,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.starts_with("20"), "{name}");
+        assert!(name.contains("example-com"), "{name}");
+        assert!(name.contains("一篇-长文"), "{name}");
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(text.contains("author: 张三"), "{text}");
+        assert!(text.contains("published: 2026-12-10T08:00:00Z"), "{text}");
+        assert!(!text.contains("site: "), "not asked for, not written: {text}");
+        assert!(text.contains("url: https://example.com/a/b"), "{text}");
+
+        // a template that asks for nothing gets the plain name
+        assert_eq!(file_base(&json!({"filename": "{nope}"}), "标题", "https://x/y"), "标题");
+        assert_eq!(file_base(&json!({}), "标题", "https://x/y"), "标题");
     }
 
     #[test]

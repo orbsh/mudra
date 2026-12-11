@@ -566,6 +566,9 @@
       const text = mdInline(el, st).trim();
       if (!raw || raw.startsWith("#")) return text;
       const href = mdUrl(raw);
+      // `links strip` is for pages whose links are noise in a document: the
+      // words stay, the target goes.
+      if (st.rules.links === "strip") return text;
       return href && /^(https?:|mailto:)/i.test(href) ? (text ? `[${text}](${href})` : "") : text;
     }
     if (tag === "CODE") return "`" + mdSpace(el.textContent).replace(/`/g, "'") + "`";
@@ -692,6 +695,24 @@
     return out;
   }
 
+  // What the page says about itself, for the frontmatter: only what a template
+  // asks for is written, and only what the page actually declares — a guessed
+  // author is worse than no author.
+  function pageMeta() {
+    const meta = (sel, attr) => {
+      const el = document.querySelector(sel);
+      if (!el) return "";
+      return (attr ? el.getAttribute(attr) : el.textContent) || "";
+    };
+    return {
+      author: (meta('meta[name="author"]', "content") || meta('meta[property="article:author"]', "content") ||
+               meta("[rel=author]") || meta(".byline, .author") || "").trim(),
+      published: (meta('meta[property="article:published_time"]', "content") ||
+                  meta('meta[name="date"]', "content") || meta("time[datetime]", "datetime") || "").trim(),
+      site: location.hostname,
+    };
+  }
+
   function pageAsMarkdown(rules) {
     const st = { rules: rules || {}, skip: new Set(), seen: new Set(), images: 0 };
     const chain = String(st.rules.content || "article, main, [role=main]");
@@ -703,7 +724,12 @@
     for (const sel of String(st.rules.drop || "").split(",").map((s) => s.trim()).filter(Boolean)) {
       try { root.querySelectorAll(sel).forEach((el) => st.skip.add(el)); } catch { /* same */ }
     }
-    return mdBlocks(root, st).join("\n\n").replace(/\n{3,}/g, "\n\n").trim() + "\n";
+    let body = mdBlocks(root, st).join("\n\n").replace(/\n{3,}/g, "\n\n").trim() + "\n";
+    // `h1 true`: the title becomes the document's first line. An article usually
+    // states its own title somewhere in the body; this is for the pages that do
+    // not, and it is the template's call, not a guess made here.
+    if (st.rules.h1 && document.title) body = `# ${document.title.trim()}\n\n` + body;
+    return { markdown: body, meta: pageMeta() };
   }
 
   async function exportMarkdown() {
@@ -712,9 +738,13 @@
     const url = location.href;
     const r = await send({ type: "export_rules", url });
     if (r && r.ok === false) return flashBar(r.err || "export rules failed");
-    const markdown = pageAsMarkdown((r && r.rules) || {});
+    const got = pageAsMarkdown((r && r.rules) || {});
+    const markdown = got.markdown;
     if (!markdown.trim()) return flashBar("nothing to export");
-    const out = await send({ type: "export_md", url, title: document.title || location.hostname, markdown });
+    const out = await send({
+      type: "export_md", url, title: document.title || location.hostname,
+      markdown, meta: got.meta,
+    });
     if (out && out.ok === false) return flashBar(out.err || "export failed");
     return flashBar(`saved → ${(out && (out.display || out.path)) || "?"}`);
   }

@@ -964,7 +964,20 @@ impl<'a, R: Runtime> Controller<'a, R> {
             ));
         }
         let data_dir = crate::spawn::mudra_home()?;
-        let (path, display) = crate::export::write_page(&cfg, &data_dir, url, title, markdown)?;
+        // The shape is the template's, not this verb's: the same rule set the
+        // extension was given (`/export_rules`) decides the file name and which
+        // page facts reach the frontmatter.
+        let rows: Vec<mudra_store::ExportRule> = self
+            .store
+            .export_rules_all()
+            .map_err(serr)?
+            .into_iter()
+            .map(|(_, r)| r)
+            .collect();
+        let rules = crate::export::rules_for(&cfg, url, &rows);
+        let meta = body.get("meta").cloned().unwrap_or(Value::Null);
+        let (path, display) =
+            crate::export::write_with(&cfg, &data_dir, url, title, markdown, &meta, &rules)?;
         Ok(json!({ "path": path.display().to_string(), "display": display }))
     }
 
