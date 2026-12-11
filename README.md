@@ -11,10 +11,11 @@
 > bottleneck moved from reading to keeping. mudra is *ingestion first* — opening a page is a
 > store write first and a window second. `docs/ADR-ingestion-first.md`.
 >
-> **Design rationale lives elsewhere**: `https://github.com/orbsh/wiki/blob/main/keyboard-wm-browser-mode.md`
-> (Chinese) carries the *why* — positioning, hard constraints, selection, layer
-> boundaries, rejected paths. This README is the implementation surface: commands, storage
-> layout, CDP mapping, protocol shapes, status ledger. Generic tag-forest model:
+> **How to read this file**: *The premises* below state what mudra is built on and what
+> follows from it; everything after that is the implementation surface — commands, storage
+> layout, CDP mapping, protocol shapes, status ledger. The long-form *why* (positioning,
+> hard constraints, selection, layer boundaries, rejected paths) is
+> `https://github.com/orbsh/wiki/blob/main/keyboard-wm-browser-mode.md` (Chinese). Generic tag-forest model:
 > `https://github.com/orbsh/wiki/blob/main/tag-forest.md`.
 
 Drives **`chromium --app`** windows externally over **CDP**, backed by an embedded
@@ -22,22 +23,69 @@ Drives **`chromium --app`** windows externally over **CDP**, backed by an embedd
 organized by a **tag forest** (multi-axis, replaces session) and scored by
 importance / urgency, so the browser pre-sorts the inflow instead of just showing pages.
 
-**Status**: Rust end to end — `mudra` (CLI) / `mudrad` (daemon) + okm/fjall store +
-leptos wasm console; the Python tree is gone (2026-09-29). Core (spawn / realtime CDP
-sync / navigation / niri window mapping+move / proxy+extensions / column-width memory)
-works. The **tag forest** and the **wasm console** (`mudra ui`) are the management
-surface; every lifecycle op goes through the `mudrad` control API. The **extension
-plane** is live: lifecycle lands in an append-only event log, subprocess
-extensions are hosted over stdio on the Induction contract — started on demand and
-reaped after an idle window, not parked at boot — a guest declaring
-`mudra:before_navigate` gets a pre-navigation verdict (allow / deny / redirect) under a
-fail-open budget, and an event can carry an answer back to its trigger
-(`mudra:fill_password`: the address bar's `b` asks a guest for a Bitwarden password
-through `rbw`). Page-side **hooks** (ns 9) carry JS-as-data. Verified/pending
-ledger: *Status & known issues* below.
+## The premises
 
-**Requires** a WM with fine-grained IPC *and* unbounded workspaces — niri is the only
-one that satisfies both; the argument why is in the wiki document, not here.
+mudra is not a browser with better keys. It is a browser built on a different set of premises about how many pages a person holds and what *holding* means — and everything below this section is what follows from them. The two decisions they were argued in are `docs/ADR-ingestion-first.md` and `docs/ADR-no-favorites.md`; this is the short form.
+
+### The bottleneck moved from reading to keeping
+
+A browser assumes a person holds single-digit pages, reads them one at a time, slowly. The design encodes that assumption everywhere: a tab strip that gives every page a sliver of screen, a renderer process per page kept alive, and no notion of a page that exists while nobody is looking at it. That was correct while the reader was the bottleneck. The reader is not the bottleneck any more — feeds, channels, agents and batch jobs produce text orders of magnitude faster than a person consumes it. What a person does with that inflow is not read, it is **keep**, and a design that charges a process per kept page cannot keep anything. Two failures follow, and they are different problems wearing one symptom: memory (N pages × a renderer) and navigation (a tab strip is a spatial index with no ranking, unreadable past a dozen rows and unwalkable by a program).
+
+### A page is a row before it is a window
+
+Opening a page writes a store row first and opens a window second. The page list is the primary object; a window is one way to look at it. A page row is a url, a title, two rank nibbles, marks and timestamps — ten thousand of those are a store, ten thousand windows are a dead machine. So the number a person may keep is bounded by disk rather than by RAM, and windows are created on demand and closed freely.
+
+### Closing is the norm; deleting is the exception
+
+`closed_at` and `deleted_at` are separate columns on purpose. Closing keeps the id, the title, the picture, the marks and the tags; reopening brings the same row back under the same id. A store the reader is expected to grow must not make deletion the way to tidy up.
+
+### A link can arrive as a row with no window at all
+
+`/collect` — and a lone `mudra <url>`, which is the shape `xdg-open` calls through `$BROWSER` — writes the row immediately and takes the title and the picture in the background, from a tab of the context's running browser, closed again, or from a headless browser when nothing holds that profile. This is the premise at its sharpest: the reader asked to **keep** a link, not to leave what they were reading.
+
+### Every row carries a picture
+
+`~/.local/share/mudra/thumbs/<page id>.webp`, written by the daemon for each live page. A stored page must be recognizable without being opened, or a list of thousands is a list of favicons.
+
+### The list is a query, not a layout
+
+The tab strip's replacement is a sorted, filtered view over the store: recency, the two rank nibbles carried on the row (`importance`, `urgency`), the rank axes carried on tags for the dimensions the row does not have, the `read` / `done_at` / `pin_at` marks, and the tag tree as the filter. It scales because how many rows are on screen is a rendering budget, not a property of the store. A pinned row's record is frozen, because a page the reader has decided about must not be rewritten by every later visit.
+
+### Machines can walk the list
+
+The list is an interface, not a picture of one. `/ai_pending` and `/ai_note` are the batch face for a model that lives outside the daemon; hooks fire on page events; export writes kept pages out under rules. A tab strip has no such surface — it exists only to be looked at.
+
+### Two trees, two questions
+
+Tags form trees for *what is this*; page rows link through `parent_id` for *where did it come from*. A kept page has both a subject and a history, so one tree cannot carry both.
+
+### No favorites list
+
+Membership is not a bit. What a person means by "save this page" is one axis, or a combination of axes, of a space mudra already keeps as tag trees — importance ★, quality ♥, urgency 🔥. The bit is a projection of that space onto one dimension, so the granularity is too coarse: five levels on each of three axes is 125 states the axes distinguish and the bit calls "saved" — and the bit throws away *why*, which is the only part a later reader needed. "Read this again, whenever" and "act on this within the week" wear the same row in a favorites list, and the list cannot tell which of them to answer. So there is no star, no favorites collection, no second notion of important: a dimension that is genuinely new becomes a **new rank axis**, one vocabulary extended by adding trees. What a folder uniquely offers — a hand-ordered list — is a view over rank and recency, not stored state.
+
+### Reading aids answer a measured loss
+
+Each affordance on the reading surface exists because something was measured to be lost, not because the feature list had room. Paging keeps 20% of the previous screen and draws a band on the old boundary: a full-screen replacement loses "where was I", and one fifth of a screen is enough to recognize the last line. Hints are drawn where the links are instead of in a picker. The brief a script writes is a **temporary console** — produced when wanted, used once, dismissed, never indexed; what survives is the markdown export (`m`), its file name is the page id, and `M` takes the reader back to the page it came from.
+
+### The browser's own chrome is not authoritative
+
+Every lifecycle operation goes through the daemon, and the extension cannot create a tab on its own: a wild tab is a row nobody wrote. The browser's chrome is neither the source of truth nor the management surface — in `--app` windows it does not exist at all. The console is the management surface and the window is a viewer.
+
+### What cannot change while running does not live in the console
+
+A key the running browser can be told about lives in the store, is edited per section in the console, and reaches every open window as one push. A key that decides a launch — proxy, search engine, extraction rules, extensions, the server — lives in `config.kdl` and takes a restart. Mixing the two is how a settings page grows switches that silently do nothing.
+
+### One implementation, not two
+
+One language on the control plane (Rust), one implementation of the tag forest (shared by the panel's wasm and the extension's rendered HTML), one wire protocol for every store client. Where a second implementation looks cheaper, the single-source route is found even when it costs a build step: two copies of one behaviour drift at a rate that grows with the number of authors, and they never converge again.
+
+### Nothing that assumes a small count
+
+Every new verb has to answer "does this survive ten thousand rows". A write that loops per page is a redesign, not an optimization, and the per-page affordances of a tab strip — a favicon row, a close button per item, "last N" state, menus built per page — are the shape that dies with it.
+
+**Status**: Rust end to end — `mudra` (CLI) / `mudrad` (daemon) + okm/fjall store + leptos wasm console; the Python tree is gone (2026-09-29). Core (spawn / realtime CDP sync / navigation / niri window mapping+move / proxy+extensions / column-width memory) works. The **tag forest** and the **wasm console** (`mudra ui`) are the management surface; every lifecycle op goes through the `mudrad` control API. The **extension plane** is live: lifecycle lands in an append-only event log, subprocess extensions are hosted over stdio on the Induction contract — started on demand and reaped after an idle window, not parked at boot — a guest declaring `mudra:before_navigate` gets a pre-navigation verdict (allow / deny / redirect) under a fail-open budget, and an event can carry an answer back to its trigger (`mudra:fill_password`: the address bar's `b` asks a guest for a Bitwarden password through `rbw`). Page-side **hooks** (ns 9) carry JS-as-data. Verified/pending ledger: *Status & known issues* below.
+
+**Requires** a WM with fine-grained IPC *and* unbounded workspaces — niri is the only one that satisfies both; the argument why is in the wiki document, not here.
 
 ---
 
@@ -549,6 +597,6 @@ refinement phases (P8–P12).
 | `docs/EXPORT.md` | markdown export — the `export` group, per-host rules, file layout |
 | `docs/PANEL.md` | console architecture and the tag-forest abstraction roadmap |
 | `docs/EXTENSIONS.md` | extension authoring |
-| `docs/ADR-*.md` | decision records — `rust-fullstack`, `self-maintained-extension`, `no-favorites` (bilingual), `page-break-marker` (bilingual), `extension-protocol` (bilingual), `aura-probe-federation` (superseded, bilingual) |
+| `docs/ADR-*.md` | decision records — `ingestion-first` (bilingual, the premise), `no-favorites` (bilingual), `rust-fullstack`, `self-maintained-extension`, `page-break-marker` (bilingual), `extension-protocol` (bilingual), `console-ws-rpc` / `console-delta-push` (bilingual), `aura-probe-federation` (superseded, bilingual) |
 | `docs/ideas/*.md` | ideas — shapes to argue about before they are built (`ai-annotation`: model summaries + tag placement, keyed by url, model outside the daemon) |
 | `docs/WS-SYNC.md`, `docs/BASELINE.md` | sync design and baseline notes |
