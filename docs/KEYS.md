@@ -171,7 +171,7 @@ textarea + `execCommand("copy")`。成功与否都在状态条上落一行字（
 
 `hintChars`（字符池，顺序即分配顺序；默认 `asdfghjkl;qwertyuiopzxcv`，含 `;`，池里每个
 字符都必须能敲进去）、`hintFontSize`、`statusHeight/Font/Fg/Bg`、
-`insertFg/Bg`、`hintFg/Bg`、`hintOpacity`（默认 0.42——标签是毛玻璃，页面的字透过来但被模糊掉；1 退回不透明的小块，0.3 更透、白字开始吃力）、`statusBlur`（默认 12，状态条、命令面板与 hint 标签共用）、`statusOpacity`（默认 0.1）、
+`insertFg/Bg`、`hintFg/Bg`（控制台里在 `hint` 段下，名 `fg`/`bg`）、`hintOpacity`（默认 0.42——标签是毛玻璃，页面的字透过来但被模糊掉；1 退回不透明的小块，0.3 更透、白字开始吃力）、`statusBlur`（默认 12，状态条、命令面板与 hint 标签共用）、
 `cmdBg`/`cmdFg`/`cmdOpacity`/`cmdScrollbar`（命令面板的色相、文字色、alpha、候选列表滚动条宽度 px）、
 `progressHeight`（默认 2）/`progressColors`（纯色填充，颜色随进度从首色走到末色；默认 `oklch(0.832 0.159 83), oklch(0.765 0.158 110.8)`，黄→绿）、
 `seqTimeout`（序列等待毫秒数，默认 1200）、

@@ -9,14 +9,13 @@ const MudraConfig = {
     statusHeight: 16,                // px, one character tall
     statusFont: "12px monospace",
     statusFg: "oklch(0.51 0 0)",     // dark gray by default; "auto" = black or white, whichever contrasts with the bg
-    statusBg: "oklch(0 0 0 / 0.55)", // normal mode: translucent, frosted by statusBlur
+    statusBg: "oklch(0 0 0 / 0.1)",  // normal mode: translucent, frosted by statusBlur; the alpha is the colour's own
     insertFg: "auto",
-    insertBg: "oklch(0.931 0 0 / 0.62)",
+    insertBg: "oklch(0.931 0 0 / 0.1)",
     hintFg: "auto",                  // "auto" = white on a dark tint, black on a bright one
     hintBg: "oklch(0.277 0 0)",      // gruvbox dark gray — a dark tint over blurred page text is what reads as glass; a bright hue just looks solid
     hintOpacity: 0.42,               // hint label alpha: the page reads through the frost; a white label still clears 3:1 on a light page (radius is `statusBlur`)
     statusBlur: 12,                  // px of frosted glass; 0 = translucency only
-    statusOpacity: 0.1,              // the strip's own alpha (the tint still comes from statusBg)
     cmdBg: "oklch(0.956 0.055 96.2)", // command panel hue: same gruvbox light yellow
     cmdOpacity: 0.62,                // command panel alpha; lower = more frost, higher = more colour
     cmdFg: "oklch(0.344 0.007 48.5)", // command panel text: gruvbox dark gray
@@ -255,9 +254,13 @@ const MudraStyle = {
     this.mount();
     const st = document.getElementById("mudra-tokens");
     const v = {
-      barBg: MudraConfig.withAlpha(cfg.statusBg, cfg.statusOpacity),
+      // The colour as configured: its alpha is part of it. A separate opacity
+      // knob used to overwrite that alpha, so the A channel of the colour field
+      // (and the literal in config.kdl) had no effect on screen — two knobs for
+      // one number, the colour one losing.
+      barBg: cfg.statusBg,
       barFg: MudraConfig.fgFor(cfg.statusBg, cfg.statusFg),
-      insertBg: MudraConfig.withAlpha(cfg.insertBg, cfg.statusOpacity),
+      insertBg: cfg.insertBg,
       insertFg: MudraConfig.fgFor(cfg.insertBg, cfg.insertFg),
       cmdBg: MudraConfig.withAlpha(cfg.cmdBg, cfg.cmdOpacity),
       cmdFg: MudraConfig.fgFor(cfg.cmdBg, cfg.cmdFg),

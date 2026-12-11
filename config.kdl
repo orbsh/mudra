@@ -25,16 +25,15 @@ bar {
     font "12px monospace"     // status bar font
     height 16                 // status bar height px
     fg "oklch(0.51 0 0)"      // dark gray by default; "auto" = black or white, picked from bg's luminance
-    bg "oklch(0 0 0 / 0.55)"  // normal mode: translucent, frosted by blur
+    bg "oklch(0 0 0 / 0.1)"   // normal mode; the alpha is part of the colour (0.55 for a heavier strip)
     insertFg "auto"
-    insertBg "oklch(0.931 0 0 / 0.62)"
-    hintFg "auto"             // hint labels: "auto" = black/white by hintBg
-    hintBg "oklch(0.277 0 0)" // gruvbox dark gray — dark tint + blur is what reads as glass; its alpha is `hint { opacity }`
+    insertBg "oklch(0.931 0 0 / 0.1)"
     blur 12                   // frosted-glass radius px (bar, command panel and hint labels); 0 = off
-    opacity 0.1               // the strip's own alpha; the tint comes from bg
 }
 
 hint {
+    fg "auto"                        // "auto" = black/white, picked from bg's luminance
+    bg "oklch(0.277 0 0)"            // gruvbox dark gray — dark tint + blur is what reads as glass; its alpha is `opacity`
     chars "asdfghjkl;qwertyuiopzxcv" // character pool; assignment follows this order
     fontSize 14                      // hint label font size px — read at a glance over page text
     opacity 0.42                     // hint label alpha: the page shows through the frost (0.3 glassier, 0.55 more body)

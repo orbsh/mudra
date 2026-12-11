@@ -35,15 +35,16 @@ const GROUP_TABLES: &[(&str, &[(&str, &str)])] = &[
             ("bg", "statusBg"),
             ("insertFg", "insertFg"),
             ("insertBg", "insertBg"),
-            ("hintFg", "hintFg"),
-            ("hintBg", "hintBg"),
             ("blur", "statusBlur"),
-            ("opacity", "statusOpacity"),
         ],
     ),
     (
         "hint",
         &[
+            // the labels' own pair lives with the labels: `bar` is the status
+            // chip, and a reader tuning hints should not have to look there
+            ("fg", "hintFg"),
+            ("bg", "hintBg"),
             ("chars", "hintChars"),
             ("fontSize", "hintFontSize"),
             ("opacity", "hintOpacity"),
@@ -115,7 +116,6 @@ const INT_KEYS: &[&str] = &[
 
 /// Flat keys that are real numbers but not whole ones.
 const FLOAT_KEYS: &[&str] = &[
-    "statusOpacity",
     "hintOpacity",
     "cmdOpacity",
     "indent",
@@ -150,7 +150,6 @@ const TEXT_KEYS: &[&str] = &["statusFont", "hintChars"];
 const RANGES: &[(&str, f64, f64, f64)] = &[
     ("statusHeight", 8.0, 48.0, 1.0),
     ("statusBlur", 0.0, 40.0, 1.0),
-    ("statusOpacity", 0.0, 1.0, 0.01),
     ("hintFontSize", 8.0, 32.0, 1.0),
     ("hintOpacity", 0.0, 1.0, 0.01),
     ("cmdOpacity", 0.0, 1.0, 0.01),
@@ -170,7 +169,6 @@ const HELP: &[(&str, &str)] = &[
     ("statusFg", "auto = black or white, chosen from the bar's background"),
     ("insertFg", "the address line's own pair, so it stays readable while typing"),
     ("statusBlur", "0 turns the frost off"),
-    ("statusOpacity", "the strip's own alpha; the tint comes from the background"),
     ("hintChars", "assigned in this order — the pool decides which keys are cheapest to type"),
     ("hintOpacity", "0.3 glassier, 0.55 more body"),
     ("pageOverlapPercent", "keep this much of the viewport when paging: 20 = 80% step"),
@@ -863,15 +861,14 @@ scroll { stepLines 4 }
     }
 
     #[test]
-    fn bar_opacity_maps_to_a_float() {
-        // The strip's alpha is a fraction, so it must NOT be narrowed to an integer
-        // like the px counts (0.15 read as 0 would erase the bar).
+    fn bar_colour_keeps_the_alpha_it_was_written_with() {
+        // The alpha is part of the colour, not a second knob: 0.15 read as 0 would
+        // erase the bar, and a separate opacity field used to overwrite this one.
         let dir = tempfile::tempdir().unwrap();
-        let default = write(dir.path(), "default.kdl", "bar { opacity 0.15 }\n");
+        let default = write(dir.path(), "default.kdl", "bar { bg \"oklch(0 0 0 / 0.15)\" }\n");
         let user = write(dir.path(), "user.kdl", "");
         let cfg = load(&default, &user, &no_local()).unwrap();
-        assert_eq!(cfg["statusOpacity"], json!(0.15));
-        assert!(cfg["statusOpacity"].is_f64(), "an alpha stays a float");
+        assert_eq!(cfg["statusBg"], json!("oklch(0 0 0 / 0.15)"));
     }
 
     #[test]
