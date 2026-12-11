@@ -944,9 +944,13 @@ impl<'a, R: Runtime> Controller<'a, R> {
         Ok(json!({ "ok": true, "key": key, "cleared": gone }))
     }
 
-    /// POST /setting_ls {} — every key the extension reads, with its type, the
-    /// value in force, and whether a person overrode it. One answer for the whole
-    /// page: the console edits keys, it does not come to ask twice.
+    /// POST /setting_ls {} — every key the extension reads, with its place in
+    /// `config.kdl` (the console's sections ARE the file's sections), the control
+    /// to draw for it, and the value in force.
+    ///
+    /// The control comes from the key, not from the caller: a colour is a colour
+    /// because of what it does, and a page that had to be told would drift from
+    /// the keys the moment one is added.
     pub fn setting_ls(&mut self) -> Result<Value, String> {
         let cfg = self.config_now()?;
         let overridden: std::collections::BTreeMap<String, String> = self
@@ -956,26 +960,27 @@ impl<'a, R: Runtime> Controller<'a, R> {
             .into_iter()
             .map(|(_, r)| (r.key, r.value))
             .collect();
-        let rows: Vec<Value> = crate::config::known_keys()
+        let rows: Vec<Value> = crate::config::key_infos()
             .into_iter()
-            .map(|key| {
-                let kind = crate::config::kind_of(key).unwrap_or(crate::config::Kind::Text);
-                let stored = overridden.get(key).cloned().unwrap_or_default();
-                let in_force = match cfg.get(key) {
-                    Some(v) if v.is_string() => {
-                        json!(v.as_str().unwrap_or_default())
-                    }
+            .map(|info| {
+                let stored = overridden.get(info.key).cloned().unwrap_or_default();
+                let in_force = match cfg.get(info.key) {
+                    Some(v) if v.is_string() => json!(v.as_str().unwrap_or_default()),
                     Some(v) => json!(v.to_string()),
                     None => Value::Null,
                 };
+                let (min, max, step) = crate::config::range_of(info.key)
+                    .map(|(a, b, c)| (json!(a), json!(b), json!(c)))
+                    .unwrap_or((Value::Null, Value::Null, Value::Null));
                 json!({
-                    "key": key,
-                    "kind": match kind {
-                        crate::config::Kind::Int => "int",
-                        crate::config::Kind::Float => "float",
-                        crate::config::Kind::Bool => "bool",
-                        crate::config::Kind::Text => "text",
-                    },
+                    "group": info.group,
+                    "name": info.name,
+                    "key": info.key,
+                    "control": crate::config::control_of(info.key),
+                    "min": min,
+                    "max": max,
+                    "step": step,
+                    "help": crate::config::help_of(info.key),
                     "value": in_force,
                     "override": if stored.is_empty() { Value::Null } else { json!(stored) },
                 })

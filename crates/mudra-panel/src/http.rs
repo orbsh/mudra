@@ -349,10 +349,25 @@ pub async fn export_rules() -> Result<ExportRules, String> {
 /// folded) and the override if a person set one.
 #[derive(serde::Deserialize, Clone, Debug, PartialEq)]
 pub struct SettingRow {
+    /// the `config.kdl` section this key lives in (`bar`, `hint`, …)
+    #[serde(default)]
+    pub group: String,
+    /// the key's name inside that section, which is what a person wrote in the file
+    #[serde(default)]
+    pub name: String,
     #[serde(default)]
     pub key: String,
+    /// color | colors | slider | int | bool | text — decided by the key, not here
     #[serde(default)]
-    pub kind: String,
+    pub control: String,
+    #[serde(default)]
+    pub min: Option<f64>,
+    #[serde(default)]
+    pub max: Option<f64>,
+    #[serde(default)]
+    pub step: Option<f64>,
+    #[serde(default)]
+    pub help: Option<String>,
     #[serde(default)]
     pub value: Option<serde_json::Value>,
     #[serde(default)]

@@ -124,6 +124,120 @@ const FLOAT_KEYS: &[&str] = &[
 /// Flat keys that are switches.
 const BOOL_KEYS: &[&str] = &["thumbnails"];
 
+/// Flat keys whose value is a CSS colour literal (`auto` allowed: it means "pick
+/// black or white from the background's luminance").
+const COLOR_KEYS: &[&str] = &[
+    "statusFg",
+    "statusBg",
+    "insertFg",
+    "insertBg",
+    "hintFg",
+    "hintBg",
+    "cmdBg",
+    "cmdFg",
+    "pageBreakColor",
+];
+
+/// A colour LIST (space separated). Painted as several stops, so it gets its own
+/// control rather than a single swatch.
+const COLOR_LIST_KEYS: &[&str] = &["progressColors"];
+
+/// Flat keys whose value is text a person types (a font stack, a character pool).
+const TEXT_KEYS: &[&str] = &["statusFont", "hintChars"];
+
+/// Sliders: (key, min, max, step). A number with a known useful range is dragged,
+/// not typed — the panel is the place to feel an opacity, not to calculate one.
+const RANGES: &[(&str, f64, f64, f64)] = &[
+    ("statusHeight", 8.0, 48.0, 1.0),
+    ("statusBlur", 0.0, 40.0, 1.0),
+    ("statusOpacity", 0.0, 1.0, 0.01),
+    ("hintFontSize", 8.0, 32.0, 1.0),
+    ("hintOpacity", 0.0, 1.0, 0.01),
+    ("cmdOpacity", 0.0, 1.0, 0.01),
+    ("cmdScrollbar", 0.0, 16.0, 1.0),
+    ("progressHeight", 0.0, 16.0, 1.0),
+    ("scrollStepLines", 1.0, 20.0, 1.0),
+    ("pageOverlapPercent", 0.0, 90.0, 1.0),
+    ("seqTimeout", 0.0, 5000.0, 50.0),
+    ("thumbWidth", 120.0, 1200.0, 10.0),
+    ("thumbQuality", 0.0, 100.0, 1.0),
+    ("indent", 0.0, 4.0, 0.1),
+];
+
+/// One line of help under a label, for the keys where the name is not the whole
+/// story. Shown in small grey text; absent means the name speaks for itself.
+const HELP: &[(&str, &str)] = &[
+    ("statusFg", "auto = black or white, chosen from the bar's background"),
+    ("insertFg", "the address line's own pair, so it stays readable while typing"),
+    ("statusBlur", "0 turns the frost off"),
+    ("statusOpacity", "the strip's own alpha; the tint comes from the background"),
+    ("hintChars", "assigned in this order — the pool decides which keys are cheapest to type"),
+    ("hintOpacity", "0.3 glassier, 0.55 more body"),
+    ("pageOverlapPercent", "keep this much of the viewport when paging: 20 = 80% step"),
+    ("pageBreakColor", "amber reads on warm pages; a pale tint disappears"),
+    ("progressColors", "one flat colour at a time, walked left to right"),
+    ("seqTimeout", "how long an opener waits for its second key"),
+    ("thumbWidth", "the capture is scaled to this; the page never is"),
+    ("indent", "page-tree indent per nesting level, in em"),
+    ("thumbnails", "one webp per page, captured on open"),
+];
+
+/// What control the console should draw for a key. The key decides the control,
+/// so the page never asks a person what type something is.
+pub fn control_of(key: &str) -> &'static str {
+    if COLOR_KEYS.contains(&key) {
+        "color"
+    } else if COLOR_LIST_KEYS.contains(&key) {
+        "colors"
+    } else if BOOL_KEYS.contains(&key) {
+        "bool"
+    } else if TEXT_KEYS.contains(&key) {
+        "text"
+    } else if RANGES.iter().any(|(k, ..)| *k == key) {
+        "slider"
+    } else {
+        "int"
+    }
+}
+
+/// (min, max, step) for a key that has a useful range, if it has one.
+pub fn range_of(key: &str) -> Option<(f64, f64, f64)> {
+    RANGES
+        .iter()
+        .find(|(k, ..)| *k == key)
+        .map(|(_, min, max, step)| (*min, *max, *step))
+}
+
+pub fn help_of(key: &str) -> Option<&'static str> {
+    HELP.iter().find(|(k, _)| *k == key).map(|(_, h)| *h)
+}
+
+/// One row of the settings page: where the key sits in `config.kdl`, what it is
+/// called there, and what to draw for it.
+pub struct KeyInfo {
+    pub group: &'static str,
+    pub name: &'static str,
+    pub key: &'static str,
+}
+
+/// Every extension-facing key with its place in the file, in file order — the
+/// console's sections are the file's sections, not an invention of the page.
+pub fn key_infos() -> Vec<KeyInfo> {
+    let mut out = Vec::new();
+    for (group, children) in GROUP_TABLES {
+        for (name, flat) in *children {
+            if !LAUNCH_ONLY_KEYS.contains(flat) {
+                out.push(KeyInfo {
+                    group,
+                    name,
+                    key: flat,
+                });
+            }
+        }
+    }
+    out
+}
+
 /// What a key's value must be. The key carries the type — the settings table
 /// stores text and asks here, so there is no second column that could disagree.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

@@ -434,3 +434,53 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 .mcols { display: flex; gap: 12px; align-items: flex-start; }
 .mcol { display: flex; flex-direction: column; min-width: 76px; }
 .mcol-h { font-size: 10px; color: var(--muted); padding: 2px 6px 4px; }
+
+/* ---------- settings: the file's sections, one row per key ---------- */
+.set-wrap { overflow-y: auto; padding: 4px 10px 30px; display: flex; flex-direction: column; gap: 10px; }
+.set-sec h3 {
+  margin: 10px 0 4px; font-size: 11px; font-weight: 600; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--muted);
+  border-bottom: 1px solid var(--line); padding-bottom: 3px;
+}
+.set-row { padding: 3px 0; }
+.set-main { display: flex; align-items: center; gap: 10px; }
+/* The label is plain text: no box, no chip — the value beside it is the only thing to touch. */
+.set-name {
+  flex: 0 0 132px; font-size: 12px; color: var(--fg);
+  font-family: var(--mono, ui-monospace, monospace);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.set-help { margin: 1px 0 3px 142px; font-size: 10.5px; color: var(--muted); line-height: 1.35; }
+.set-foot { margin-top: 14px; font-size: 11px; color: var(--muted); max-width: 62ch; line-height: 1.5; }
+
+.sfield { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+.sfield input[type=range] { flex: 1; min-width: 90px; accent-color: var(--sel); }
+.snum {
+  width: 68px; background: var(--chip); color: var(--fg); border: 1px solid var(--line);
+  border-radius: 6px; padding: 3px 6px; font-family: var(--mono, ui-monospace, monospace);
+  font-size: 12px; text-align: right;
+}
+.stext {
+  flex: 1; min-width: 0; background: var(--chip); color: var(--fg); border: 1px solid var(--line);
+  border-radius: 6px; padding: 4px 8px; font-family: var(--mono, ui-monospace, monospace); font-size: 12px;
+}
+
+/* The colour field: swatch, literal, and the sliders behind them. */
+.cfield { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: 1; min-width: 0; }
+.cswatch { padding: 0; }
+.clit {
+  font-family: var(--mono, ui-monospace, monospace); font-size: 11.5px; color: var(--muted);
+  user-select: text; white-space: nowrap;
+}
+.cpanel {
+  flex: 1 0 100%; display: flex; flex-direction: column; gap: 2px;
+  padding: 6px 8px; margin-top: 2px;
+  background: var(--chip); border: 1px solid var(--line); border-radius: 8px;
+}
+.crow { display: flex; align-items: center; gap: 8px; }
+.clabel { width: 12px; font-size: 10px; color: var(--muted); }
+.crow input[type=range] { flex: 1; min-width: 80px; accent-color: var(--sel); }
+.cnum {
+  width: 34px; text-align: right; font-size: 11px; color: var(--muted);
+  font-family: var(--mono, ui-monospace, monospace);
+}
