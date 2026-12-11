@@ -184,6 +184,11 @@ const HELP: &[(&str, &str)] = &[
 
 /// What control the console should draw for a key. The key decides the control,
 /// so the page never asks a person what type something is.
+///
+/// The fallback goes through `kind_of`, not straight to `int`: a key that is not a
+/// colour, a switch or a range is whatever the key's declared type says it is, and
+/// a string (a search URL, a font list) was being drawn as a number box — a field
+/// that cannot hold its own value.
 pub fn control_of(key: &str) -> &'static str {
     if COLOR_KEYS.contains(&key) {
         "color"
@@ -191,10 +196,10 @@ pub fn control_of(key: &str) -> &'static str {
         "colors"
     } else if BOOL_KEYS.contains(&key) {
         "bool"
-    } else if TEXT_KEYS.contains(&key) {
-        "text"
     } else if RANGES.iter().any(|(k, ..)| *k == key) {
         "slider"
+    } else if kind_of(key) == Some(Kind::Text) {
+        "text"
     } else {
         "int"
     }
@@ -673,6 +678,21 @@ mod tests {
     /// runs on is not a test.
     fn no_local() -> std::path::PathBuf {
         std::path::PathBuf::from("/nonexistent-local.kdl")
+    }
+
+    #[test]
+    fn a_key_that_holds_a_string_is_drawn_as_text() {
+        // `browserSearch` is a URL template: it used to fall through `control_of`
+        // to "int" and the console drew a number box that could not hold its value.
+        assert_eq!(control_of("browserSearch"), "text");
+        for k in known_keys() {
+            if kind_of(k) == Some(Kind::Text)
+                && !COLOR_KEYS.contains(&k)
+                && !COLOR_LIST_KEYS.contains(&k)
+            {
+                assert_eq!(control_of(k), "text", "{k} holds a string, drawn as {}", control_of(k));
+            }
+        }
     }
 
     #[test]
