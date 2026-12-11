@@ -696,7 +696,8 @@ impl<'a, R: Runtime> Controller<'a, R> {
                 "export: page looks empty ({chars} chars < {floor}); nothing saved"
             ));
         }
-        let (path, display) = crate::export::write_page(&cfg, url, title, markdown)?;
+        let data_dir = crate::spawn::mudra_home()?;
+        let (path, display) = crate::export::write_page(&cfg, &data_dir, url, title, markdown)?;
         Ok(json!({ "path": path.display().to_string(), "display": display }))
     }
 

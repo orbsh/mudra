@@ -89,6 +89,11 @@ One store at `~/.local/share/mudra/store` (in developMode `~/.local/share/mudra`
 repo symlink; the wrapper resolves `target/{release,debug}`). Full layout contract and
 acceptance criteria: **`docs/SCHEMA.md`** (Chinese twin: `docs/SCHEMA.zh-CN.md`).
 
+The data directory is mudra's own, and everything it records lives there: `store/` (the
+fjall store), `profiles/<ctx>` (one chromium profile per context), `thumbs/<page id>.webp`
+(a picture per kept page), `md/` (markdown exports and briefs — the default `export.dir`),
+`panel-dist/` (the panel build the static server serves) and `extensions/<name>`.
+
 | ns | collection | key → payload |
 |---|---|---|
 | 1 | Tag | `id: u32` → `parent_id` (i32, `-1` = root sentinel), `name`, `alias`, flags `isolated`/`required`/`hidden`/`deleted`, `rank`, `note`; access `by_parent`, `by_name` func index |

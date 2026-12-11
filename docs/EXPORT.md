@@ -2,13 +2,17 @@
 
 当前页按 `m`（或 `:exportMd`）导出成一个 `.md` 文件。页面上做提取与转换，mudrad 负责目录、文件名与 frontmatter——扩展碰不到磁盘，daemon 不解析 HTML。
 
+## 存哪
+
+默认为 mudra 自己的数据目录下的 `md/`（Linux 上 `~/.local/share/mudra/md/`，与截图目录 `thumbs/` 同级）——导出的页面是 mudra 对"我留存了什么"的记录，不该散在读的 home 里。`export { dir … }` 可以改到别处。
+
 ## 配置
 
 `config.kdl` 的 `export` 组（机器层 `local.kdl` 同样生效）：
 
 ```kdl
 export {
-    dir "~/notes/mudra"                     // ~ 与相对路径都相对 HOME 解析
+    dir "~/notes/mudra"                     // 不给就用 <data>/md（与 thumbs/ 同级）；~ 与相对路径相对 HOME
     frontmatter true                        // 文件头 title/url/exported
     content "article, main, [role=main]"    // 正文区域：选择器链，第一个命中的胜出；全不中退 body
     drop "nav, aside, footer, header, form, .ad, [aria-hidden=true]" // 在区域内剔除

@@ -731,7 +731,9 @@ scroll { stepLines 4 }
         assert_eq!(cfg["thumbQuality"], json!(72));
         // the export group is structured: scalars, typed ints, and a `sites`
         // map for per-host rules (keyed by node name — repeated KDL nodes fold)
-        assert_eq!(cfg["export"]["dir"], json!("~/notes/mudra"));
+        // no `dir` in the shipped config: the default is `<data>/md`, next to
+        // the pictures, and a test that pins a home path would pin the old one
+        assert_eq!(cfg["export"]["dir"], serde_json::Value::Null);
         assert_eq!(cfg["export"]["frontmatter"], json!(true));
         assert_eq!(cfg["export"]["minWidth"], json!(120));
         assert_eq!(cfg["export"]["maxImages"], json!(200));

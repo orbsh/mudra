@@ -37,9 +37,9 @@ The second slice is where the panel earns its keep: a brief row's expanded child
 
 ## 4. Where the markdown lives
 
-The row needs the text. Two homes, and the choice is a real one:
+The row needs the text, and its home is already decided: **`<data>/md/`**, the subdirectory next to `thumbs/` (the daemon owns both, and an exported page is mudra's record of what it holds). What is still open is whether the row *points* at that file or *copies* it into the store:
 
-- **The file is the truth** (row carries `url = file://…`). Editing the brief in any editor is editing what mudra reads; mudra renders it when opened. Nothing to synchronise, but the store now depends on a path outside it, and a moved file is a broken row.
+- **The file is the truth** (row carries `url = file://<data>/md/…`). Editing the brief in any editor is editing what mudra reads; mudra renders it when opened. Nothing to synchronise, and the file is inside mudra's own directory rather than at some path the reader chose — the risk left is only that a file and a row can disagree about existing.
 - **The store is the truth, the file is an export** (a `page_body` table keyed by page id). This is the direction `ADR-ingestion-first` points: a row should stand on its own, and the same machinery is what `docs/ideas/ai-annotation.md` wants for summaries. Cost: a new table, and the prose in a `DocumentEncode` blob rather than in a file the reader can grep.
 
 The store-as-truth version is the one to build first if the reader is expected to keep briefs; the file version is the one to build first if the briefs are produced by a script that already writes files and the reader only skims them. Recommendation: **file is the truth for slice 1** (zero schema work, `/brief` can be a shell script that writes the file and calls `/collect`), and the store gets the text when the md reader exists (§5) and turns out to be the main way the reader consumes briefs.

@@ -6,13 +6,17 @@
 //! request (three small files, human-paced), so an edit takes effect on the
 //! next `m` without a daemon restart.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
 /// Where exports land when the config says nothing. `~` is expanded against
 /// `HOME`; a relative path is taken as-is (the daemon's cwd).
-pub const DEFAULT_DIR: &str = "~/notes/mudra";
+/// Where the notes go when the config names no directory: `md/` under mudra's
+/// own data directory, next to `thumbs/`. The daemon owns both — an exported
+/// page is mudra's record of what it holds, not a file dropped somewhere in the
+/// reader's home.
+pub const SUBDIR: &str = "md";
 const DEFAULT_CONTENT: &str = "article, main, [role=main]";
 const DEFAULT_DROP: &str = "nav, aside, footer, header, form, .ad, [aria-hidden=true]";
 /// Long enough for a headline, short enough that a file manager still shows
@@ -102,15 +106,17 @@ pub fn min_chars(cfg: &Value) -> usize {
 /// wall pages (a captcha reads as ~30 characters) do not.
 pub const MIN_CHARS: usize = 120;
 
-pub fn dir_of(cfg: &Value) -> PathBuf {
-    let raw = cfg
+pub fn dir_of(cfg: &Value, data_dir: &Path) -> PathBuf {
+    match cfg
         .get("export")
         .and_then(|e| e.get("dir"))
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or(DEFAULT_DIR);
-    crate::interchange::resolve_path(raw).unwrap_or_else(|_| PathBuf::from(raw))
+    {
+        Some(raw) => crate::interchange::resolve_path(raw).unwrap_or_else(|_| PathBuf::from(raw)),
+        None => data_dir.join(SUBDIR),
+    }
 }
 
 /// Hostname of an http(s) url: scheme and path off, userinfo and port off,
@@ -173,11 +179,12 @@ pub fn slug(title: &str, url: &str) -> String {
 /// the same discipline as the history interchange.
 pub fn write_page(
     cfg: &Value,
+    data_dir: &Path,
     url: &str,
     title: &str,
     markdown: &str,
 ) -> Result<(PathBuf, String), String> {
-    let dir = dir_of(cfg);
+    let dir = dir_of(cfg, data_dir);
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let base = slug(title, url);
     let mut path = dir.join(format!("{base}.md"));
@@ -237,6 +244,16 @@ mod tests {
 
     fn cfg(text: &str) -> Value {
         crate::config::parse(text).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    #[test]
+    fn notes_land_under_the_data_directory_by_default() {
+        // The daemon owns the store, the pictures and the notes: `md/` sits next
+        // to `thumbs/` unless the config names somewhere else.
+        let data = std::path::Path::new("/data/mudra");
+        assert_eq!(dir_of(&json!({}), data), data.join("md"));
+        let set = cfg("export {\n    dir \"/tmp/notes\"\n}\n");
+        assert_eq!(dir_of(&set, data), std::path::PathBuf::from("/tmp/notes"));
     }
 
     #[test]
@@ -318,7 +335,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
         let target = dir.path().join("notes");
         let c = json!({"export": {"dir": target.to_string_lossy()}});
-        let (first, _) = write_page(&c, "https://example.com/a", "A page", "body\n")
+        let (first, _) = write_page(&c, std::path::Path::new("/data"), "https://example.com/a", "A page", "body\n")
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             first
@@ -330,7 +347,7 @@ mod tests {
         let text = std::fs::read_to_string(&first).unwrap_or_else(|e| panic!("{e}"));
         assert!(text.starts_with("---\ntitle: \"A page\"\nurl: https://example.com/a\nexported: "));
         assert!(text.ends_with("---\n\nbody\n"));
-        let (second, _) = write_page(&c, "https://example.com/a", "A page", "more\n")
+        let (second, _) = write_page(&c, std::path::Path::new("/data"), "https://example.com/a", "A page", "more\n")
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             second
@@ -345,7 +362,7 @@ mod tests {
     fn frontmatter_can_be_switched_off() {
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
         let c = json!({"export": {"dir": dir.path().to_string_lossy(), "frontmatter": false}});
-        let (path, _) = write_page(&c, "https://example.com/a", "Plain", "body")
+        let (path, _) = write_page(&c, std::path::Path::new("/data"), "https://example.com/a", "Plain", "body")
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(std::fs::read_to_string(path).unwrap_or_default(), "body\n");
     }
@@ -353,7 +370,7 @@ mod tests {
     #[test]
     fn tilde_expands_against_home() {
         let home = std::env::var("HOME").unwrap_or_default();
-        let p = dir_of(&json!({"export": {"dir": "~/notes/x"}}));
+        let p = dir_of(&json!({"export": {"dir": "~/notes/x"}}), std::path::Path::new("/data"));
         assert!(p.starts_with(&home), "{p:?} not under {home}");
     }
 }

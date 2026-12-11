@@ -75,7 +75,8 @@ scroll {
 // host suffix, longest match wins), and only the fields it names override the
 // globals below — a site that sets `images` keeps the global `drop`.
 export {
-    dir "~/notes/mudra"                     // ~ and relative paths resolve against HOME
+    // No `dir` = `<data>/md`, next to `thumbs/`. A `dir` here (or in local.kdl)
+    // overrides it; ~ and relative paths resolve against HOME.
     frontmatter true                        // title/url/exported block at the top of each file
     content "article, main, [role=main]"    // where the article starts; first match wins, body is the floor
     drop "nav, aside, footer, header, form, .ad, [aria-hidden=true]" // removed inside that region
