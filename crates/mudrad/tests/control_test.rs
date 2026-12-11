@@ -2754,6 +2754,77 @@ fn collect_takes_a_title_and_skips_the_look_when_asked() {
     assert_eq!(h.collect.len(), 0, "no picture, no look");
 }
 
+/// A brief: the document is stored as written, becomes a row of its own, and the
+/// links it names become child rows — while a page the store already held keeps
+/// both its row and its parent.
+#[test]
+fn brief_files_the_document_and_adopts_its_links() {
+    let mut h = Harness::new();
+    seeded(&mut h);
+    h.verb("/add", json!({"url": "https://a.test", "ctx": "work"}))
+        .unwrap();
+    let (ik, _) = h
+        .store
+        .instance_for_context("work")
+        .unwrap()
+        .expect("instance after /add");
+    let known = h
+        .store
+        .collect_page(ik.id, "https://known.test/x", 1)
+        .unwrap();
+
+    let md = "## 今日\n\n- [新文章](https://new.test/one)\n- [已有的](https://known.test/x)\n";
+    let r = h
+        .verb(
+            "/brief",
+            json!({"title": "今日简报", "markdown": md, "ctx": "work"}),
+        )
+        .unwrap();
+    let id = r["page_id"].as_u64().unwrap();
+    assert_eq!(r["children"].as_u64(), Some(2), "{r}");
+    assert_eq!(r["reused"].as_u64(), Some(1), "the known page was not copied");
+    let path = r["path"].as_str().unwrap().to_string();
+    assert!(path.ends_with("今日简报.md"), "{path}");
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(
+        text, md,
+        "the document is kept as written — no frontmatter of ours is added"
+    );
+
+    let rows = h.store.pages_of_instance(ik.id, false).unwrap();
+    let row = |id: u64| {
+        rows.iter()
+            .find(|(k, _)| k.id == id)
+            .map(|(_, p)| p.clone())
+            .unwrap_or_else(|| panic!("row {id}"))
+    };
+    let brief = row(id);
+    assert_eq!(brief.title, "今日简报");
+    assert_eq!(brief.url, format!("file://{path}"));
+    assert_ne!(brief.closed_at, 0, "a brief is stored, not opened");
+    assert!(brief.target_id.is_empty(), "nothing holds it");
+
+    let (child_id, child) = rows
+        .iter()
+        .find(|(_, p)| p.url == "https://new.test/one")
+        .map(|(k, p)| (k.id, p.clone()))
+        .expect("the link became a row");
+    assert!(child_id > 0);
+    assert_eq!(child.parent_id, id, "the brief is its parent");
+    assert_eq!(child.title, "新文章", "the text the brief gave the link");
+    assert_ne!(child.closed_at, 0, "and it is not open");
+
+    assert_eq!(
+        row(known).parent_id, 0,
+        "a page that already existed is not re-adopted by each new brief"
+    );
+    assert_eq!(
+        h.collect.len(),
+        0,
+        "no picture is taken for a brief or its links"
+    );
+}
+
 /// A context that has never run has no instance to hang a row on, and the verb
 /// says so instead of inventing a process-less instance.
 #[test]

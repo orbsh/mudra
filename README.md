@@ -62,7 +62,7 @@ and for `curl`.
 | command | what it does |
 |---|---|
 | `mudra open <url> [--ctx LEAF]` | open a page in a context (spawns its instance if not running) |
-| `mudra collect <url> [--ctx LEAF]` | add a page to the list and open no window: the row appears at once, the title and the picture are taken in the background (a tab of the context's running browser, closed again, or a headless browser when nothing holds that profile). `--title T` and `--no-thumb` are for pages an agent writes (a brief has a title before it has a picture, and nothing to look at). A lone `mudra <url>` — the shape `xdg-open` calls through `$BROWSER` — is this verb |
+| `mudra collect <url> [--ctx LEAF]` | add a page to the list and open no window: the row appears at once, the title and the picture are taken in the background (a tab of the context's running browser, closed again, or a headless browser when nothing holds that profile). `/brief {title, markdown, path?}` is the door an agent's **digest** comes in through: the document is written under the data directory (`<data>/md/…`, or `path`), becomes a row of its own with no picture, and every http(s) link it mentions becomes a child row through `parent_id` — the links stop being dead text, and a page the store already held is reused rather than copied (`docs/ideas/md-brief.md`). (a brief has a title before it has a picture, and nothing to look at). A lone `mudra <url>` — the shape `xdg-open` calls through `$BROWSER` — is this verb |
 | `mudra add <url> [--ctx LEAF]` | add a page to the context's running instance |
 | `mudra close [query] [--ctx LEAF]` | close the whole context instance, or one open page (url filter) |
 | `mudra ctx [LEAF]` | show / switch the current context (situation leaf) |

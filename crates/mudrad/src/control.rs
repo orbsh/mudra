@@ -76,6 +76,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
         match path {
             "/open" => self.open(body),
             "/collect" => self.collect(body),
+            "/brief" => self.brief(body),
             "/open_external" => self.open_external(body),
             "/visit" => self.visit(body),
             "/history" => self.history(body),
@@ -337,29 +338,132 @@ impl<'a, R: Runtime> Controller<'a, R> {
     /// afterwards, in a tab of the context's running browser (closed again) or
     /// in a headless one. A window over the reader's work is not what an open
     /// from another application asked for.
+    /// The context a body names: the explicit field, else the tab's, else the
+    /// console's. Shared so `/collect` and `/brief` cannot disagree.
+    fn ctx_of_body(&mut self, body: &Value) -> Result<String, String> {
+        if let Some(c) = body
+            .get("ctx")
+            .and_then(Value::as_str)
+            .filter(|c| !c.is_empty())
+        {
+            return Ok(c.to_string());
+        }
+        let by_tab = self.ctx_for_tab(
+            tab_text(body.get("tabId")).as_str(),
+            body.get("url").and_then(Value::as_str),
+        )?;
+        match by_tab {
+            Some(c) => Ok(c),
+            None => self.current_ctx(),
+        }
+    }
+
+    /// POST /brief {title, markdown, ctx?, path?} — an agent's digest. The
+    /// document becomes a page row of its own (no picture: there is nothing to
+    /// look at), and every link it mentions becomes a child row through
+    /// `parent_id`, so the links stop being dead text in a file. A link the
+    /// context already holds is not copied — the existing row is the honest
+    /// record of it, and it keeps the parent it already had.
+    ///
+    /// With `path` the file is written there (and rewritten on the next call:
+    /// the same brief arriving again is the same brief, hence the same row);
+    /// without it the document lands in the export directory under the title.
+    pub fn brief(&mut self, body: &Value) -> Result<Value, String> {
+        let markdown = body
+            .get("markdown")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if markdown.trim().is_empty() {
+            return Err("brief: empty markdown".into());
+        }
+        if markdown.len() > 16 * 1024 * 1024 {
+            return Err("brief: markdown too large".into());
+        }
+        let title = body
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        if title.is_empty() {
+            return Err("brief: need a title".into());
+        }
+        let ctx = self.ctx_of_body(body)?;
+        let Some((ik, _)) = self.store.instance_for_context(&ctx).map_err(serr)? else {
+            return Err(format!(
+                "context {ctx:?} has no browser yet: open a page in it first"
+            ));
+        };
+        let cfg = self.export_config()?;
+        let data = crate::spawn::mudra_home()?;
+        let want = body
+            .get("path")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map(|p| {
+                crate::interchange::resolve_path(p).unwrap_or_else(|_| std::path::PathBuf::from(p))
+            });
+        let (path, display) =
+            crate::export::write_document(&cfg, &data, &title, markdown, want.as_deref())?;
+        let url = format!("file://{}", path.display());
+        let ts = crate::watch::now_ms();
+        let page = self
+            .store
+            .collect_page(ik.id, &url, ts)
+            .map_err(serr)?;
+        self.store.set_page_title(page, &title).map_err(serr)?;
+
+        // One scan, then a lookup per link: a brief may name forty of them, and
+        // forty scans over a store of thousands is the wrong shape.
+        let existing: std::collections::HashMap<String, u64> = self
+            .store
+            .pages_of_instance(ik.id, false)
+            .map_err(serr)?
+            .into_iter()
+            .map(|(k, p)| (p.url, k.id))
+            .collect();
+        let parent = mudra_store::PageKey { id: page };
+        let (mut children, mut reused) = (0u32, 0u32);
+        for (text, link) in crate::export::links_in(markdown) {
+            if link == url {
+                continue;
+            }
+            match existing.get(&link) {
+                // A row the store already held keeps its row and its parent: the
+                // brief mentions a page, it does not adopt one.
+                Some(_) => reused += 1,
+                None => {
+                    let id = self.store.collect_page(ik.id, &link, ts).map_err(serr)?;
+                    if !text.is_empty() {
+                        self.store.set_page_title(id, &text).map_err(serr)?;
+                    }
+                    if id != page {
+                        let child = mudra_store::PageKey { id };
+                        self.store.set_parent_once(&child, &parent).map_err(serr)?;
+                    }
+                }
+            }
+            children += 1;
+        }
+        Ok(json!({
+            "ok": true,
+            "ctx": ctx,
+            "page_id": page,
+            "path": path.display().to_string(),
+            "display": display,
+            "children": children,
+            "reused": reused,
+        }))
+    }
+
     pub fn collect(&mut self, body: &Value) -> Result<Value, String> {
         let raw = body.get("url").and_then(Value::as_str).unwrap_or_default();
         if raw.trim().is_empty() {
             return Err("need url".into());
         }
         let url = spawn::normalize_url(raw);
-        let ctx = match body
-            .get("ctx")
-            .and_then(Value::as_str)
-            .filter(|c| !c.is_empty())
-        {
-            Some(c) => c.to_string(),
-            None => {
-                let by_tab = self.ctx_for_tab(
-                    tab_text(body.get("tabId")).as_str(),
-                    body.get("url").and_then(Value::as_str),
-                )?;
-                match by_tab {
-                    Some(c) => c,
-                    None => self.current_ctx()?,
-                }
-            }
-        };
+        let ctx = self.ctx_of_body(body)?;
         // A page row belongs to an instance: the context must have a browser
         // record already. A context that never opened anything has nowhere to
         // put the row, and saying so beats inventing a process-less instance.

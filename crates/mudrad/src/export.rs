@@ -185,17 +185,7 @@ pub fn write_page(
     markdown: &str,
 ) -> Result<(PathBuf, String), String> {
     let dir = dir_of(cfg, data_dir);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let base = slug(title, url);
-    let mut path = dir.join(format!("{base}.md"));
-    let mut n = 2u32;
-    while path.exists() {
-        if n > MAX_COLLISIONS {
-            return Err(format!("{base}: too many files with this name"));
-        }
-        path = dir.join(format!("{base}-{n}.md"));
-        n += 1;
-    }
     let mut body = String::new();
     if frontmatter(cfg) {
         body.push_str("---\n");
@@ -211,6 +201,52 @@ pub fn write_page(
     }
     body.push_str(markdown.trim_end());
     body.push('\n');
+    let (path, _) = write_at(&dir, &base, &body)?;
+    Ok((path.clone(), crate::interchange::display_path(&path)))
+}
+
+/// A document the caller wrote: no frontmatter of ours is added, because its head
+/// is its own. With `path` the file is overwritten in place (a brief that got
+/// rewritten is the same brief, and the same row); without it the document lands
+/// under the export directory next to the other notes.
+pub fn write_document(
+    cfg: &Value,
+    data_dir: &Path,
+    title: &str,
+    text: &str,
+    path: Option<&Path>,
+) -> Result<(PathBuf, String), String> {
+    let body = format!("{}\n", text.trim_end());
+    if let Some(p) = path {
+        if let Some(parent) = p.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        let name = p
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .ok_or_else(|| format!("{}: not a file name", p.display()))?;
+        let tmp = p.with_file_name(format!(".{name}.tmp"));
+        std::fs::write(&tmp, &body).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        std::fs::rename(&tmp, p).map_err(|e| format!("{}: {e}", p.display()))?;
+        return Ok((p.to_path_buf(), crate::interchange::display_path(p)));
+    }
+    let dir = dir_of(cfg, data_dir);
+    write_at(&dir, &slug(title, ""), &body)
+}
+
+/// Write `body` as `<dir>/<base>.md`, numbering collisions. Built beside the
+/// target and renamed, so a reader never sees a half-written file.
+fn write_at(dir: &Path, base: &str, body: &str) -> Result<(PathBuf, String), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut path = dir.join(format!("{base}.md"));
+    let mut n = 2u32;
+    while path.exists() {
+        if n > MAX_COLLISIONS {
+            return Err(format!("{base}: too many files with this name"));
+        }
+        path = dir.join(format!("{base}-{n}.md"));
+        n += 1;
+    }
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -219,6 +255,161 @@ pub fn write_page(
     std::fs::write(&tmp, body).map_err(|e| format!("{}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok((path.clone(), crate::interchange::display_path(&path)))
+}
+
+/// Every http(s) link in a markdown document, in order, each with the text the
+/// document gave it. `[text](url)`, an autolink `<url>` and a bare url are the
+/// same thing to a reader, so they are the same thing here.
+///
+/// Deliberately not a markdown parser: a brief is written by an agent and the
+/// links in it are the plain shapes. Code is skipped, though — a url inside a
+/// fence or a backtick span is something to read, not something to open. Nested
+/// brackets (`[a [b]](url)`) and a url with a literal `)` in it stay outside.
+pub fn links_in(markdown: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let bytes = markdown.as_bytes();
+    let code = code_mask(markdown);
+    let mut i = 0;
+    while i < bytes.len() {
+        // `i` walks characters, not bytes: a link scan that stepped by byte would
+        // slice inside a Chinese character and panic
+        let step = markdown[i..].chars().next().map_or(1, char::len_utf8);
+        if code[i] {
+            i += step;
+            continue;
+        }
+        let rest = &markdown[i..];
+        if bytes[i] == b'[' {
+            if let Some((text, url, used)) = md_link(rest) {
+                push_link(&mut out, &mut seen, &text, &url);
+                i += used;
+                continue;
+            }
+        } else if bytes[i] == b'<' {
+            if let Some((url, used)) = angle_link(rest) {
+                push_link(&mut out, &mut seen, "", &url);
+                i += used;
+                continue;
+            }
+        } else if rest.starts_with("http://") || rest.starts_with("https://") {
+            let (url, used) = bare_link(rest);
+            push_link(&mut out, &mut seen, "", &url);
+            i += used;
+            continue;
+        }
+        i += step;
+    }
+    out
+}
+
+/// Where the code is: fenced blocks (``` or ~~~, closed by the same run) and
+/// backtick spans. Marked per byte so the link scan keeps its own indexes.
+fn code_mask(md: &str) -> Vec<bool> {
+    let b = md.as_bytes();
+    let mut mask = vec![false; b.len()];
+    let mut fence: Option<(u8, usize)> = None;
+    let mut i = 0;
+    while i < b.len() {
+        let at_line_start = i == 0 || b[i - 1] == b'\n';
+        if at_line_start && (b[i] == b'`' || b[i] == b'~') {
+            let run = b[i..].iter().take_while(|c| **c == b[i]).count();
+            if run >= 3 {
+                match fence {
+                    Some((ch, n)) if ch == b[i] && n == run => fence = None,
+                    Some(_) => {}
+                    None => fence = Some((b[i], run)),
+                }
+                for m in mask.iter_mut().take(i + run).skip(i) {
+                    *m = true;
+                }
+                i += run;
+                continue;
+            }
+        }
+        if fence.is_some() {
+            mask[i] = true;
+            i += 1;
+            continue;
+        }
+        if b[i] == b'`' {
+            let run = b[i..].iter().take_while(|c| **c == b'`').count();
+            let mut j = i + run;
+            let mut close = None;
+            while j < b.len() {
+                if b[j] == b'`' {
+                    let n = b[j..].iter().take_while(|c| **c == b'`').count();
+                    if n == run {
+                        close = Some(j);
+                        break;
+                    }
+                    j += n;
+                    continue;
+                }
+                j += 1;
+            }
+            if let Some(end) = close {
+                for m in mask.iter_mut().take(end + run).skip(i) {
+                    *m = true;
+                }
+                i = end + run;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    mask
+}
+
+fn push_link(
+    out: &mut Vec<(String, String)>,
+    seen: &mut std::collections::HashSet<String>,
+    text: &str,
+    url: &str,
+) {
+    let url = url.trim();
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return;
+    }
+    // a url that ends a sentence keeps the sentence's full stop out of the link
+    let url = url.trim_end_matches(['.', ',', ';', ':', '!', '?', '*', '_']);
+    if url.len() < 8 || !seen.insert(url.to_string()) {
+        return;
+    }
+    out.push((text.trim().to_string(), url.to_string()));
+}
+
+/// `[text](url)` at the start of `s`; answers what was consumed.
+fn md_link(s: &str) -> Option<(String, String, usize)> {
+    let close = s.find("](")?;
+    let text = &s[1..close];
+    if text.contains('[') {
+        return None;
+    }
+    let rest = &s[close + 2..];
+    let end = rest.find(')')?;
+    // `](url "title")`: the title is not part of the url
+    let url = rest[..end].split_whitespace().next().unwrap_or("");
+    Some((text.to_string(), url.to_string(), close + 2 + end + 1))
+}
+
+fn angle_link(s: &str) -> Option<(String, usize)> {
+    let end = s[1..].find('>')? + 1;
+    let inner = &s[1..end];
+    if inner.starts_with("http://") || inner.starts_with("https://") {
+        Some((inner.to_string(), end + 1))
+    } else {
+        None
+    }
+}
+
+fn bare_link(s: &str) -> (String, usize) {
+    let end = s
+        .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | ')' | ']' | '(' | '['))
+        .unwrap_or(s.len());
+    // a trailing `)` is the sentence's, not the url's — but a url may carry a
+    // balanced pair (`.../Foo_(bar)`), and that one is kept
+    (s[..end].to_string(), end)
 }
 
 fn frontmatter(cfg: &Value) -> bool {
@@ -244,6 +435,25 @@ mod tests {
 
     fn cfg(text: &str) -> Value {
         crate::config::parse(text).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    #[test]
+    fn a_brief_s_links_come_out_in_order() {
+        let md = "# done\n\n- [Rust 2026](https://blog.rust-lang.org/2026/01/01/x.html)\n- <https://a.test/auto>\n- see https://b.test/bare.\n- [again](https://blog.rust-lang.org/2026/01/01/x.html)\n- [rel](./local.md)\n\n```\nhttps://c.test/in-code\n```\n";
+        let links = links_in(md);
+        let urls: Vec<&str> = links.iter().map(|(_, u)| u.as_str()).collect();
+        assert_eq!(
+            urls,
+            vec![
+                "https://blog.rust-lang.org/2026/01/01/x.html",
+                "https://a.test/auto",
+                "https://b.test/bare",
+            ],
+            "in order, deduped, punctuation off the end; a relative link is not a page \
+             and a url in a fence is not a link"
+        );
+        assert_eq!(links[0].0, "Rust 2026", "the text the brief gave it");
+        assert_eq!(links[1].0, "", "an autolink has no text of its own");
     }
 
     #[test]

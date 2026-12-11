@@ -1,6 +1,6 @@
 # Idea: a brief is a page whose children are the links it mentions
 
-**Status**: idea, recorded 2026-12-11. Not a decision — no ADR, no PLAN item of its own. The first slice is small enough to argue about before it is built, and two pieces of it are already in place (`/collect` with `title` + `no_thumb`, and `parent_id`).
+**Status**: slice 1 landed 2026-12-11 — `POST /brief {title, markdown, ctx?, path?}` writes the document under `<data>/md`, makes it a page row with no picture, and adopts its links as child rows (a row the store already held is reused and keeps its parent). Slices 2–3 (§3 last paragraph, §5) are still idea. Measured: a two-link brief produced the file, the parent row and one new child row carrying the link text as its title.
 
 ## 1. The flow this is for
 
@@ -14,20 +14,20 @@ A brief is **a page row** — the document itself — and the links it mentions 
 
 So the reader's picture stays one list: the brief is a row, the links it mentions are rows underneath it, collapsed until expanded. `docs/SCHEMA.md` needs nothing new; `/ctx_pages` already renders a tree with `parent_id`.
 
-Ingest, as one verb:
+Ingest, as one verb (landed):
 
-    POST /brief { ctx, title, markdown, path? }
+    POST /brief { ctx?, title, markdown, path? }
       → writes the brief as a page row: url = the file (file:///<path>) or a
         brief://<site>/<date> pseudo-url, title, `no_thumb` (there is nothing to
         look at), markdown in the page body store (see §4)
       → extracts every http(s) link from the markdown, in order
       → for each: a child row (`collect_page` semantics — no window, closed at
         birth, `parent_id` = the brief), title = the link text the brief gave it
-      → answers { page_id, children: N }
+      → answers { page_id, path, children: N, reused: M }
 
 Extraction is the boring part and should stay boring: `[text](url)`, bare urls, and `<url>` autolinks; strip tracking parameters? No — the url the brief names is the url, and rewriting it would break dedupe against pages the reader already has.
 
-Duplicates: a url the context already holds a row for is **not** copied — the existing row is re-parented (or left where it is, with the brief linked as a second parent once `parent_id` grows into a set). For the first slice: reuse the row, do not re-parent, and say so in the answer (`{ reused: N }`).
+Duplicates: a url the context already holds a row for is **not** copied and **not** re-parented — the brief mentions a page, it does not adopt one — and the answer counts them (`{ reused: M }`). Linking a page to several briefs needs `parent_id` to grow into a set, which is a schema change for later.
 
 ## 3. What the reader does with it
 
