@@ -24,13 +24,19 @@ pub const VIEW: &str = "setting";
 
 // ================= colour =================
 //
-// Ported from fluxen's colour field: the same shape (swatch, the literal beside
-// it, a panel of sliders behind them), adapted to what mudra stores, which is a
-// CSS literal. hex, rgb()/rgba() and hsl() all read; the field writes
-// `hsl(H S% L% / A)` — one form that carries alpha in the value itself instead of
-// in a second channel nobody can see.
+// Ported from fluxen's colour field, in fluxen's model: OKLCH, not HSL. Three
+// reasons, and they all point the same way — lightness in OKLab is perceptual, so
+// the L slider dims a colour instead of sliding it through a muddy middle; chroma
+// is the one axis a display cannot fake, which is why a palette needs a separate
+// C channel at all; and hue stops being a formula and becomes a colour wheel. The
+// value written is `oklch(L C H / A)` — alpha in the value itself, so one literal
+// carries a translucent colour instead of a second channel nobody can see.
+//
+// Reading is wide on purpose: hex, rgb()/rgba(), hsl()/hsla() and oklch() are all
+// converted into these four numbers, because config.kdl in the wild is written in
+// hex and any of them may be typed into the box.
 
-/// (hue 0..360, saturation 0..1, lightness 0..1, alpha 0..1)
+/// (L 0..1, C 0..0.4, H 0..360, A 0..1) — sRGB's own chroma ceiling is inside 0.4.
 type Terms = (f64, f64, f64, f64);
 
 fn clamp(v: f64, lo: f64, hi: f64) -> f64 {
@@ -43,32 +49,49 @@ fn clamp(v: f64, lo: f64, hi: f64) -> f64 {
     }
 }
 
-fn hue_of_rgb(r: f64, g: f64, b: f64) -> f64 {
-    let max = r.max(g).max(b);
-    let min = r.min(g).min(b);
-    let d = max - min;
-    if d == 0.0 {
-        0.0
-    } else if max == r {
-        60.0 * ((g - b) / d).rem_euclid(6.0)
-    } else if max == g {
-        60.0 * ((b - r) / d + 2.0)
+fn srgb_to_linear(c: f64) -> f64 {
+    if c <= 0.04045 {
+        c / 12.92
     } else {
-        60.0 * ((r - g) / d + 4.0)
+        ((c + 0.055) / 1.055).powf(2.4)
     }
 }
 
-fn rgb_to_hsl(r: f64, g: f64, b: f64) -> (f64, f64, f64) {
-    let max = r.max(g).max(b);
-    let min = r.min(g).min(b);
-    let l = (max + min) / 2.0;
-    let d = max - min;
-    let s = if d == 0.0 {
+/// sRGB (0..1 each) → OKLCH. The matrices are Björn Ottosson's; the cube roots are
+/// what make it a perceptual space rather than a linear one.
+fn rgb_to_oklch(r: f64, g: f64, b: f64) -> (f64, f64, f64) {
+    let (r, g, b) = (srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b));
+    let l = 0.412_221_470_8 * r + 0.536_332_536_3 * g + 0.051_445_992_9 * b;
+    let m = 0.211_903_498_2 * r + 0.680_699_545_1 * g + 0.107_396_956_6 * b;
+    let s = 0.088_302_461_9 * r + 0.281_718_837_6 * g + 0.629_978_700_5 * b;
+    let (l_, m_, s_) = (l.cbrt(), m.cbrt(), s.cbrt());
+    let ok_l = 0.210_454_255_3 * l_ + 0.793_617_785_0 * m_ - 0.004_072_046_8 * s_;
+    let ok_a = 1.977_998_495_1 * l_ - 2.428_592_205_0 * m_ + 0.450_593_709_9 * s_;
+    let ok_b = 0.025_904_037_1 * l_ + 0.782_771_766_2 * m_ - 0.808_675_766_0 * s_;
+    let c = (ok_a * ok_a + ok_b * ok_b).sqrt();
+    let h = if c < 1e-6 {
         0.0
     } else {
-        d / (1.0 - (2.0 * l - 1.0).abs())
+        ok_b.atan2(ok_a).to_degrees().rem_euclid(360.0)
     };
-    (hue_of_rgb(r, g, b), clamp(s, 0.0, 1.0), l)
+    (clamp(ok_l, 0.0, 1.0), c, h)
+}
+
+/// HSL is read because people type it; it is never written.
+fn hsl_to_rgb(h: f64, s: f64, l: f64) -> (f64, f64, f64) {
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let hp = h / 60.0;
+    let x = c * (1.0 - (hp % 2.0 - 1.0).abs());
+    let (r, g, b) = match hp as i32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = l - c / 2.0;
+    (r + m, g + m, b + m)
 }
 
 /// `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgb(...)`, `rgba(...)` — the channel part.
@@ -128,6 +151,34 @@ fn channels(body: &str) -> Option<(f64, f64, f64, f64)> {
 /// gradient, a `var(--x)`), and the row then keeps its raw text.
 fn parse(s: &str) -> Option<Terms> {
     let t = s.trim();
+    // What this field writes. `L` may arrive as 70 or 70% — a number above 1.5 is
+    // the percentage form, and the same rule reads the alpha channel.
+    if let Some(inner) = t.strip_prefix("oklch(").or_else(|| t.strip_prefix("oklcha(")) {
+        let parts: Vec<f64> = inner
+            .trim_end_matches(')')
+            .replace(',', " ")
+            .replace('/', " ")
+            .split_whitespace()
+            .filter_map(|p| p.trim_end_matches('%').parse::<f64>().ok())
+            .collect();
+        if parts.len() < 3 {
+            return None;
+        }
+        let mut l = parts[0];
+        if l > 1.5 {
+            l /= 100.0;
+        }
+        let mut a = parts.get(3).copied().unwrap_or(1.0);
+        if a > 1.0 {
+            a /= 100.0;
+        }
+        return Some((
+            clamp(l, 0.0, 1.0),
+            parts[1].max(0.0),
+            parts[2].rem_euclid(360.0),
+            clamp(a, 0.0, 1.0),
+        ));
+    }
     if let Some(inner) = t.strip_prefix("hsl(").or_else(|| t.strip_prefix("hsla(")) {
         let parts: Vec<String> = inner
             .trim_end_matches(')')
@@ -146,16 +197,13 @@ fn parse(s: &str) -> Option<Terms> {
             .get(3)
             .and_then(|p| p.parse::<f64>().ok())
             .unwrap_or(1.0);
-        return Some((
-            h.rem_euclid(360.0),
-            clamp(sat, 0.0, 1.0),
-            clamp(lig, 0.0, 1.0),
-            clamp(a, 0.0, 1.0),
-        ));
+        let (r, g, b) = hsl_to_rgb(h.rem_euclid(360.0), clamp(sat, 0.0, 1.0), clamp(lig, 0.0, 1.0));
+        let (l, c, hh) = rgb_to_oklch(r, g, b);
+        return Some((l, c, hh, clamp(a, 0.0, 1.0)));
     }
     let (r, g, b, a) = channels(t)?;
-    let (h, s, l) = rgb_to_hsl(r, g, b);
-    Some((h, s, l, a))
+    let (l, c, h) = rgb_to_oklch(r, g, b);
+    Some((l, c, h, a))
 }
 
 fn num(v: f64, decimals: usize) -> String {
@@ -178,21 +226,83 @@ fn num(v: f64, decimals: usize) -> String {
     }
 }
 
-/// The literal this field writes.
-fn literal((h, s, l, a): Terms) -> String {
-    let (hue, sat, lig) = (num(h, 0), num(s * 100.0, 0), num(l * 100.0, 0));
+/// The literal this field writes: OKLCH, alpha included.
+fn literal((l, c, h, a): Terms) -> String {
+    let body = format!("{} {} {}", num(l, 3), num(c, 3), num(h, 0));
     if a >= 0.999 {
-        format!("hsl({hue} {sat}% {lig}%)")
+        format!("oklch({body})")
     } else {
-        format!("hsl({hue} {sat}% {lig}% / {})", num(a, 2))
+        format!("oklch({body} / {})", num(a, 2))
     }
 }
 
-fn swatch_style((h, s, l, a): Terms) -> String {
+fn swatch_style((l, c, h, a): Terms) -> String {
     format!(
         "width:18px;height:18px;border-radius:4px;flex:0 0 auto;\
          border:1px solid var(--border,#444);background:{};cursor:pointer;",
-        literal((h, s, l, a))
+        literal((l, c, h, a))
+    )
+}
+
+// ================= paint on the track =================
+//
+// Each slider's own track is painted with what moving it does. This is the
+// composability rule (§5 of the wiki document) at its smallest: the value and the
+// ramp occupy the same pixels, so the reader gets "where it is" and "what it would
+// be if" from one look instead of a number and a guess.
+
+fn hue_ramp((l, c, _, a): Terms) -> String {
+    let stops: Vec<String> = (0..=12)
+        .map(|i| {
+            format!(
+                "oklch({} {} {}deg / {})",
+                num(l, 3),
+                num(c.max(0.01), 3),
+                i * 30,
+                num(a, 2)
+            )
+        })
+        .collect();
+    format!("linear-gradient(to right, {})", stops.join(", "))
+}
+
+fn chroma_ramp((l, _, h, a): Terms) -> String {
+    format!(
+        "linear-gradient(to right, oklch({} 0 {} / {}), oklch({} {} {} / {}))",
+        num(l, 3),
+        num(h, 0),
+        num(a, 2),
+        num(l, 3),
+        "0.4",
+        num(h, 0),
+        num(a, 2)
+    )
+}
+
+fn lightness_ramp((_, c, h, a): Terms) -> String {
+    format!(
+        "linear-gradient(to right, oklch(0 {} {} / {}), oklch(1 {} {} / {}))",
+        num(c, 3),
+        num(h, 0),
+        num(a, 2),
+        num(c, 3),
+        num(h, 0),
+        num(a, 2)
+    )
+}
+
+/// Alpha rides over a checkerboard, so "transparent" reads as transparent rather
+/// than as whatever colour the page happens to have behind the panel.
+fn alpha_ramp((l, c, h, _): Terms) -> String {
+    format!(
+        "repeating-conic-gradient(#b9b9b9 0% 25%, #f2f2f2 0% 50%) 0 0 / 8px 8px, \
+         linear-gradient(to right, oklch({} {} {} / 0), oklch({} {} {} / 1))",
+        num(l, 3),
+        num(c, 3),
+        num(h, 0),
+        num(l, 3),
+        num(c, 3),
+        num(h, 0)
     )
 }
 
@@ -200,23 +310,26 @@ fn swatch_style((h, s, l, a): Terms) -> String {
 
 type Post = Arc<dyn Fn(&'static str, serde_json::Value) + Send + Sync>;
 
-/// One slider row of the colour panel: label, range, number. Signals and callbacks
-/// rather than closures, so the component can hold them across re-renders — a
-/// plain `impl Fn` in a prop would have to be `Send + Sync` and `Copy` at once.
+/// One slider row of the colour panel: label, a track painted with the ramp that
+/// channel produces, and the number. Signals and callbacks rather than closures, so
+/// the component can hold them across re-renders — a plain `impl Fn` in a prop would
+/// have to be `Send + Sync` and `Copy` at once.
 #[component]
 fn Crow(
     label: &'static str,
     max: f64,
     step: f64,
     value: Signal<f64>,
+    paint: Signal<String>,
     on_set: Callback<f64>,
     on_put: Callback<()>,
 ) -> impl IntoView {
     view! {
         <div class="crow">
             <span class="clabel">{label}</span>
-            <input type="range" min="0" max=max step=step
-                prop:value=move || num(value.get(), 1)
+            <input class="crange" type="range" min="0" max=max step=step
+                style=move || format!("background:{};", paint.get())
+                prop:value=move || num(value.get(), 3)
                 on:input=move |ev| {
                     if let Ok(n) = event_target_value(&ev).parse::<f64>() {
                         on_set.run(n);
@@ -224,7 +337,7 @@ fn Crow(
                     }
                 }
             />
-            <span class="cnum">{move || num(value.get(), 1)}</span>
+            <span class="cnum">{move || num(value.get(), 2)}</span>
         </div>
     }
 }
@@ -272,23 +385,25 @@ fn Row(row: http::SettingRow, post: Post) -> impl IntoView {
     let body = match control.as_str() {
         "color" => {
             let terms = parse(&raw);
-            let start = terms.unwrap_or((0.0, 0.0, 0.5, 1.0));
-            let (h, set_h) = signal(start.0);
-            let (s, set_s) = signal(start.1);
-            let (l, set_l) = signal(start.2);
+            // Mid grey in OKLCH when the stored literal is one this field cannot
+            // read (`auto`, a var(), a gradient).
+            let start = terms.unwrap_or((0.6, 0.0, 0.0, 1.0));
+            let (l, set_l) = signal(start.0);
+            let (c, set_c) = signal(start.1);
+            let (h, set_h) = signal(start.2);
             let (a, set_a) = signal(start.3);
             // What the store holds, verbatim — the box may say `#336699` and the
-            // sliders say hsl(210 50% 40%) about the same colour. A derived literal
-            // would rewrite the box the moment the sliders moved, which reads as the
-            // page having changed the value on its own.
+            // sliders say oklch(0.51 0.09 236) about the same colour. A derived
+            // literal would rewrite the box the moment the sliders moved, which reads
+            // as the page having changed the value on its own.
             let (text, set_text) = signal(raw.clone());
             let put = {
                 let save = Arc::clone(&save);
                 move || {
                     let v = literal((
-                        h.get_untracked(),
-                        s.get_untracked(),
                         l.get_untracked(),
+                        c.get_untracked(),
+                        h.get_untracked(),
                         a.get_untracked(),
                     ));
                     set_text.set(v.clone());
@@ -296,14 +411,20 @@ fn Row(row: http::SettingRow, post: Post) -> impl IntoView {
                 }
             };
             let put_cb = Callback::new(move |_: ()| put());
+            let set_l_cb = Callback::new(move |v: f64| set_l.set(v));
+            let set_c_cb = Callback::new(move |v: f64| set_c.set(v));
             let set_h_cb = Callback::new(move |v: f64| set_h.set(v));
-            let set_s_cb = Callback::new(move |v: f64| set_s.set(v / 100.0));
-            let set_l_cb = Callback::new(move |v: f64| set_l.set(v / 100.0));
-            let set_a_cb = Callback::new(move |v: f64| set_a.set(v / 100.0));
+            let set_a_cb = Callback::new(move |v: f64| set_a.set(v));
+            let val_l = Signal::derive(move || l.get());
+            let val_c = Signal::derive(move || c.get());
             let val_h = Signal::derive(move || h.get());
-            let val_s = Signal::derive(move || s.get() * 100.0);
-            let val_l = Signal::derive(move || l.get() * 100.0);
-            let val_a = Signal::derive(move || a.get() * 100.0);
+            let val_a = Signal::derive(move || a.get());
+            // Each track is painted with the ramp its own channel produces, from the
+            // current values of the other three.
+            let paint_h = Signal::derive(move || hue_ramp((l.get(), c.get(), h.get(), a.get())));
+            let paint_c = Signal::derive(move || chroma_ramp((l.get(), c.get(), h.get(), a.get())));
+            let paint_l = Signal::derive(move || lightness_ramp((l.get(), c.get(), h.get(), a.get())));
+            let paint_a = Signal::derive(move || alpha_ramp((l.get(), c.get(), h.get(), a.get())));
             // Typing a literal is the fast path for anyone who already knows the
             // colour: it is saved as written (the browser understands more colour
             // syntax than this field does) and the sliders follow when it parses.
@@ -311,9 +432,9 @@ fn Row(row: http::SettingRow, post: Post) -> impl IntoView {
                 let save = Arc::clone(&save);
                 move |typed: String| {
                     if let Some(t) = parse(&typed) {
-                        set_h.set(t.0);
-                        set_s.set(t.1);
-                        set_l.set(t.2);
+                        set_l.set(t.0);
+                        set_c.set(t.1);
+                        set_h.set(t.2);
                         set_a.set(t.3);
                     }
                     set_text.set(typed.clone());
@@ -323,7 +444,7 @@ fn Row(row: http::SettingRow, post: Post) -> impl IntoView {
             view! {
                 <div class="cfield">
                     <button class="cswatch"
-                        style=move || swatch_style((h.get(), s.get(), l.get(), a.get()))
+                        style=move || swatch_style((l.get(), c.get(), h.get(), a.get()))
                         on:click=move |_| set_pin.update(|p| *p = !*p)
                         title="click to keep the panel open"
                     ></button>
@@ -336,10 +457,10 @@ fn Row(row: http::SettingRow, post: Post) -> impl IntoView {
                                 on:change=move |ev| typed(event_target_value(&ev))
                             />
                         </div>
-                        <Crow label="H" max=360.0 step=1.0 value=val_h on_set=set_h_cb on_put=put_cb />
-                        <Crow label="S" max=100.0 step=1.0 value=val_s on_set=set_s_cb on_put=put_cb />
-                        <Crow label="L" max=100.0 step=1.0 value=val_l on_set=set_l_cb on_put=put_cb />
-                        <Crow label="A" max=100.0 step=1.0 value=val_a on_set=set_a_cb on_put=put_cb />
+                        <Crow label="L" max=1.0 step=0.005 value=val_l paint=paint_l on_set=set_l_cb on_put=put_cb />
+                        <Crow label="C" max=0.4 step=0.005 value=val_c paint=paint_c on_set=set_c_cb on_put=put_cb />
+                        <Crow label="H" max=360.0 step=1.0 value=val_h paint=paint_h on_set=set_h_cb on_put=put_cb />
+                        <Crow label="A" max=1.0 step=0.01 value=val_a paint=paint_a on_set=set_a_cb on_put=put_cb />
                     </div>
                 </div>
             }
