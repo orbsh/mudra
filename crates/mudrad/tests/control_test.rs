@@ -2825,6 +2825,54 @@ fn brief_files_the_document_and_adopts_its_links() {
     );
 }
 
+/// Finishing a brief finishes what it brought with it: a digest is dismissed as
+/// a whole, and the pages it did not mention are left alone.
+#[test]
+fn brief_done_finishes_the_whole_digest() {
+    let mut h = Harness::new();
+    seeded(&mut h);
+    h.verb("/add", json!({"url": "https://a.test", "ctx": "work"}))
+        .unwrap();
+    let (ik, _) = h
+        .store
+        .instance_for_context("work")
+        .unwrap()
+        .expect("instance after /add");
+    let bystander = h
+        .store
+        .collect_page(ik.id, "https://bystander.test/x", 1)
+        .unwrap();
+
+    let md = "## x\n\n- [一](https://one.test/a)\n- [二](https://two.test/b)\n";
+    let brief = h
+        .verb("/brief", json!({"title": "简报", "markdown": md, "ctx": "work"}))
+        .unwrap()["page_id"]
+        .as_u64()
+        .unwrap();
+    let children: Vec<u64> = h
+        .store
+        .pages_of_instance(ik.id, false)
+        .unwrap()
+        .into_iter()
+        .filter(|(_, p)| p.parent_id == brief)
+        .map(|(k, _)| k.id)
+        .collect();
+    assert_eq!(children.len(), 2);
+
+    let r = h.verb("/brief_done", json!({"page_id": brief})).unwrap();
+    assert_eq!(r["marked"], json!(3), "the document and both links: {r}");
+    assert!(h.store.page_state(brief).unwrap().read(), "the brief is done");
+    for id in &children {
+        let st = h.store.page_state(*id).unwrap();
+        assert!(st.read(), "child {id} is done");
+        assert_ne!(st.done, 0, "and it says when");
+    }
+    assert!(
+        !h.store.page_state(bystander).unwrap().read(),
+        "a row the brief never mentioned is untouched"
+    );
+}
+
 /// A context that has never run has no instance to hang a row on, and the verb
 /// says so instead of inventing a process-less instance.
 #[test]

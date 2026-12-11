@@ -399,6 +399,8 @@ struct RowCtx {
     set_rank: Arc<dyn Fn(u64, &'static str, u8) + Send + Sync>,
     /// the read/unread toggle — "done" is a deliberate act, so it is a click
     set_state: Arc<dyn Fn(u64, &'static str) + Send + Sync>,
+    /// finishing a brief: the row and every link it brought in, in one act
+    brief_done: Arc<dyn Fn(u64) + Send + Sync>,
     open_seg: Arc<dyn Fn(PageInfo, TagNode, usize, f64, f64) + Send + Sync>,
     add_tag: Arc<dyn Fn(u64, Vec<u32>, f64, f64) + Send + Sync>,
     hover: Arc<dyn Fn(u64, f64, f64) + Send + Sync>,
@@ -762,7 +764,13 @@ pub fn App() -> impl IntoView {
                 });
                 rows.into_iter()
                     .map(|p| {
-                        let kids = build(p.id, list, vis, coll, order, desc);
+                        let mut kids = build(p.id, list, vis, coll, order, desc);
+                        if is_brief(&p.url) {
+                            // A brief's children are the document's order — the
+                            // one thing a digest already decided — so the sort key
+                            // and the clock both stay out of it.
+                            kids.sort_by_key(|n| n.p.position);
+                        }
                         Node { open: !coll.contains(&p.id), p, kids }
                     })
                     .collect()
@@ -811,6 +819,16 @@ pub fn App() -> impl IntoView {
             });
         },
     );
+    // briefDone: the same "I am finished", applied to a whole brief. A digest is
+    // dismissed as a whole; grinding through forty marks one by one is not it.
+    let brief_done: Arc<dyn Fn(u64) + Send + Sync> = Arc::new(move |page_id: u64| {
+        spawn_local(async move {
+            let body = serde_json::json!({ "page_id": page_id });
+            if let Err(e) = http::verb("/brief_done", body).await {
+                web_sys::console::warn_1(&format!("brief_done: {e}").into());
+            }
+        });
+    });
     // setRank: the page's own number (1..=5, 0 clears). This is a page field,
     // not a tag swap — nothing in the tag graph moves, and no other row's tag
     // set has to be recomputed.
@@ -1041,6 +1059,7 @@ pub fn App() -> impl IntoView {
         set_tags: Arc::clone(&set_tags),
         set_rank: Arc::clone(&set_rank),
         set_state: Arc::clone(&set_state),
+        brief_done: Arc::clone(&brief_done),
         open_seg: Arc::clone(&open_seg),
         add_tag: Arc::clone(&add_tag),
         hover,
@@ -1828,6 +1847,8 @@ fn page_node(nd: Node, cx: RowCtx, depth: usize) -> AnyView {
         ("unread", "read", "unread — click to mark read")
     };
     let read_set = Arc::clone(&cx.set_state);
+    let brief_set = Arc::clone(&cx.brief_done);
+    let is_brief_row = is_brief(&p.url);
     let read_mark = {
         let glyph = match mark_state {
             // A ring around a dot: the mark that says "this one is fixed in place" without drawing
@@ -1868,7 +1889,12 @@ fn page_node(nd: Node, cx: RowCtx, depth: usize) -> AnyView {
                 title=hint
                 on:click=move |e: leptos::ev::MouseEvent| {
                     e.stop_propagation();
-                    read_set(page_id, next_state);
+                    if is_brief_row {
+                        // one brief, one act: the document and its links finish together
+                        brief_set(page_id);
+                    } else {
+                        read_set(page_id, next_state);
+                    }
                 }
             >{glyph}</button>
         }
@@ -2287,6 +2313,14 @@ fn window_height() -> f64 {
 /// instant: a tie the reader sees is a tie between the clocks on the rows, never
 /// between times the rows are not showing.
 ///
+/// A brief is a markdown document the daemon wrote: `/brief` stores it under
+/// `<data>/md` and hangs its links off it. The console treats such a row as the
+/// temporary list it is — its children keep the document's order, and marking it
+/// read marks the whole thing.
+fn is_brief(url: &str) -> bool {
+    url.starts_with("file://") && url.ends_with(".md")
+}
+
 /// First open, not the last one: "last opened" moves every time the row is
 /// clicked, so an order keyed on it reshuffles under the reader's own hand —
 /// the list re-sorts while they are still reading it. First open is fixed for

@@ -1,6 +1,12 @@
 # Idea: a brief is a page whose children are the links it mentions
 
-**Status**: slice 1 landed 2026-12-11 — `POST /brief {title, markdown, ctx?, path?}` writes the document under `<data>/md`, makes it a page row with no picture, and adopts its links as child rows (a row the store already held is reused and keeps its parent). Slices 2–3 (§3 last paragraph, §5) are still idea. Measured: a two-link brief produced the file, the parent row and one new child row carrying the link text as its title.
+**Status**: slices 1–2 landed 2026-12-11 — `POST /brief {title, markdown, ctx?, path?}` writes the document under `<data>/md`, makes it a page row with no picture, and adopts its links as child rows (a row the store already held is reused and keeps its parent). The console now shows a brief's children in the document's own order and finishes the
+whole digest with one mark (`/brief_done`). Slice 3 (§5, the md reader) is still idea.
+
+**Not searchable, on purpose.** A brief is a *temporary console*: something an agent (or a
+script) produces when it is wanted, used once, and dismissed — so its markdown lives as a
+file (or does not survive at all), never in an index. What a reader keeps long-term is the
+`m` export, and that is where the store's duty ends. Measured: a two-link brief produced the file, the parent row and one new child row carrying the link text as its title.
 
 ## 1. The flow this is for
 
@@ -42,7 +48,7 @@ The row needs the text, and its home is already decided: **`<data>/md/`**, the s
 - **The file is the truth** (row carries `url = file://<data>/md/…`). Editing the brief in any editor is editing what mudra reads; mudra renders it when opened. Nothing to synchronise, and the file is inside mudra's own directory rather than at some path the reader chose — the risk left is only that a file and a row can disagree about existing.
 - **The store is the truth, the file is an export** (a `page_body` table keyed by page id). This is the direction `ADR-ingestion-first` points: a row should stand on its own, and the same machinery is what `docs/ideas/ai-annotation.md` wants for summaries. Cost: a new table, and the prose in a `DocumentEncode` blob rather than in a file the reader can grep.
 
-The store-as-truth version is the one to build first if the reader is expected to keep briefs; the file version is the one to build first if the briefs are produced by a script that already writes files and the reader only skims them. Recommendation: **file is the truth for slice 1** (zero schema work, `/brief` can be a shell script that writes the file and calls `/collect`), and the store gets the text when the md reader exists (§5) and turns out to be the main way the reader consumes briefs.
+Decided 2026-12-11: **the brief is not stored for retrieval.** It is a temporary console, produced on demand and dismissed; the file is the whole record, and nothing about it goes into the store beyond the page row that carries the links. The durable half of this idea is the export (`m` → `<data>/md`), which is the reader's equivalent of a bookmark.
 
 ## 5. The md reader (later)
 

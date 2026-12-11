@@ -102,6 +102,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
             "/open" => self.open(body),
             "/collect" => self.collect(body),
             "/brief" => self.brief(body),
+            "/brief_done" => self.brief_done(body),
             "/open_external" => self.open_external(body),
             "/visit" => self.visit(body),
             "/history" => self.history(body),
@@ -477,6 +478,35 @@ impl<'a, R: Runtime> Controller<'a, R> {
             "children": children,
             "reused": reused,
         }))
+    }
+
+    /// POST /brief_done {page_id} — the reader is finished with a brief. The
+    /// brief and every link it brought in are marked done in one act: a digest
+    /// is dismissed as a whole, and forty individual marks is not a way to do it.
+    pub fn brief_done(&mut self, body: &Value) -> Result<Value, String> {
+        let page_id = body.get("page_id").and_then(Value::as_u64).unwrap_or(0);
+        let page = self
+            .store
+            .pages
+            .get_row(&mudra_store::PageKey { id: page_id })
+            .map_err(serr)?
+            .ok_or(format!("page {page_id} not found"))?;
+        let ts = crate::watch::now_ms();
+        let mut marked = 1u32;
+        self.store.mark_done(page_id, ts).map_err(serr)?;
+        for (k, p) in self
+            .store
+            .pages_of_instance(page.instance_id, false)
+            .map_err(serr)?
+        {
+            if p.parent_id == page_id && p.deleted_at == 0 {
+                self.store.mark_done(k.id, ts).map_err(serr)?;
+                marked += 1;
+            }
+        }
+        let epoch = self.store.epoch().map_err(serr)?;
+        self.rt.notify(epoch);
+        Ok(json!({"ok": true, "page_id": page_id, "marked": marked}))
     }
 
     pub fn collect(&mut self, body: &Value) -> Result<Value, String> {
