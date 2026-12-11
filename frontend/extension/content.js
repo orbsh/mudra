@@ -749,6 +749,207 @@
     return flashBar(`saved → ${(out && (out.display || out.path)) || "?"}`);
   }
 
+  // ---- markdown pages (`file://*.md`): the reader ---------------------------
+  // A page whose address ends in `.md` is a document mudra wrote. The browser shows it as one
+  // <pre>; rendering it here keeps the reader in the same process and the same codebase as the
+  // writer (docs/ideas/md-brief.md §5). The frontmatter at the top is where `M` finds the page
+  // this came from — the body does not repeat the link, because a second copy is a place to
+  // drift from.
+  const isMarkdownPage = () =>
+    location.protocol === "file:" && /\.md$/i.test(location.pathname);
+
+  const mdHtmlEsc = (s) =>
+    s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+  // Inline. Code spans are lifted out first: whatever they hold is text, not markup.
+  function mdInlineHtml(text) {
+    const codes = [];
+    let s = String(text).replace(/`([^`]+)`/g, (_m, code) => {
+      codes.push(`<code>${mdHtmlEsc(code)}</code>`);
+      return `\u0000${codes.length - 1}\u0000`;
+    });
+    s = mdHtmlEsc(s);
+    s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_m, alt, src) => `<img alt="${alt}" src="${src}">`);
+    s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_m, label, href) => `<a href="${href}">${label}</a>`);
+    s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    s = s.replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>");
+    s = s.replace(/~~([^~]+)~~/g, "<s>$1</s>");
+    s = s.replace(/&lt;(https?:[^&\s]+)&gt;/g, '<a href="$1">$1</a>');
+    return s.replace(/\u0000(\d+)\u0000/g, (_m, i) => codes[Number(i)]);
+  }
+
+  // Blocks. The shapes are the ones the exporter writes, so a file round-trips into what the page
+  // looked like: headings, fences, quotes, lists, GFM tables, rules, paragraphs.
+  function mdBodyHtml(text) {
+    const lines = String(text).replace(/\r\n?/g, "\n").split("\n");
+    const html = [];
+    let para = [];
+    // A list is a stack of open shapes, one per indent: an item that goes deeper opens a child
+    // list inside the item above it, and an item that comes back out closes them level by level.
+    // Flat was not enough — the exporter writes nested lists, and a reader that flattens them
+    // changes what the page said.
+    let stack = []; // [{ indent, tag, items: [{ html, kids: [list] }] }]
+    let fence = null; // { lang, body }
+    const closePara = () => {
+      if (para.length) { html.push(`<p>${mdInlineHtml(para.join(" "))}</p>`); para = []; }
+    };
+    const listHtml = (l) =>
+      `<${l.tag}>${l.items.map((it) => `<li>${it.html}${it.kids.map(listHtml).join("")}</li>`).join("")}</${l.tag}>`;
+    const closeList = () => {
+      while (stack.length) {
+        const done = stack.pop();
+        if (stack.length) {
+          const parent = stack[stack.length - 1];
+          parent.items[parent.items.length - 1].kids.push(done);
+        } else {
+          html.push(listHtml(done));
+        }
+      }
+    };
+    const closeTo = (indent) => {
+      while (stack.length && stack[stack.length - 1].indent > indent) {
+        const done = stack.pop();
+        const parent = stack[stack.length - 1];
+        parent.items[parent.items.length - 1].kids.push(done);
+      }
+    };
+    const cells = (row) =>
+      row.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (fence) {
+        if (/^```\s*$/.test(line)) {
+          const cls = fence.lang ? ` class="language-${fence.lang}"` : "";
+          html.push(`<pre><code${cls}>${mdHtmlEsc(fence.body.join("\n"))}</code></pre>`);
+          fence = null;
+        } else {
+          fence.body.push(line);
+        }
+        continue;
+      }
+      const open = line.match(/^```(\S*)\s*$/);
+      if (open) { closePara(); closeList(); fence = { lang: open[1], body: [] }; continue; }
+      if (!line.trim()) { closePara(); closeList(); continue; }
+      const head = line.match(/^(#{1,6})\s+(.*)$/);
+      if (head) {
+        closePara(); closeList();
+        const l = head[1].length;
+        html.push(`<h${l}>${mdInlineHtml(head[2])}</h${l}>`);
+        continue;
+      }
+      if (/^\s*([-*_])\1{2,}\s*$/.test(line)) { closePara(); closeList(); html.push("<hr>"); continue; }
+      const item = line.match(/^(\s*)([-*+]|\d+\.)\s+(.*)$/);
+      if (item) {
+        closePara();
+        const indent = item[1].length;
+        const tag = /\d/.test(item[2]) ? "ol" : "ul";
+        closeTo(indent);
+        const top = stack[stack.length - 1];
+        // Same level and same shape: one more item. A different shape at the same level, or a
+        // level that is not open yet, starts a list — the child of the item above when there is
+        // one, so `  - a rung` lands inside the rung it belongs to.
+        if (top && top.indent === indent && top.tag === tag) {
+          top.items.push({ html: mdInlineHtml(item[3]), kids: [] });
+        } else {
+          if (top && top.indent === indent) {
+            const done = stack.pop();
+            if (stack.length) {
+              const parent = stack[stack.length - 1];
+              parent.items[parent.items.length - 1].kids.push(done);
+            } else {
+              html.push(listHtml(done));
+            }
+          }
+          stack.push({ indent, tag, items: [{ html: mdInlineHtml(item[3]), kids: [] }] });
+        }
+        continue;
+      }
+      const quote = line.match(/^>\s?(.*)$/);
+      if (quote) {
+        closePara(); closeList();
+        const body = [quote[1]];
+        while (i + 1 < lines.length && /^>/.test(lines[i + 1])) body.push(lines[++i].replace(/^>\s?/, ""));
+        html.push(`<blockquote>${mdBodyHtml(body.join("\n"))}</blockquote>`);
+        continue;
+      }
+      if (/^\s*\|/.test(line) && i + 1 < lines.length && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1])) {
+        closePara(); closeList();
+        const th = cells(line).map((c) => `<th>${mdInlineHtml(c)}</th>`).join("");
+        i += 1;
+        const rows = [];
+        while (i + 1 < lines.length && /^\s*\|/.test(lines[i + 1])) {
+          rows.push(cells(lines[++i]).map((c) => `<td>${mdInlineHtml(c)}</td>`).join(""));
+        }
+        html.push(`<table><thead><tr>${th}</tr></thead><tbody>${rows.map((r) => `<tr>${r}</tr>`).join("")}</tbody></table>`);
+        continue;
+      }
+      para.push(line.trim());
+    }
+    if (fence) html.push(`<pre><code>${mdHtmlEsc(fence.body.join("\n"))}</code></pre>`);
+    closePara(); closeList();
+    return html.join("\n");
+  }
+
+  // The head the exporter writes: `---`, `key: value`, `---`. Only `url` is read at runtime.
+  function mdFrontmatter(text) {
+    const m = String(text).match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
+    if (!m) return { meta: {}, body: text };
+    const meta = {};
+    for (const line of m[1].split(/\r?\n/)) {
+      const kv = line.match(/^([A-Za-z_][\w-]*):\s*(.*)$/);
+      if (!kv) continue;
+      meta[kv[1].toLowerCase()] = kv[2].trim().replace(/^"(.*)"$/, "$1");
+    }
+    return { meta, body: String(text).slice(m[0].length) };
+  }
+
+  const MD_PAGE_CSS = `
+    :root { color-scheme: light dark; }
+    body { margin: 0; background: Canvas; color: CanvasText; }
+    .mudra-md { max-width: 34em; margin: 0 auto; padding: 2.5em 1.25em 7em;
+      font: 16px/1.66 system-ui, -apple-system, "Noto Sans CJK SC", sans-serif; }
+    .mudra-md h1, .mudra-md h2, .mudra-md h3, .mudra-md h4 { line-height: 1.28; margin: 1.7em 0 .55em; }
+    .mudra-md h1 { font-size: 1.62em; } .mudra-md h2 { font-size: 1.3em; } .mudra-md h3 { font-size: 1.1em; }
+    .mudra-md p { margin: 0 0 1em; }
+    .mudra-md img { max-width: 100%; height: auto; border-radius: 3px; }
+    .mudra-md pre { overflow-x: auto; padding: .8em 1em; border-radius: 6px;
+      background: color-mix(in oklab, CanvasText 8%, Canvas); }
+    .mudra-md code { font: .9em/1.45 ui-monospace, "JetBrains Mono", monospace; }
+    .mudra-md :not(pre) > code { padding: .12em .38em; border-radius: 4px;
+      background: color-mix(in oklab, CanvasText 8%, Canvas); }
+    .mudra-md blockquote { margin: 0 0 1em; padding-left: 1em; border-left: 3px solid color-mix(in oklab, CanvasText 25%, Canvas);
+      color: color-mix(in oklab, CanvasText 74%, Canvas); }
+    .mudra-md table { border-collapse: collapse; margin: 0 0 1em; }
+    .mudra-md th, .mudra-md td { padding: .35em .6em; border: 1px solid color-mix(in oklab, CanvasText 20%, Canvas); }
+    .mudra-md a { color: inherit; text-underline-offset: 2px;
+      text-decoration-color: color-mix(in oklab, CanvasText 40%, Canvas); }
+    .mudra-md hr { border: 0; border-top: 1px solid color-mix(in oklab, CanvasText 18%, Canvas); margin: 2em 0; }
+  `;
+
+  let mdSource = ""; // the page this document came from, as its frontmatter recorded it
+
+  function renderMarkdownPage() {
+    const raw = (document.body && (document.body.innerText || document.body.textContent)) || "";
+    if (!raw.trim()) return;
+    const { meta, body } = mdFrontmatter(raw);
+    mdSource = meta.url || "";
+    if (meta.title) document.title = meta.title;
+    const style = document.createElement("style");
+    style.textContent = MD_PAGE_CSS;
+    document.head.append(style);
+    // The first line the exporter writes is the headline it took from the page; the markdown
+    // already carries it, so nothing is added on top.
+    document.body.innerHTML = `<article class="mudra-md">${mdBodyHtml(body)}</article>`;
+    document.documentElement.dataset.mudraMd = "1";
+  }
+
+  // `M` on a rendered document goes back to where it came from. Only a document that names a
+  // source answers; anything else says so instead of guessing at a url.
+  async function openMarkdownSource() {
+    if (!mdSource) return flashBar("this document names no source");
+    return openCurrent(mdSource);
+  }
+
   // ---- key sequences ---------------------------------------------------------
   // A key that starts a sequence does nothing on its own: it opens a menu above
   // the status bar and waits seqTimeout ms for the second key. The menu is the
@@ -814,6 +1015,9 @@
     // `m` is free (no other single key uses it); the command name is exportMd
     // because `mudra export` is already the history interchange.
     exportMd: { defaultKey: "m", group: "page", desc: "export this page as markdown", run: () => exportMarkdown() },
+    // `M` is the way back: a rendered markdown page carries its source url in the frontmatter,
+    // and this key opens it. On any other page there is no source to name, and it says so.
+    openSource: { defaultKey: "M", group: "page", desc: "open the page this markdown came from", run: () => openMarkdownSource() },
     // the tab cluster: x/c walk the ring `P` lists, z closes. Close used to be
     // `x`; it moved off the walk because the walk is the thing done repeatedly,
     // and the destructor is the one that should cost a deliberate reach.
@@ -1769,6 +1973,9 @@
 
   // ---- status bar ----
   const boot = async () => {
+    // A markdown document is drawn before anything else asks mudrad who it is: the page is a file
+    // the browser shows as one <pre>, and the rest of the boot (status bar, ctx) is about pages.
+    if (isMarkdownPage()) renderMarkdownPage();
     await MudraBar.mount();
     await refreshBar();
     if (role !== "console") await syncStatus(); // the console page belongs to no ctx; skip the reverse lookup

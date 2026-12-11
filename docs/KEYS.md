@@ -90,6 +90,7 @@ Tab 走选中、Enter 取高亮的那条 URL，
 | `f` | refresh | 重载 |
 | `t` | tag | 打 tag（弹 tag 输入） |
 | `m` | exportMd | 把当前页导出成 markdown（目录、区域、图片规则见 `docs/EXPORT.md`） |
+| `M` | openSource | 在渲染出的 md 文档里，回到 frontmatter 记的那个来源页；别的页面上没有来源可说，它会如实回一句 |
 | `P` | pages | 切页（mudrad） |
 | `b` | fillPassword | 从 Bitwarden 填密码（见下） |
 | `y` `y` | — | 复制当前页地址到剪贴板 |
