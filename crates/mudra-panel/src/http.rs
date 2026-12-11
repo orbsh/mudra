@@ -303,3 +303,44 @@ pub struct AdRules {
 pub async fn adblock_list() -> Result<AdRules, String> {
     call_json("/adblock_list", serde_json::json!({})).await
 }
+
+/// One row of the export table: a template (`tpl:name`) or a host's binding
+/// (`site:host`). Fields come back as the daemon stores them, empty meaning
+/// "not set here".
+#[derive(serde::Deserialize, Clone, Debug)]
+pub struct ExportRuleRow {
+    #[serde(default)]
+    pub key: String,
+    #[serde(default)]
+    pub template: String,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub drop: String,
+    #[serde(default, rename = "minWidth")]
+    pub min_width: u32,
+    #[serde(default)]
+    pub images: String,
+    #[serde(default)]
+    pub links: String,
+    #[serde(default)]
+    pub meta: String,
+    #[serde(default)]
+    pub h1: bool,
+    #[serde(default)]
+    pub filename: String,
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub updated_at: u64,
+}
+
+#[derive(serde::Deserialize, Clone, Debug)]
+pub struct ExportRules {
+    #[serde(default)]
+    pub rules: Vec<ExportRuleRow>,
+}
+
+pub async fn export_rules() -> Result<ExportRules, String> {
+    call_json("/export_rule_ls", serde_json::json!({})).await
+}
