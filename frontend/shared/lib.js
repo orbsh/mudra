@@ -8,26 +8,28 @@ const MudraConfig = {
     hintFontSize: 14,                // px — the label sits on page text, so it is read at a glance in a busy corner
     statusHeight: 16,                // px, one character tall
     statusFont: "12px monospace",
-    statusFg: "#666666",             // dark gray by default; "auto" = black or white, whichever contrasts with the bg
-    statusBg: "rgba(0,0,0,.55)",     // normal mode: translucent, frosted by statusBlur
+    statusFg: "oklch(0.51 0 0)",     // dark gray by default; "auto" = black or white, whichever contrasts with the bg
+    statusBg: "oklch(0 0 0 / 0.55)", // normal mode: translucent, frosted by statusBlur
     insertFg: "auto",
-    insertBg: "rgba(232,232,232,.62)",
+    insertBg: "oklch(0.931 0 0 / 0.62)",
     hintFg: "auto",                  // "auto" = white on a dark tint, black on a bright one
-    hintBg: "#282828",               // gruvbox dark gray — a dark tint over blurred page text is what reads as glass; a bright hue just looks solid
+    hintBg: "oklch(0.277 0 0)",      // gruvbox dark gray — a dark tint over blurred page text is what reads as glass; a bright hue just looks solid
     hintOpacity: 0.42,               // hint label alpha: the page reads through the frost; a white label still clears 3:1 on a light page (radius is `statusBlur`)
     statusBlur: 12,                  // px of frosted glass; 0 = translucency only
     statusOpacity: 0.1,              // the strip's own alpha (the tint still comes from statusBg)
-    cmdBg: "#fbf1c7",                // command panel hue: same gruvbox light yellow
+    cmdBg: "oklch(0.956 0.055 96.2)", // command panel hue: same gruvbox light yellow
     cmdOpacity: 0.62,                // command panel alpha; lower = more frost, higher = more colour
-    cmdFg: "#3c3836",                // command panel text: gruvbox dark gray
+    cmdFg: "oklch(0.344 0.007 48.5)", // command panel text: gruvbox dark gray
     cmdScrollbar: 2,                 // command list scrollbar width px (thumb only, no track)
     progressHeight: 2,               // page-load bar thickness px; 0 hides it
-    progressColors: "#fabd2f #b8bb26", // solid fill; colour walks first -> last by progress
+    // Stops, first -> last: the fill is one flat colour at a time and this is how it is
+    // picked. Commas separate because a colour contains spaces.
+    progressColors: "oklch(0.832 0.159 83), oklch(0.765 0.158 110.8)",
     keybindings: null,               // {key: command}; null = use COMMANDS defaultKey
     seqTimeout: 1200,                // ms a key waits for its sequence partner (y → yy / yt)
     scrollStepLines: 1,              // lines per scroll key (h/j/k/l)
     pageOverlapPercent: 20,          // share of the viewport kept as the transition area when paging (20% = 80% step)
-    pageBreakColor: "#d79921",       // the paging marker's hue: gruvbox amber — a pale paper tint vanishes on warm pages
+    pageBreakColor: "oklch(0.725 0.143 77.7)", // paging marker hue: gruvbox amber — a pale paper tint vanishes on warm pages
     // What `:open <text>` / `:new <text>` does when the text is not an address.
     // `{q}` is the URL-encoded query; the rule for "is this an address" is not
     // configurable on purpose (it is Chrome's). config.kdl's
@@ -90,17 +92,17 @@ const MudraConfig = {
   // Black or white, whichever has the higher WCAG contrast against `bg`.
   readableFg(bg) {
     const rgb = this.parseColor(bg);
-    if (!rgb) return "#ffffff";
+    if (!rgb) return "oklch(1 0 0)";
     const lin = rgb.map((v) => {
       const s = v / 255;
       return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
     });
     const L = 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
-    return 1.05 / (L + 0.05) >= (L + 0.05) / 0.05 ? "#ffffff" : "#000000";
+    return 1.05 / (L + 0.05) >= (L + 0.05) / 0.05 ? "oklch(1 0 0)" : "oklch(0 0 0)";
   },
 
   // "auto" (or unset) derives the foreground from the background; anything else
-  // is a literal colour the user pinned (`fg "#ffffff"` locks white).
+  // is a literal colour the user pinned (`fg "oklch(1 0 0)"` locks white).
   fgFor(bg, fg) {
     return !fg || fg === "auto" ? this.readableFg(bg) : fg;
   },
@@ -276,7 +278,7 @@ const MudraBar = {
     const [fg, bg] = {
       normal: [cfg.statusFg, cfg.statusBg],
       insert: [cfg.insertFg, cfg.insertBg],
-      hint:   [cfg.statusFg, "rgba(32,64,128,.62)"],
+      hint:   [cfg.statusFg, "oklch(0.385 0.115 262.4 / 0.62)"],
     }[mode] || [cfg.statusFg, cfg.statusBg];
     return { fg: MudraConfig.fgFor(bg, fg), bg };
   },
@@ -346,7 +348,7 @@ const MudraBar = {
       "z-index:2147483647", `max-height:${maxVh}vh`,
       `background:${tint}`, `color:${fg}`, ...this._frost(),
       "border-radius:6px", "overflow:hidden", "box-sizing:border-box",
-      "box-shadow:0 6px 24px rgba(0,0,0,.18)",
+      "box-shadow:0 6px 24px oklch(0 0 0 / 0.18)",
       `font:${cfg.statusFont}`, "padding:3px 0",
       "min-width:150px", "max-width:46vw",
       "display:flex", "flex-direction:column",
@@ -453,7 +455,7 @@ const MudraBar = {
       "display:flex", "flex-direction:column",
       `background:${cmdTint}`, `color:${cmdFg}`, ...this._frost(),
       "border-radius:6px", "overflow:hidden", "box-sizing:border-box",
-      "box-shadow:0 6px 24px rgba(0,0,0,.18)",
+      "box-shadow:0 6px 24px oklch(0 0 0 / 0.18)",
     ].join(";");
 
     // The input row keeps the bar's height so the type size does not change
@@ -522,13 +524,13 @@ const MudraBar = {
         if (descW) {
           const desc = document.createElement("span");
           desc.textContent = it.desc || "";
-          desc.style.color = "#9a9a9a";
+          desc.style.color = "oklch(0.686 0 0)";
           row.appendChild(desc);
         }
         row.style.cssText = [
           `font:${cfg.statusFont}`, `height:${rowH}px`, "line-height:" + rowH + "px",
           "padding:0 6px", "white-space:pre", "box-sizing:border-box",
-          "background:" + (i === sel ? "rgba(0,0,0,.18)" : "transparent"),
+          "background:" + (i === sel ? "oklch(0 0 0 / 0.18)" : "transparent"),
           "color:" + cmdFg,
         ].join(";");
         list.appendChild(row);
@@ -617,28 +619,44 @@ const MudraBar = {
 const MudraProgress = {
   el: null,
   _done: false,
-  _stops: ["#fabd2f", "#b8bb26"],
+  _stops: ["oklch(0.832 0.159 83)", "oklch(0.765 0.158 110.8)"],
 
   // first stop = 0%, last = 100%; a legacy multi-colour list still works —
-  // the stops in between just bend the ramp
+  // the stops in between just bend the ramp. A colour can contain spaces
+  // (`oklch(0.83 0.16 83)`), so the split respects parentheses; commas separate
+  // when they are written, and the older space-separated list still reads.
   stops(colors) {
-    const cs = String(colors || "").trim().split(/\s+/).filter(Boolean);
+    const text = String(colors || "").trim();
+    if (!text) return this._stops.slice();
+    const parts = [];
+    let depth = 0;
+    let cur = "";
+    for (const ch of text) {
+      if (ch === "(") depth += 1;
+      else if (ch === ")") depth = Math.max(0, depth - 1);
+      if (depth === 0 && (ch === "," || /\s/.test(ch))) {
+        if (cur) parts.push(cur);
+        cur = "";
+        continue;
+      }
+      cur += ch;
+    }
+    if (cur) parts.push(cur);
+    const cs = parts;
     if (!cs.length) return this._stops.slice();
     if (cs.length === 1) cs.push(cs[0]);
     return cs;
   },
 
+  // Any colour the browser reads, through the one parser that knows them all —
+  // a second hex-only reader here is how the ramp went flat when the stops
+  // became oklch (a stop it could not read passed through, so nothing mixed).
   rgb(c) {
-    const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(c).trim());
-    if (!m) return null;
-    let h = m[1];
-    if (h.length === 3) h = h.replace(/./g, (x) => x + x);
-    const n = parseInt(h, 16);
-    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    return MudraConfig.parseColor(c);
   },
 
-  // the colour at fraction `t` of the way along the stop list (non-hex
-  // colours cannot be mixed, so they pass through verbatim)
+  // the colour at fraction `t` of the way along the stop list (a stop the browser
+  // cannot read passes through verbatim instead of being mixed)
   colorAt(t) {
     const cs = this._stops;
     const x = Math.max(0, Math.min(1, t)) * (cs.length - 1);

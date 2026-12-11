@@ -1247,7 +1247,7 @@
     // than the paper it sits on and the reader tunes it per site.
     // Alpha stays ours — the two levels are what make the line read as an edge
     // while the fill stays see-through.
-    const [r, g, b] = MudraConfig.parseColor(config?.pageBreakColor || "#d79921") || [128, 128, 128];
+    const [r, g, b] = MudraConfig.parseColor(config?.pageBreakColor || "oklch(0.725 0.143 77.7)") || [128, 128, 128];
     const hue = `${r},${g},${b}`;
     const fade = dir > 0 ? "to bottom" : "to top";
     const grad = `linear-gradient(${fade}, rgba(${hue},.85) 0 1px, rgba(${hue},.3) 1px, rgba(${hue},0) 100%)`;
@@ -1494,7 +1494,7 @@
         ...MudraConfig.frost(c.statusBlur),
         // the ring is the chip's edge, the inset line is its thickness: at this
         // alpha the tint alone does not say where the label ends
-        `box-shadow:0 0 0 1px ${MudraConfig.withAlpha(c.hintBg, 0.45)}, inset 0 0 0 1px rgba(255,255,255,0.18)`,
+        `box-shadow:0 0 0 1px ${MudraConfig.withAlpha(c.hintBg, 0.45)}, inset 0 0 0 1px oklch(1 0 0 / 0.18)`,
         "padding:0 2px", "border-radius:3px", "white-space:pre",
       ].join(";");
       overlay.appendChild(d);

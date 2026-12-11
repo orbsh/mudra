@@ -22,44 +22,44 @@ browser {
 }
 
 bar {
-    font "12px monospace"      // status bar font
-    height 16                  // status bar height px
-    fg "#666666"               // dark gray by default; "auto" = black or white, picked from bg's luminance
-    bg "rgba(0,0,0,.55)"       // normal mode: translucent, frosted by blur
+    font "12px monospace"     // status bar font
+    height 16                 // status bar height px
+    fg "oklch(0.51 0 0)"      // dark gray by default; "auto" = black or white, picked from bg's luminance
+    bg "oklch(0 0 0 / 0.55)"  // normal mode: translucent, frosted by blur
     insertFg "auto"
-    insertBg "rgba(232,232,232,.62)"
-    hintFg "auto"              // hint labels: "auto" = black/white by hintBg
-    hintBg "#282828"           // gruvbox dark gray — dark tint + blur is what reads as glass; its alpha is `hint { opacity }`
-    blur 12                    // frosted-glass radius px (bar, command panel and hint labels); 0 = off
-    opacity 0.1                // the strip's own alpha; the tint comes from bg
+    insertBg "oklch(0.931 0 0 / 0.62)"
+    hintFg "auto"             // hint labels: "auto" = black/white by hintBg
+    hintBg "oklch(0.277 0 0)" // gruvbox dark gray — dark tint + blur is what reads as glass; its alpha is `hint { opacity }`
+    blur 12                   // frosted-glass radius px (bar, command panel and hint labels); 0 = off
+    opacity 0.1               // the strip's own alpha; the tint comes from bg
 }
 
 hint {
     chars "asdfghjkl;qwertyuiopzxcv" // character pool; assignment follows this order
-    fontSize 14                // hint label font size px — read at a glance over page text
-    opacity 0.42               // hint label alpha: the page shows through the frost (0.3 glassier, 0.55 more body)
+    fontSize 14                      // hint label font size px — read at a glance over page text
+    opacity 0.42                     // hint label alpha: the page shows through the frost (0.3 glassier, 0.55 more body)
 }
 
 command {
-    bg "#fbf1c7"               // command panel hue: gruvbox light yellow
-    fg "#3c3836"               // command panel text: gruvbox dark gray
-    opacity 0.62               // panel alpha; lower = more frost, higher = more colour
-    scrollbar 2                // candidate list scrollbar width px (thumb only, no track)
+    bg "oklch(0.956 0.055 96.2)" // command panel hue: gruvbox light yellow
+    fg "oklch(0.344 0.007 48.5)" // command panel text: gruvbox dark gray
+    opacity 0.62                 // panel alpha; lower = more frost, higher = more colour
+    scrollbar 2                  // candidate list scrollbar width px (thumb only, no track)
 }
 
 progress {
     height 2                   // page-load bar thickness px; 0 = no bar
-    colors "#fabd2f #b8bb26"   // one flat colour at a time: walks yellow -> green with progress
+    colors "oklch(0.832 0.159 83), oklch(0.765 0.158 110.8)" // stops, comma separated: one flat colour at a time, walks yellow -> green
 }
 
 sequence {
-    timeout 1200               // ms a sequence opener waits for its second key (y → yy / yt)
+    timeout 1200 // ms a sequence opener waits for its second key (y → yy / yt)
 }
 
 scroll {
-    stepLines 1                 // lines per scroll key (h/j/k/l)
-    overlapPercent 20           // share of the viewport kept when paging a whole page (SPC/pageUp): 20% = 80% step; half-page is 50% by construction
-    markColor "#d79921"         // the page-break marker's hue (amber: a pale tint disappears on warm pages); alpha is fixed
+    stepLines 1                         // lines per scroll key (h/j/k/l)
+    overlapPercent 20                   // share of the viewport kept when paging a whole page (SPC/pageUp): 20% = 80% step; half-page is 50% by construction
+    markColor "oklch(0.725 0.143 77.7)" // the page-break marker's hue (amber: a pale tint disappears on warm pages); alpha is fixed
 }
 
 // Chrome's own surfaces (chrome://, chrome-extension://, devtools://, about:)

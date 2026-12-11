@@ -133,9 +133,9 @@ fn rank_fuse<K, S>(
     axis_class: &'static str,
     // `tint`: the colour of the mark and of the run it lights — ONE colour for both, and a SEMANTIC
     // one rather than the UI's accent: importance is amber the way a mark is amber, urgency red the
-    // way a warning is red. Any CSS colour is taken (`var(--on)`, `#cc241d`, `oklch(...)`), because a
-    // new semantics may bring its own. Declared at the call site, not in the stylesheet: the
-    // stylesheet knows how the mark is drawn, the page knows what the number means.
+    // way a warning is red. Any CSS colour is taken (`var(--on)`, an oklch literal, a named
+    // colour), because a new semantics may bring its own. Declared at the call site, not in the
+    // stylesheet: the stylesheet knows how the mark is drawn, the page knows what the number means.
     tint: &'static str,
     horizontal: bool,
     // `quick`: the head chip becomes the toggle — one click puts the value away and keeps it, the
@@ -1142,7 +1142,7 @@ pub fn App() -> impl IntoView {
                     let sort_btns = [
                         (SortKey::Recent, "time", "var(--sel)", sort_svg("time")),
                         (SortKey::Importance, "importance", "var(--on)", sort_svg("importance")),
-                        (SortKey::Urgency, "urgency", "#cc241d", sort_svg("urgency")),
+                        (SortKey::Urgency, "urgency", "oklch(0.546 0.203 28.7)", sort_svg("urgency")),
                     ]
                         .into_iter()
                         .map(|(key, label, tint, glyph)| {
@@ -1169,7 +1169,7 @@ pub fn App() -> impl IntoView {
                         .collect::<Vec<_>>();
                     let thr_btns = [
                         ("imp", "importance", 0usize, "var(--on)"),
-                        ("urg", "urgency", 1usize, "#cc241d"),
+                        ("urg", "urgency", 1usize, "oklch(0.546 0.203 28.7)"),
                     ]
                         .into_iter()
                         .map(|(kind, label, k, tint)| {
@@ -2079,7 +2079,7 @@ fn page_node(nd: Node, cx: RowCtx, depth: usize) -> AnyView {
         // colour says what the number is ABOUT, so it belongs to the call site, not to the stylesheet
         for (axis, class, label, cur, tint) in [
             ("importance", "imp", "importance", p.importance, "var(--on)"),
-            ("urgency", "urg", "urgency", p.urgency, "#cc241d"),
+            ("urgency", "urg", "urgency", p.urgency, "oklch(0.546 0.203 28.7)"),
         ] {
             let set = Arc::clone(&set);
             out.push(rank_fuse(

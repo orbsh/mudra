@@ -940,11 +940,14 @@ scroll { stepLines 4 }
         assert_eq!(cfg["statusHeight"], json!(16));
         assert_eq!(cfg["hintChars"], json!("asdfghjkl;qwertyuiopzxcv"));
         assert_eq!(cfg["scrollStepLines"], json!(1));
-        assert_eq!(cfg["cmdBg"], json!("#fbf1c7"));
-        assert_eq!(cfg["cmdFg"], json!("#3c3836"));
+        assert_eq!(cfg["cmdBg"], json!("oklch(0.956 0.055 96.2)"));
+        assert_eq!(cfg["cmdFg"], json!("oklch(0.344 0.007 48.5)"));
         assert_eq!(cfg["cmdScrollbar"], json!(2));
         assert_eq!(cfg["progressHeight"], json!(2));
-        assert_eq!(cfg["progressColors"], json!("#fabd2f #b8bb26"));
+        assert_eq!(
+            cfg["progressColors"],
+            json!("oklch(0.832 0.159 83), oklch(0.765 0.158 110.8)")
+        );
         assert_eq!(cfg["hintOpacity"], json!(0.42));
         assert_eq!(cfg["hintFontSize"], json!(14));
         assert_eq!(cfg["seqTimeout"], json!(1200));

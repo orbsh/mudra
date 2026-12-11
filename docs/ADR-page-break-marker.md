@@ -44,7 +44,7 @@ things directly.
 - **It fades and is removed**: 700 ms at full strength, 420 ms fade, then the
   element is gone. A marker that stays becomes furniture; the reader starts
   reading around it.
-- **Hue is a setting, alpha is not.** `scroll { markColor "#d79921" }` (flat key
+- **Hue is a setting, alpha is not.** `scroll { markColor "oklch(0.725 0.143 77.7)" }` (flat key
   `pageBreakColor`, also `:set pageBreakColor`) picks the colour; the two alphas
   (0.85 / 0.30) and the line height are fixed. Colour is a judgement about the
   page behind the marker (a warm paper page swallows a pale tint, hence amber by
