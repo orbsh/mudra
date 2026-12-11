@@ -122,9 +122,30 @@ impl WmSnapshot {
         let by_title = (!title.is_empty())
             .then(|| mine.iter().copied().find(|w| w.title == title))
             .flatten();
-        by_url
-            .or(by_title)
-            .or_else(|| (mine.len() == 1).then(|| mine[0]))
+        if let Some(w) = by_url.or(by_title) {
+            return Some(w);
+        }
+        if let Some(w) = (mine.len() == 1).then(|| mine[0]) {
+            return Some(w);
+        }
+        // The process we spawned is not always the one that owns the window:
+        // chromium re-execs, and the pid recorded for an instance can hold no
+        // windows at all while the page is plainly on screen. The app id still
+        // carries the origin, so fall back to it — but only when exactly one
+        // window anywhere carries it: with two, the answer would be list order,
+        // and a raise in the wrong place is worse than no raise.
+        if want.is_empty() {
+            return None;
+        }
+        let hits: Vec<&WmWindow> = self
+            .windows
+            .iter()
+            .filter(|w| slug(&w.app_id).contains(&want))
+            .collect();
+        match hits.as_slice() {
+            [only] => Some(*only),
+            _ => None,
+        }
     }
 }
 
@@ -446,6 +467,59 @@ mod tests {
         assert_eq!(snap.page_window(99, "Nope", "").unwrap().id, 9);
         // a window without tile_size has no width rather than width 0
         assert_eq!(snap.window(9).unwrap().width, None);
+    }
+
+    #[test]
+    fn a_page_is_found_even_when_its_pid_is_not_the_instance_pid() {
+        // chromium re-execs: the pid an instance records can own no windows while
+        // the page is on screen. The app id is URL-derived, so it still answers —
+        // but only when one window carries it (two would be list order).
+        let snap = WmSnapshot {
+            windows: vec![
+                WmWindow {
+                    id: 5,
+                    pid: 1000,
+                    title: "Example Domain".into(),
+                    app_id: "chrome-example.com__focus-g-Default".into(),
+                    workspace: None,
+                    focused: false,
+                    width: None,
+                },
+                WmWindow {
+                    id: 6,
+                    pid: 2000,
+                    title: "console".into(),
+                    app_id: "chrome-127.0.0.1__-Default".into(),
+                    workspace: None,
+                    focused: true,
+                    width: None,
+                },
+            ],
+            workspaces: Vec::new(),
+            output_width: 1920.0,
+        };
+        assert_eq!(
+            snap.page_window(999, "", "https://example.com/focus-g")
+                .map(|w| w.id),
+            Some(5),
+            "the instance pid knows nothing, the url does"
+        );
+        // a second copy of the same page makes the fallback refuse to guess
+        let mut two = snap.clone();
+        two.windows.push(WmWindow {
+            id: 7,
+            pid: 3000,
+            title: "Example Domain".into(),
+            app_id: "chrome-example.com__focus-g-Default".into(),
+            workspace: None,
+            focused: false,
+            width: None,
+        });
+        assert_eq!(
+            two.page_window(999, "", "https://example.com/focus-g")
+                .map(|w| w.id),
+            None
+        );
     }
 
     #[test]

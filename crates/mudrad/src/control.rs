@@ -71,6 +71,31 @@ pub struct Controller<'a, R: Runtime> {
     pub excluded: Vec<String>,
 }
 
+/// Keep asking the compositor to raise the page's window until it is focused.
+///
+/// Twice was not enough: a window can be listed by the compositor before it is
+/// ready to be focused, and a raise issued in that gap is simply dropped. So the
+/// question is repeated — "is it focused yet?" — rather than trusting one answer,
+/// for up to ten seconds. The window may also be a tab the browser turns into a
+/// window a moment later, and the pid an instance records is not always the one
+/// that ends up owning it (chromium re-execs), which is why `page_window` falls
+/// back to the URL-derived app id.
+fn legit_raise(pid: u32, title: &str, url: &str) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut wm = crate::wm::detect();
+    while std::time::Instant::now() < deadline {
+        if let Ok(snap) = wm.snapshot()
+            && let Some(w) = snap.page_window(pid, title, url)
+        {
+            if w.focused {
+                return;
+            }
+            let _ = wm.focus(w.id);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+}
+
 impl<'a, R: Runtime> Controller<'a, R> {
     pub fn handle(&mut self, path: &str, body: &Value) -> Result<Value, String> {
         match path {
@@ -310,27 +335,24 @@ impl<'a, R: Runtime> Controller<'a, R> {
     /// straight away is a second too early: wait until the new window is on
     /// screen (bounded), then hand the focus back. A join opens a tab in a
     /// window that is already there — one short beat is enough.
-    fn restore_focus(&mut self, back: Option<crate::wm::WmId>, new_pid: Option<u32>) {
-        let Some(id) = back else { return };
-        match new_pid {
-            Some(pid) => {
-                for _ in 0..30 {
-                    let shown = self
-                        .rt
-                        .wm()
-                        .snapshot()
-                        .map(|s| s.windows.iter().any(|w| w.pid == pid))
-                        .unwrap_or(true); // no compositor to wait for
-                    if shown {
-                        break;
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(50));
-                }
-            }
-            None => std::thread::sleep(std::time::Duration::from_millis(150)),
-        }
-        let _ = self.rt.wm().focus(id); // best effort: a plain tiler says no
+    /// An open is the reader's own action, and the window cannot be trusted to
+    /// arrive focused: page windows are configured `open-focused false` so that a
+    /// link from another application never steals the reader's attention, and that
+    /// same rule means the compositor will not raise the window the reader DID ask
+    /// for. Someone has to say which window they meant.
+    ///
+    /// Not under the verb, though: a cold chromium takes seconds to map its
+    /// window, and the console cannot block on that. The raise goes to a thread
+    /// that keeps asking until the window is there and focused (or gives up
+    /// after eight seconds — an honest miss beats a stuck verb).
+    fn focus_after_open(&mut self, pid: u32, title: &str, url: &str) {
+        let title = title.to_string();
+        let url = url.to_string();
+        std::thread::spawn(move || {
+            legit_raise(pid, &title, &url);
+        });
     }
+
 
     /// Collect a link the reader opened somewhere else: a page row, NO window.
     /// The row is the whole answer — it sorts, tags, ranks and reopens like any
@@ -525,25 +547,10 @@ impl<'a, R: Runtime> Controller<'a, R> {
                 }
             }
         };
-        // A window mudra opens for someone else must not take the focus the reader
-        // left where it was: the compositor raises a new window by default, and an
-        // article arriving from another app is not a request to leave what you
-        // were reading. Remember the focused window, open, put the focus back.
-        // `/reopen` — the console's click on a closed row — says `foreground`,
-        // because there the reader DID ask for that page.
-        let foreground = body
-            .get("foreground")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let back = if foreground {
-            None
-        } else {
-            self.rt
-                .wm()
-                .snapshot()
-                .ok()
-                .and_then(|s| s.focused_window().map(|w| w.id))
-        };
+        // Every open that reaches here is the reader's own: a click on a row, a
+        // hint inside a page, `mudra open`. A link arriving from another
+        // application is a `/collect` — a row with no window — so nothing has to
+        // decide whether an open "should" take the focus.
         let inst = self.store.instance_for_context(&ctx).map_err(serr)?;
         // who asked: the only place the parent link can come from — a window
         // mudrad spawns has no CDP openerId. The extension sends its own url
@@ -629,7 +636,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
                 .history_bump(&url, &title, crate::watch::now_ms())
                 .map_err(serr)?;
             self.hand_off_parent(parent, port, &url);
-            self.restore_focus(back, None);
+            self.focus_after_open(i.pid, &title, &url);
             return Ok(json!({"mode": "joined", "port": port, "ctx": ctx}));
         }
         // The store is a record; the machine is the truth. A browser that
@@ -663,7 +670,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
                 .history_bump(&url, &title, crate::watch::now_ms())
                 .map_err(serr)?;
             self.hand_off_parent(parent, port, &url);
-            self.restore_focus(back, None);
+            self.focus_after_open(pid, &title, &url);
             return Ok(json!({ "mode": "adopted", "port": port, "pid": pid, "ctx": ctx }));
         }
         // new instance: the proxy comes from config.kdl (per-context rows no
@@ -699,7 +706,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
             .history_bump(&url, "", crate::watch::now_ms())
             .map_err(serr)?;
         self.hand_off_parent(parent, port, &url);
-        self.restore_focus(back, Some(pid));
+        self.focus_after_open(pid, "", &url);
         Ok(json!({"mode": "new", "port": port, "pid": pid, "ctx": ctx}))
     }
 
@@ -1864,7 +1871,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
         self.rt.notify(epoch);
         let url = page.url.clone();
         let parent = page.parent_id;
-        let answer = self.open(&json!({ "url": url.clone(), "ctx": ctx, "foreground": true }))?;
+        let answer = self.open(&json!({ "url": url.clone(), "ctx": ctx }))?;
         let port = answer.get("port").and_then(Value::as_u64).unwrap_or(0) as u16;
         if port > 0 {
             // The click names the row. Handing it to the watcher means the
