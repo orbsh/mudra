@@ -158,8 +158,9 @@ where
     // so what comes back is always the value that was just dropped.
     let (stash, set_stash) = signal(Option::<u8>::None);
     // What the mark reads: the value in place, or — while the pointer is on a candidate — the value
-    // that candidate would commit. The chip is the placeholder the ladder replaces, so it has to
-    // say the number the hand is about to give, not the one it is about to leave.
+    // that candidate would commit. Both are self-consistent; this one wins because a person scores
+    // the thing itself rather than an adjustment to a previous score, and most score once — on that
+    // first pass "the previous score" would put a zero in the only spot a number can have.
     let shown = move || hover.get().map_or(cur(), |h| (h as u8) + 1);
     let has = move || shown() > 0;
     // the mark with the value in it; built twice (the hold and the card's head) from one closure,
