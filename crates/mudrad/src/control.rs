@@ -194,6 +194,9 @@ impl<'a, R: Runtime> Controller<'a, R> {
             "/export_rules" => self.export_rules(body),
             "/export_md" => self.export_md(body),
             "/exported" => self.exported(body),
+            "/setting_set" => self.setting_set(body),
+            "/setting_unset" => self.setting_unset(body),
+            "/setting_ls" => self.setting_ls(),
             "/export_rule_set" => self.export_rule_set(body),
             "/export_rule_ls" => self.export_rule_ls(),
             "/export_rule_del" => self.export_rule_del(body),
@@ -903,6 +906,84 @@ impl<'a, R: Runtime> Controller<'a, R> {
         Ok(json!({"ok": true, "rules": rows}))
     }
 
+    /// POST /setting_set {key, value} — override one extension-facing config key.
+    /// The key decides the type (`config::kind_of`), so the console's text field is
+    /// the whole input surface: a number, a colour, a selector and a switch are all
+    /// "text that the key knows how to read".
+    pub fn setting_set(&mut self, body: &Value) -> Result<Value, String> {
+        let key = body.get("key").and_then(Value::as_str).unwrap_or("").trim();
+        let value = body.get("value");
+        if key.is_empty() {
+            return Err("setting: key required".into());
+        }
+        let Some(kind) = crate::config::kind_of(key) else {
+            return Err(format!("setting: {key} is not a key the extension reads"));
+        };
+        // A JSON null, or a JSON value that is not the kind, is refused here rather
+        // than stored: a row that cannot be read back is worse than no row.
+        let text = match value {
+            Some(Value::String(s)) => s.trim().to_string(),
+            Some(Value::Number(n)) => n.to_string(),
+            Some(Value::Bool(b)) => b.to_string(),
+            _ => return Err(format!("setting: {key} needs a value")),
+        };
+        if crate::config::parse_value(kind, &text).is_none() {
+            return Err(format!("setting: {key} is {kind:?}, not {text:?}"));
+        }
+        let now = crate::watch::now_ms();
+        let (id, created) = self.store.setting_put(key, &text, now).map_err(serr)?;
+        Ok(json!({ "ok": true, "key": key, "id": id, "created": created }))
+    }
+
+    pub fn setting_unset(&mut self, body: &Value) -> Result<Value, String> {
+        let key = body.get("key").and_then(Value::as_str).unwrap_or("").trim();
+        if key.is_empty() {
+            return Err("setting: key required".into());
+        }
+        let gone = self.store.setting_delete(key).map_err(serr)?;
+        Ok(json!({ "ok": true, "key": key, "cleared": gone }))
+    }
+
+    /// POST /setting_ls {} — every key the extension reads, with its type, the
+    /// value in force, and whether a person overrode it. One answer for the whole
+    /// page: the console edits keys, it does not come to ask twice.
+    pub fn setting_ls(&mut self) -> Result<Value, String> {
+        let cfg = self.config_now()?;
+        let overridden: std::collections::BTreeMap<String, String> = self
+            .store
+            .settings_all()
+            .map_err(serr)?
+            .into_iter()
+            .map(|(_, r)| (r.key, r.value))
+            .collect();
+        let rows: Vec<Value> = crate::config::known_keys()
+            .into_iter()
+            .map(|key| {
+                let kind = crate::config::kind_of(key).unwrap_or(crate::config::Kind::Text);
+                let stored = overridden.get(key).cloned().unwrap_or_default();
+                let in_force = match cfg.get(key) {
+                    Some(v) if v.is_string() => {
+                        json!(v.as_str().unwrap_or_default())
+                    }
+                    Some(v) => json!(v.to_string()),
+                    None => Value::Null,
+                };
+                json!({
+                    "key": key,
+                    "kind": match kind {
+                        crate::config::Kind::Int => "int",
+                        crate::config::Kind::Float => "float",
+                        crate::config::Kind::Bool => "bool",
+                        crate::config::Kind::Text => "text",
+                    },
+                    "value": in_force,
+                    "override": if stored.is_empty() { Value::Null } else { json!(stored) },
+                })
+            })
+            .collect();
+        Ok(json!({ "ok": true, "settings": rows }))
+    }
+
     pub fn export_rule_del(&mut self, body: &Value) -> Result<Value, String> {
         let key = body.get("key").and_then(Value::as_str).unwrap_or("").trim();
         if key.is_empty() {
@@ -912,9 +993,6 @@ impl<'a, R: Runtime> Controller<'a, R> {
         Ok(json!({"ok": true, "key": key, "deleted": gone}))
     }
 
-    /// POST /export_md {url, title, markdown} — write one page under the
-    /// configured directory. `display` is the path with `$HOME` shortened for
-    /// the status bar; `path` is absolute.
     /// POST /exported {url} — does this page have a markdown copy on disk, and
     /// where. Asked before offering the copy: an export is a file, and a file can
     /// be deleted from outside mudra, so the answer is the disk's, not a flag's.
@@ -945,6 +1023,9 @@ impl<'a, R: Runtime> Controller<'a, R> {
         })
     }
 
+    /// POST /export_md {url, title, markdown, meta} — write one page under the
+    /// configured directory, named after the page's row. `display` is the path
+    /// with `$HOME` shortened for the status bar; `path` is absolute.
     pub fn export_md(&mut self, body: &Value) -> Result<Value, String> {
         let url = body.get("url").and_then(Value::as_str).unwrap_or_default();
         let title = body
@@ -1003,6 +1084,23 @@ impl<'a, R: Runtime> Controller<'a, R> {
     /// a rules edit needs no daemon restart, same rule as `/config`.
     fn export_config(&self) -> Result<Value, String> {
         crate::config::load(self.config_default, self.config_user, self.config_local)
+    }
+
+    /// The config as the extension would receive it: the file layers with the
+    /// store's overrides folded on top. The console reads this instead of the file
+    /// so a row shows the value in force, not the value NixOS wrote before someone
+    /// changed it.
+    fn config_now(&self) -> Result<Value, String> {
+        let mut cfg = self.export_config()?;
+        let overrides: Vec<(String, String)> = self
+            .store
+            .settings_all()
+            .map_err(serr)?
+            .into_iter()
+            .map(|(_, r)| (r.key, r.value))
+            .collect();
+        crate::config::apply_overrides(&mut cfg, &overrides);
+        Ok(cfg)
     }
 
     /// Built-ins only. The caller's list is preferred; this is the fallback a

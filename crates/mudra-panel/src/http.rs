@@ -344,3 +344,27 @@ pub struct ExportRules {
 pub async fn export_rules() -> Result<ExportRules, String> {
     call_json("/export_rule_ls", serde_json::json!({})).await
 }
+
+/// One extension-facing config key: its type, the value in force (file and store
+/// folded) and the override if a person set one.
+#[derive(serde::Deserialize, Clone, Debug, PartialEq)]
+pub struct SettingRow {
+    #[serde(default)]
+    pub key: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub value: Option<serde_json::Value>,
+    #[serde(default)]
+    pub r#override: Option<String>,
+}
+
+#[derive(serde::Deserialize, Clone, Debug)]
+pub struct Settings {
+    #[serde(default)]
+    pub settings: Vec<SettingRow>,
+}
+
+pub async fn setting_list() -> Result<Settings, String> {
+    call_json("/setting_ls", serde_json::json!({})).await
+}

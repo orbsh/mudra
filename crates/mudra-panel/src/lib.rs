@@ -35,6 +35,7 @@ pub mod events;
 pub mod hooks;
 pub mod tags;
 pub mod adblock;
+pub mod exportcfg;
 pub mod settings;
 pub mod http;
 pub mod remote;
@@ -528,8 +529,15 @@ pub fn App() -> impl IntoView {
     // "2" is a trap, not a shortcut.
     {
         use wasm_bindgen::JsCast;
-        let views: [&'static str; 6] =
-            ["pages", tags::VIEW, hooks::VIEW, adblock::VIEW, events::VIEW, settings::VIEW];
+        let views: [&'static str; 7] = [
+            "pages",
+            tags::VIEW,
+            hooks::VIEW,
+            adblock::VIEW,
+            events::VIEW,
+            exportcfg::VIEW,
+            settings::VIEW,
+        ];
         let keys = Closure::<dyn Fn(web_sys::KeyboardEvent)>::new(
             move |e: web_sys::KeyboardEvent| {
                 if !e.alt_key() || e.ctrl_key() || e.meta_key() {
@@ -1082,8 +1090,10 @@ pub fn App() -> impl IntoView {
             <ViewTab name=hooks::VIEW label="hooks" view=view set_view=set_view />
             <ViewTab name=adblock::VIEW label="adblock" view=view set_view=set_view />
             <ViewTab name=events::VIEW label="events" view=view set_view=set_view />
-            // 设置放最后：这一页是"偶尔来改一次"的地方，不该占着前五个位置
-            <ViewTab name=settings::VIEW label="设置" view=view set_view=set_view />
+            // one table per page: adblock has its own, export has this one, and
+            // settings — the presentation half of config.kdl — sits last
+            <ViewTab name=exportcfg::VIEW label="export" view=view set_view=set_view />
+            <ViewTab name=settings::VIEW label="settings" view=view set_view=set_view />
         </nav>
     };
 
@@ -1452,6 +1462,9 @@ pub fn App() -> impl IntoView {
             </Show>
             <Show when=move || view.get() == adblock::VIEW fallback=|| ()>
                 <adblock::AdblockView view=view tick=tick />
+            </Show>
+            <Show when=move || view.get() == exportcfg::VIEW fallback=|| ()>
+                <exportcfg::ExportView view=view tick=tick />
             </Show>
             <Show when=move || view.get() == settings::VIEW fallback=|| ()>
                 <settings::SettingsView view=view tick=tick />

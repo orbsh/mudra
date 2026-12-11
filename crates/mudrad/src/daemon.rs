@@ -296,7 +296,16 @@ async fn handle_control_conn(mut sock: TcpStream, d: Arc<Daemon>) -> std::io::Re
         // syncConfig drops what the file stops declaring).
         let local = crate::config::local_config_path()
             .unwrap_or_else(|| std::path::PathBuf::from("/nonexistent"));
-        let (status, payload) = config_response(&d.config_default, &user, &local);
+        let overrides = {
+            let store = d.store.lock().await;
+            store
+                .settings_all()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(_, r)| (r.key, r.value))
+                .collect::<Vec<_>>()
+        };
+        let (status, payload) = config_response(&d.config_default, &user, &local, &overrides);
         return http_response(&mut sock, status, payload.as_bytes(), "application/json").await;
     }
     if method == "get" && path == "/adblock" {
@@ -581,9 +590,15 @@ pub fn config_response(
     default_path: &std::path::Path,
     user_path: &std::path::Path,
     local_path: &std::path::Path,
+    overrides: &[(String, String)],
 ) -> (u16, String) {
     match crate::config::load(default_path, user_path, local_path) {
         Ok(mut cfg) => {
+            // The store's settings ride on top of the file layers: the file is
+            // what NixOS owns, the override is what a person changed from the
+            // console. A key the file does not mention can still be overridden —
+            // that is how a built-in default gets tuned without editing NixOS.
+            crate::config::apply_overrides(&mut cfg, overrides);
             // Launch-only settings are file settings mudrad reads itself; the
             // extension must not store them as bar keys.
             if let Some(map) = cfg.as_object_mut() {
@@ -717,7 +732,16 @@ async fn ws_answer(d: &Arc<Daemon>, text: &str) -> Option<String> {
             .unwrap_or_else(|| std::path::PathBuf::from("/nonexistent"));
         let local = crate::config::local_config_path()
             .unwrap_or_else(|| std::path::PathBuf::from("/nonexistent"));
-        let (status, payload) = config_response(&d.config_default, &user, &local);
+        let overrides = {
+            let store = d.store.lock().await;
+            store
+                .settings_all()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(_, r)| (r.key, r.value))
+                .collect::<Vec<_>>()
+        };
+        let (status, payload) = config_response(&d.config_default, &user, &local, &overrides);
         serde_json::from_str::<Value>(&payload).unwrap_or_else(|_| json!({ "ok": status == 200 }))
     } else {
         // the intercept plane runs here too: a host rule that blocks a verb

@@ -369,6 +369,7 @@ pub mod state {
     pub const HOOK_ID: u8 = 14;
     pub const AD_RULE_ID: u8 = 15;
     pub const EXPORT_RULE_ID: u8 = 16;
+    pub const SETTING_ID: u8 = 17;
 }
 
 /// One opaque raw value per State slot (text settings, u64 counters, the
@@ -1045,6 +1046,41 @@ pub struct ExportRule {
     pub updated_at: u64,
 }
 
+// ================= Setting (ns 14) =================
+
+/// Identity of one setting row: surrogate id, `key` is the upsert identity.
+#[derive(KeyEncode, Clone, PartialEq, Eq, Debug, Default)]
+pub struct SettingKey {
+    pub id: u64,
+}
+
+fn setting_key(s: &Setting) -> [String; 1] {
+    [s.key.clone()]
+}
+
+/// One override of an extension-facing config key — `hintOpacity`, `seqTimeout`,
+/// `statusBg`. This is the half of `config.kdl` a person changes to see the
+/// effect; the other half (proxy, search URL, ports, guests) decides a launch and
+/// stays in the file.
+///
+/// A table, not a blob in a State slot: the console edits one key at a time, and
+/// one row per key means that edit touches one row. A single JSON blob would turn
+/// every change into a read-modify-write of the whole set — two windows saving
+/// different keys lose one — and would leave nothing in the store that can say
+/// which keys are overridden.
+///
+/// `value` is text and the KEY carries the type (`config::kind_of`), so no second
+/// column says "this is a number" in a way that could disagree with the key.
+#[derive(DocumentEncode, Clone, PartialEq, Eq, Debug, Default)]
+#[ok_ref(SettingKey)]
+#[ok_ns(14)]
+#[ok_index(by_key { func(setting_key) })]
+pub struct Setting {
+    pub key: String,
+    pub value: String,
+    pub updated_at: u64,
+}
+
 // ================= PageState (ns 12) =================
 
 /// Everything about a page that is neither structure (ns 2) nor a tag: the two
@@ -1300,6 +1336,7 @@ pub use __OkmIndex_Page_by_instance as ByInstance;
 pub use __OkmIndex_Page_by_parent as ByPageParent;
 pub use __OkmIndex_Page_by_target as ByTarget;
 pub use __OkmIndex_SiteWidth_by_site as BySite;
+pub use __OkmIndex_Setting_by_key as BySettingKey;
 pub use __OkmIndex_Tag_by_name as ByTagName;
 pub use __OkmIndex_Tag_by_parent as ByTagParent;
 
@@ -1384,6 +1421,7 @@ pub struct MudraStore {
     pub hooks: Collection<FjallStore, HookKey, Hook>,
     pub ad_rules: Collection<FjallStore, AdRuleKey, AdRule>,
     pub export_rules: Collection<FjallStore, ExportRuleKey, ExportRule>,
+    pub settings: Collection<FjallStore, SettingKey, Setting>,
     pub states: Collection<FjallStore, PageStateKey, PageState>,
     db: FjallStore,
     /// Ids the writes since the last drain touched — the daemon shapes its
@@ -1418,6 +1456,7 @@ impl MudraStore {
             hooks: Collection::open(store.clone())?,
             ad_rules: Collection::open(store.clone())?,
             export_rules: Collection::open(store.clone())?,
+            settings: Collection::open(store.clone())?,
             states: Collection::open(store.clone())?,
             db: store,
             touched: Touched::default(),
@@ -2402,9 +2441,6 @@ impl MudraStore {
         }
     }
 
-    /// Last-known title for a URL from any live page row (the open verb
-    /// uses it to refresh the history label). Full-table scan: acceptable
-    /// at page scale, and this runs inside the verb's short lock anyway.
     /// The row that IS this url (the newest live one). Used where the url is the
     /// only handle the caller has — an export arrives with a url, and the file it
     /// writes is named after the row.
@@ -2422,6 +2458,60 @@ impl MudraStore {
         Ok(best.map(|(id, _)| id))
     }
 
+    pub fn setting_by_key(&self, key: &str) -> StoreResult<Option<(SettingKey, Setting)>> {
+        Ok(self
+            .settings
+            .scan::<BySettingKey>(key.as_bytes())
+            .collect::<okm_core::error::Result<Vec<_>>>()?
+            .into_iter()
+            .filter_map(|(_, pk, row)| row.map(|r| (pk.decoded, r)))
+            .next())
+    }
+
+    /// Upsert on `key`: one row per key, so a save cannot leave a second copy of
+    /// the same override behind for a reader to find instead.
+    pub fn setting_put(&mut self, key: &str, value: &str, now_ms: u64) -> StoreResult<(u64, bool)> {
+        let row = Setting {
+            key: key.to_string(),
+            value: value.to_string(),
+            updated_at: now_ms,
+        };
+        match self.setting_by_key(key)? {
+            Some((k, _)) => {
+                self.settings.put(&k, &row)?;
+                Ok((k.id, false))
+            }
+            None => {
+                let k = SettingKey {
+                    id: self.next_id(state::SETTING_ID)?,
+                };
+                self.settings.put(&k, &row)?;
+                Ok((k.id, true))
+            }
+        }
+    }
+
+    pub fn setting_delete(&mut self, key: &str) -> StoreResult<bool> {
+        match self.setting_by_key(key)? {
+            Some((k, _)) => self.settings.purge(&k),
+            None => Ok(false),
+        }
+    }
+
+    pub fn settings_all(&self) -> StoreResult<Vec<(SettingKey, Setting)>> {
+        let mut rows: Vec<(SettingKey, Setting)> = Vec::new();
+        for k in all_keys(&self.settings)? {
+            if let Some(r) = self.settings.get_row(&k)? {
+                rows.push((k, r));
+            }
+        }
+        rows.sort_by(|a, b| a.1.key.cmp(&b.1.key));
+        Ok(rows)
+    }
+
+    /// Last-known title for a URL from any live page row (the open verb
+    /// uses it to refresh the history label). Full-table scan: acceptable
+    /// at page scale, and this runs inside the verb's short lock anyway.
     pub fn page_title_for_url(&self, url: &str) -> StoreResult<Option<String>> {
         let mut best: Option<Page> = None;
         for k in all_keys(&self.pages)? {

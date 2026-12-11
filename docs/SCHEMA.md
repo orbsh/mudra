@@ -318,14 +318,31 @@ It is in the store rather than `config.kdl` for the reason AdRule is: a table a
 person edits belongs where the console can edit it, and the config file is for what
 NixOS has to own. The merge order is therefore file first, store second.
 
-**A new table needs a namespace this store has never stamped — check before
-choosing.** ns 11 looks free in this document and is not: an earlier build used it
-for a table whose key field was named `page`, and okm refuses to open a stamped
-namespace with a different declaration (`key_fields[0].name: stored "page", build
-"id"`). The first version of this table used 11 and the daemon would not start;
-13 is the one that was never written. The error message names the mismatch, so the
-cost of guessing is a failed start, not a corrupt store — but the check is free:
-grep the store's stamp or pick a number no build ever used.
+### Setting (ns 14) — registered 2026-12-11
+
+One row per overridden config key: `key` (the flat name the extension reads —
+`hintOpacity`, `seqTimeout`, `statusBg`), `value` (text; the KEY carries the type
+via `config::kind_of`, so no second column can disagree with it), `updated_at`.
+Upsert identity is `key` (`by_key`), surrogate id is `SETTING_ID = 17`.
+
+This is the dynamic half of `config.kdl`. A key that decides a launch (proxy,
+search URL, guests, port) stays in the file, because no message to a running
+browser can change it; a key that decides how the bar, hints, command panel, scroll
+and progress line look is read on every `/config` sync, so the store holds the
+override and `config_response` folds it over the file layers.
+
+A table rather than one JSON blob in a State slot: the console saves one key at a
+time, and a blob would make each save a read-modify-write of the whole set (two
+windows, two keys, one lost) with nothing in the store that names what is
+overridden.
+
+**A new table needs a namespace this store has never stamped.** ns 11 looks free in
+this document and is not: an earlier build used it for a table whose key field was
+named `page`, and okm refuses to open a stamped namespace under a different
+declaration (`key_fields[0].name: stored "page", build "id"`). The first version of
+ExportRule used 11 and the daemon would not start. 13 and 14 were never written;
+verify by starting the daemon, because the error names the mismatch and costs a
+restart, not a store.
 
 ### AdRule (ns 10) — registered 2026-12-04, per the same rule
 

@@ -113,6 +113,94 @@ const INT_KEYS: &[&str] = &[
     "seqTimeout",
 ];
 
+/// Flat keys that are real numbers but not whole ones.
+const FLOAT_KEYS: &[&str] = &[
+    "statusOpacity",
+    "hintOpacity",
+    "cmdOpacity",
+    "indent",
+];
+
+/// Flat keys that are switches.
+const BOOL_KEYS: &[&str] = &["thumbnails"];
+
+/// What a key's value must be. The key carries the type — the settings table
+/// stores text and asks here, so there is no second column that could disagree.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Int,
+    Float,
+    Bool,
+    Text,
+}
+
+pub fn kind_of(key: &str) -> Option<Kind> {
+    if !known_keys().iter().any(|k| *k == key) {
+        return None;
+    }
+    Some(if INT_KEYS.contains(&key) {
+        Kind::Int
+    } else if FLOAT_KEYS.contains(&key) {
+        Kind::Float
+    } else if BOOL_KEYS.contains(&key) {
+        Kind::Bool
+    } else {
+        Kind::Text
+    })
+}
+
+/// Every flat key the extension can be given, in table order. This is the set a
+/// settings override may name: anything else is a typo or a key that belongs to a
+/// launch, and both are refused rather than stored to be silently ignored later.
+pub fn known_keys() -> Vec<&'static str> {
+    let mut out = Vec::new();
+    for (_, children) in GROUP_TABLES {
+        for (_, flat) in *children {
+            if !LAUNCH_ONLY_KEYS.contains(flat) {
+                out.push(*flat);
+            }
+        }
+    }
+    out
+}
+
+/// Read one typed value out of its stored text form.
+pub fn parse_value(kind: Kind, text: &str) -> Option<Value> {
+    let t = text.trim();
+    match kind {
+        Kind::Int => t.parse::<i64>().ok().map(Value::from),
+        Kind::Float => t.parse::<f64>().ok().map(|f| json!(f)),
+        Kind::Bool => match t {
+            "true" | "1" | "on" | "yes" => Some(json!(true)),
+            "false" | "0" | "off" | "no" => Some(json!(false)),
+            _ => None,
+        },
+        Kind::Text => Some(json!(t)),
+    }
+}
+
+/// Fold the store's overrides over the file layers: the file gives a value, a
+/// person's override replaces it. Same order as `/adblock` and export rules —
+/// what NixOS owns is the floor, not the ceiling.
+///
+/// Returns the keys that were refused (unknown key or a value its type cannot
+/// hold), so the caller can say so instead of pretending the save worked.
+pub fn apply_overrides(cfg: &mut Value, overrides: &[(String, String)]) -> Vec<String> {
+    let Some(map) = cfg.as_object_mut() else {
+        return Vec::new();
+    };
+    let mut refused = Vec::new();
+    for (key, text) in overrides {
+        match kind_of(key).and_then(|kind| parse_value(kind, text).map(|v| (kind, v))) {
+            Some((_, value)) => {
+                map.insert(key.clone(), value);
+            }
+            None => refused.push(key.clone()),
+        }
+    }
+    refused
+}
+
 /// `export` group: child spelling -> JSON key. Scalar children are the
 /// global rule; a child with its own block is a per-host rule keyed by the
 /// node name (a host or host suffix) and its children use this same table.

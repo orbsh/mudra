@@ -125,6 +125,7 @@ fn config_endpoint_returns_loaded_layers_on_200() {
         &default,
         &user,
         std::path::Path::new("/nonexistent-local.kdl"),
+    &[],
     );
     assert_eq!(status, 200);
     let v: serde_json::Value = serde_json::from_str(&body).unwrap();
@@ -143,6 +144,7 @@ fn config_endpoint_exposes_grouped_keys_the_extension_reads() {
         &repo,
         std::path::Path::new("/nonexistent-user.kdl"),
         std::path::Path::new("/nonexistent-local.kdl"),
+    &[],
     );
     assert_eq!(status, 200);
     let v: serde_json::Value = serde_json::from_str(&body).unwrap();
@@ -164,8 +166,12 @@ fn config_endpoint_folds_in_the_machine_layer() {
     std::fs::write(&default, "bar {\n    height 16\n}\n").unwrap();
     let local = dir.path().join("local.kdl");
     std::fs::write(&local, "keys {\n    f \"hint\"\n    F \"hintNew\"\n}\n").unwrap();
-    let (status, body) =
-        mudrad::daemon::config_response(&default, &dir.path().join("no-user.kdl"), &local);
+    let (status, body) = mudrad::daemon::config_response(
+        &default,
+        &dir.path().join("no-user.kdl"),
+        &local,
+        &[],
+    );
     assert_eq!(status, 200);
     let v: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(v["config"]["keybindings"]["f"], serde_json::json!("hint"));
@@ -186,6 +192,7 @@ fn config_endpoint_surfaces_broken_file_as_500() {
         &default,
         &dir.path().join("no-user.kdl"),
         std::path::Path::new("/nonexistent-local.kdl"),
+    &[],
     );
     assert_eq!(status, 500);
     let v: serde_json::Value = serde_json::from_str(&body).unwrap();
