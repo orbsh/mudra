@@ -229,19 +229,19 @@ fn Crow(
     }
 }
 
-/// One key, in two states.
+/// One key, in two states — and the read state does not move.
 ///
-/// Read: the name and the value, one line, nothing else — this is what a person
-/// scans, and a form does not scan. Write: the same line becomes the control, in the
-/// same place, at the same height, so the page never moves under the pointer. A
-/// hover opens it; a click on the name pins it open for as long as the row is being
-/// used (typing into a field that vanishes when the pointer drifts is worse than no
-/// field at all).
+/// At rest: the name and the value. On approach: an edit shape appears *beside*
+/// what is already there, never in place of where it was. A number keeps its
+/// digits exactly where they were and a slider grows to its right; a text value is
+/// replaced by an input whose first glyph lands on the same pixel, so the only
+/// thing that changes is that it now has an underline. Position is not negotiable;
+/// border and background are (a tag you double-click keeps its glyph position while
+/// its frame changes colour — that is the same rule one level down).
 ///
-/// The two states are deliberately unequal. Reading wants one number; editing wants
-/// a slider and a number, four channels for a colour, a text box for a template.
-/// Making them the same shape is how a page ends up cluttered to read and cramped to
-/// edit.
+/// The two states are deliberately unequal: reading wants one value, editing wants
+/// four channels or a range. Making them the same shape is how a page ends up
+/// cluttered to read and cramped to edit.
 #[component]
 fn Row(row: http::SettingRow, post: Post) -> impl IntoView {
     let save: Arc<dyn Fn(String) + Send + Sync> = {
@@ -263,8 +263,11 @@ fn Row(row: http::SettingRow, post: Post) -> impl IntoView {
     let control = row.control.clone();
     let name = row.name.clone();
     let key_attr = row.key.clone();
-    let swap = control != "color";
+    // `swap`: the value gives up its place to an input of the same geometry. The
+    // slider is the other kind — it appears to the right and the value stays.
+    let swap = control != "color" && control != "slider";
     let (pin, set_pin) = signal(false);
+    let (typing, set_typing) = signal(false);
 
     let body = match control.as_str() {
         "color" => {
@@ -348,10 +351,11 @@ fn Row(row: http::SettingRow, post: Post) -> impl IntoView {
             let step = row.step.unwrap_or(1.0);
             let (v, set_v) = signal(raw.trim().parse::<f64>().unwrap_or(min));
             let save_range = Arc::clone(&save);
-            let save_num = Arc::clone(&save);
+            let save_box = Arc::clone(&save);
             view! {
                 <div class="set-slot">
-                    <span class="set-val">{move || num(v.get(), 2)}</span>
+                    <span class="set-val" title="double-click to type a number"
+                        on:dblclick=move |_| set_typing.set(true)>{move || num(v.get(), 2)}</span>
                     <div class="set-edit">
                         <input type="range" min=min max=max step=step
                             prop:value=move || num(v.get(), 2)
@@ -362,16 +366,17 @@ fn Row(row: http::SettingRow, post: Post) -> impl IntoView {
                                 }
                             }
                         />
-                        <input class="snum" type="number" min=min max=max step=step
-                            prop:value=move || num(v.get(), 2)
-                            on:input=move |ev| {
-                                if let Ok(n) = event_target_value(&ev).parse::<f64>() {
-                                    set_v.set(n);
-                                    save_num(num(n, 2));
-                                }
-                            }
-                        />
                     </div>
+                    <input class="inplace num" type="number" min=min max=max step=step
+                        prop:value=move || num(v.get(), 2)
+                        on:input=move |ev| {
+                            if let Ok(n) = event_target_value(&ev).parse::<f64>() {
+                                set_v.set(n);
+                                save_box(num(n, 2));
+                            }
+                        }
+                        on:blur=move |_| set_typing.set(false)
+                    />
                 </div>
             }
             .into_any()
@@ -382,16 +387,14 @@ fn Row(row: http::SettingRow, post: Post) -> impl IntoView {
             view! {
                 <div class="set-slot">
                     <span class="set-val">{move || v.get()}</span>
-                    <div class="set-edit">
-                        <input class="snum" type="number"
-                            prop:value=move || v.get()
-                            on:input=move |ev| {
-                                let t = event_target_value(&ev);
-                                set_v.set(t.clone());
-                                save(t);
-                            }
-                        />
-                    </div>
+                    <input class="inplace num" type="number"
+                        prop:value=move || v.get()
+                        on:input=move |ev| {
+                            let t = event_target_value(&ev);
+                            set_v.set(t.clone());
+                            save(t);
+                        }
+                    />
                 </div>
             }
             .into_any()
@@ -402,15 +405,13 @@ fn Row(row: http::SettingRow, post: Post) -> impl IntoView {
             view! {
                 <div class="set-slot">
                     <span class="set-val">{move || if v.get() { "on" } else { "off" }}</span>
-                    <div class="set-edit">
-                        <input type="checkbox" prop:checked=move || v.get()
-                            on:change=move |ev| {
-                                let on = event_target_checked(&ev);
-                                set_v.set(on);
-                                save(on.to_string());
-                            }
-                        />
-                    </div>
+                    <input class="inplace check" type="checkbox" prop:checked=move || v.get()
+                        on:change=move |ev| {
+                            let on = event_target_checked(&ev);
+                            set_v.set(on);
+                            save(on.to_string());
+                        }
+                    />
                 </div>
             }
             .into_any()
@@ -425,16 +426,14 @@ fn Row(row: http::SettingRow, post: Post) -> impl IntoView {
                         let t = v.get();
                         if t.is_empty() { "—".to_string() } else { t }
                     }}</span>
-                    <div class="set-edit">
-                        <input class="stext" type="text" spellcheck="false"
-                            prop:value=move || v.get()
-                            on:input=move |ev| {
-                                let t = event_target_value(&ev);
-                                set_v.set(t.clone());
-                                save(t);
-                            }
-                        />
-                    </div>
+                    <input class="inplace text" type="text" spellcheck="false"
+                        prop:value=move || v.get()
+                        on:input=move |ev| {
+                            let t = event_target_value(&ev);
+                            set_v.set(t.clone());
+                            save(t);
+                        }
+                    />
                 </div>
             }
             .into_any()
@@ -450,6 +449,9 @@ fn Row(row: http::SettingRow, post: Post) -> impl IntoView {
                 }
                 if pin.get() {
                     c.push_str(" pin");
+                }
+                if typing.get() {
+                    c.push_str(" typing");
                 }
                 c
             }

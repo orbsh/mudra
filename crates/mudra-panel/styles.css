@@ -458,24 +458,38 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 .set-help { margin: 1px 0 3px 142px; font-size: 10.5px; color: var(--muted); line-height: 1.35; }
 .set-foot { margin-top: 14px; font-size: 11px; color: var(--muted); max-width: 62ch; line-height: 1.5; }
 
-/* read state */
-.set-slot { position: relative; flex: 1; min-width: 0; min-height: 22px; display: flex; align-items: center; }
+/* read state: the value, exactly where it will stay */
+.set-slot { position: relative; flex: 1; min-width: 0; min-height: 22px; display: flex; align-items: center; gap: 10px; }
 .set-val {
   font-family: var(--mono, ui-monospace, monospace); font-size: 12px; color: var(--fg);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: text;
 }
-/* write state, in the read state's box */
-.set-edit { position: absolute; inset: 0; display: none; align-items: center; gap: 8px; }
-.set-row.swap:hover .set-edit,
-.set-row.swap.pin .set-edit { display: flex; }
+/* write state BESIDE it: the slider grows to the right and the value does not move */
+.set-edit { display: none; flex: 1; min-width: 80px; align-items: center; }
+.set-row:hover .set-edit,
+.set-row.pin .set-edit { display: flex; }
+.set-edit input[type=range] { flex: 1; accent-color: var(--sel); }
+
+/* write state IN PLACE: same glyphs, same left edge — only a rule appears under
+   them. Geometry is what must not change; border and background may. */
+.inplace {
+  display: none; position: absolute; left: 0; top: 50%; transform: translateY(-50%);
+  background: transparent; color: var(--fg); border: 0; border-bottom: 1px solid var(--line);
+  border-radius: 0; padding: 0 0 1px; font-family: var(--mono, ui-monospace, monospace);
+  font-size: 12px; line-height: 1.4;
+}
+.inplace.num { width: 74px; }
+.inplace.text { right: 0; }
+.inplace.check { top: 2px; transform: none; left: 0; }
+.set-row:hover .inplace,
+.set-row.pin .inplace,
+.set-row.typing .inplace { display: block; }
+/* the value gives up only its VISIBILITY, so the box keeps its space and the rows
+   below keep their place; and only rows whose editor replaces the value do it */
 .set-row.swap:hover .set-val,
-.set-row.swap.pin .set-val { opacity: 0; }
-.set-edit input[type=range] { flex: 1; min-width: 90px; accent-color: var(--sel); }
-.snum {
-  width: 70px; background: var(--chip); color: var(--fg); border: 1px solid var(--line);
-  border-radius: 6px; padding: 3px 6px; font-family: var(--mono, ui-monospace, monospace);
-  font-size: 12px; text-align: right;
-}
+.set-row.swap.pin .set-val,
+.set-row.typing .set-val { visibility: hidden; }
+
 .stext {
   flex: 1; min-width: 0; background: var(--chip); color: var(--fg); border: 1px solid var(--line);
   border-radius: 6px; padding: 4px 8px; font-family: var(--mono, ui-monospace, monospace); font-size: 12px;

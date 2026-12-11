@@ -95,7 +95,7 @@ launcher 只保留 `p`（Page 热路径单动作）。面板成为 tag-forest �
 
 - **壳**：左 rail + 顶栏 + 主体，四个面（page / event / hook / adblock）共用同一套壳。
 
-- **两个配置面**（`extractor.rs` / `setting.rs`）：一个表一页。`extractor` 管“怎么从页面里取出内容”（`tpl:` / `site:` 两类行，点一行装进表单、改、存，写的是 CLI 同一批动词）；`setting` 管 `config.kdl` 里**能被运行中扩展读到**的那半——页面按文件的段分节（`bar` / `hint` / `scroll` / `command` / `progress` / `sequence` / `ui`），行名就是文件里的键名。控件由键决定，不由人指定：颜色给色板（从 fluxen 的 colour field 移植：色块 + 字面量 + H/S/L/A 四条滑杆），有区间的数字给滑杆加数字框，开关给勾选，其余给文本框。**没有 Save 按钮**——值一变就 `/setting_set`，下一次 `/config` 同步生效；表单需要确认，就有机会停在那里显示一个浏览器并未使用的值。启动期才决定的键（`browser.proxy`、端口、guests）不在这一页，它们由机器主人在文件里写。
+- **两个配置面**（`extractor.rs` / `setting.rs`）：一个表一页。`extractor` 管“怎么从页面里取出内容”（`tpl:` / `site:` 两类行，点一行装进表单、改、存，写的是 CLI 同一批动词）；`setting` 管 `config.kdl` 里**能被运行中扩展读到**的那半——页面按文件的段分节（`bar` / `hint` / `scroll` / `command` / `progress` / `sequence` / `ui`），行名就是文件里的键名。控件由键决定，不由人指定：颜色给色板（从 fluxen 的 colour field 移植：色块 + 字面量 + H/S/L/A 四条滑杆），有区间的数字给滑杆加数字框，开关给勾选，其余给文本框。**没有 Save 按钮**——值一变就 `/setting_set`，下一次 `/config` 同步生效；表单需要确认，就有机会停在那里显示一个浏览器并未使用的值。写形态出现时读形态不移动：滑杆长在数值右边、数值留在原地，双击数值才换成同位同字号的输入框（只多一条下划线），颜色面板向下浮起而不推开下面几行——位置可测，切换前后各取一次 `getBoundingClientRect()`。启动期才决定的键（`browser.proxy`、端口、guests）不在这一页，它们由机器主人在文件里写。
   rail 是"标签"不是按钮：激活的那格用页面底色、与内容之间没有分隔线（rail 自己不设
   左右内边距，否则激活格右边会漏出 2px 的 rail 色，那就是一道假的分隔线）；未激活格
   `--chip`、无标签区域 `--bg`。顶栏同理只有一份定义（`.hdr` + `--hdr-h`）：单行面
