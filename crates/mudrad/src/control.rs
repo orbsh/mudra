@@ -81,8 +81,29 @@ pub struct Controller<'a, R: Runtime> {
 /// that ends up owning it (chromium re-execs), which is why `page_window` falls
 /// back to the URL-derived app id.
 fn legit_raise(pid: u32, title: &str, url: &str) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let mut wm = crate::wm::detect();
+    raise_until_focused(
+        &mut *wm,
+        pid,
+        title,
+        url,
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(250),
+    );
+}
+
+/// The loop itself, with the compositor, the budget and the interval handed in:
+/// the rule ("ask again until it is focused, then stop") is the part that was
+/// wrong the first time, so it is the part worth a test without a session.
+fn raise_until_focused(
+    wm: &mut dyn crate::wm::Wm,
+    pid: u32,
+    title: &str,
+    url: &str,
+    budget: std::time::Duration,
+    every: std::time::Duration,
+) {
+    let deadline = std::time::Instant::now() + budget;
     while std::time::Instant::now() < deadline {
         if let Ok(snap) = wm.snapshot()
             && let Some(w) = snap.page_window(pid, title, url)
@@ -92,7 +113,7 @@ fn legit_raise(pid: u32, title: &str, url: &str) {
             }
             let _ = wm.focus(w.id);
         }
-        std::thread::sleep(std::time::Duration::from_millis(250));
+        std::thread::sleep(every);
     }
 }
 
@@ -2806,5 +2827,119 @@ fn tab_text(v: Option<&Value>) -> String {
         Some(Value::String(s)) => s.clone(),
         Some(other) => other.to_string(),
         None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wm::{Capability, Wm, WmId, WmSnapshot, WmWindow};
+    use std::time::Duration;
+
+    /// A compositor that lists the window before it will focus it: the first
+    /// raise is dropped, which is the state the loop exists for.
+    struct SlowWm {
+        focus_calls: usize,
+        lands_on: usize,
+        looks: usize,
+        pid: u32,
+    }
+
+    impl Wm for SlowWm {
+        fn name(&self) -> &'static str {
+            "slow"
+        }
+        fn capabilities(&self) -> &'static [Capability] {
+            &[]
+        }
+        fn snapshot(&mut self) -> Result<WmSnapshot, String> {
+            self.looks += 1;
+            Ok(WmSnapshot {
+                windows: vec![WmWindow {
+                    id: 7,
+                    pid: self.pid,
+                    title: "Example".into(),
+                    app_id: "chrome-example.com__x-Default".into(),
+                    workspace: None,
+                    focused: self.focus_calls >= self.lands_on,
+                    width: None,
+                }],
+                ..Default::default()
+            })
+        }
+        fn focus(&mut self, _win: WmId) -> Result<(), String> {
+            self.focus_calls += 1;
+            Ok(())
+        }
+        fn move_to_workspace(&mut self, _win: WmId, _ws: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn set_width(&mut self, _win: WmId, _p: f64) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_dropped_raise_is_asked_again_until_the_window_takes_it() {
+        // Two raises before the compositor accepts: one answer was not enough,
+        // and this is the test that says so.
+        let mut wm = SlowWm {
+            focus_calls: 0,
+            lands_on: 2,
+            looks: 0,
+            pid: 41,
+        };
+        raise_until_focused(
+            &mut wm,
+            41,
+            "Example",
+            "https://example.com/x",
+            Duration::from_secs(5),
+            Duration::from_millis(1),
+        );
+        assert_eq!(wm.focus_calls, 2, "the dropped raise was retried");
+        assert!(wm.looks <= 4, "and the loop stopped once focused: {}", wm.looks);
+    }
+
+    #[test]
+    fn a_window_whose_pid_is_not_the_instance_pid_is_still_found() {
+        // Chromium re-execs, so the pid an instance records is often not the one
+        // that owns the window — the raise used to miss for exactly this reason.
+        let mut wm = SlowWm {
+            focus_calls: 0,
+            lands_on: 1,
+            looks: 0,
+            pid: 41,
+        };
+        raise_until_focused(
+            &mut wm,
+            999, // the instance says 999; the window belongs to 41
+            "",
+            "https://example.com/x",
+            Duration::from_secs(5),
+            Duration::from_millis(1),
+        );
+        assert_eq!(wm.focus_calls, 1, "found by app id, raised once, and stopped");
+    }
+
+    #[test]
+    fn a_page_with_no_window_costs_the_budget_and_nothing_else() {
+        let mut wm = SlowWm {
+            focus_calls: 0,
+            lands_on: usize::MAX,
+            looks: 0,
+            pid: 41,
+        };
+        raise_until_focused(
+            &mut wm,
+            999,
+            "",
+            // no window carries this page: the app-id fallback has nothing to find
+            "https://elsewhere.test/z",
+            Duration::from_millis(5),
+            Duration::from_millis(1),
+        );
+        assert_eq!(wm.focus_calls, 0, "nothing to raise, nothing raised");
+        assert!(wm.looks > 0, "it did look");
     }
 }
