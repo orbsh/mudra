@@ -50,6 +50,10 @@ js-sys = "0.3"
 web-sys = { version = "0.3", features = [
   "WebSocket", "MessageEvent", "BinaryType", "CloseEvent", "Storage",
   "Window", "Element", "DomRect", "HtmlElement", "HtmlSelectElement",
+  # a config write is announced on the page's window: the extension's content
+  # script runs in this page and is the only thing that can carry the word to
+  # the service worker, which owns the storage every tab reads
+  "Event",
   # the tag tree measures a name before the DOM has a node to measure: the
   # boxes are absolutely placed, so the column widths must exist first
   "Document", "HtmlCanvasElement", "CanvasRenderingContext2d", "TextMetrics",

@@ -139,6 +139,15 @@ async function handle(msg, tabId) {
       // the page sends its markdown; mudrad owns the directory and the file
       return post("/export_md", { url: msg.url, title: msg.title, markdown: msg.markdown });
     }
+    case "config-changed": {
+      // The console wrote a key and said so on its own page; the content script
+      // that heard it is asking for the storage to be brought up to date. This is
+      // the only reader of `/config` besides the boot sync, and it is why a value
+      // edited in the console reaches open tabs instead of waiting for a restart.
+      await syncConfig();
+      const { configSyncedAt } = await chrome.storage.local.get("configSyncedAt");
+      return { ok: true, at: configSyncedAt || 0 };
+    }
     default:
       return { ok: false, err: `unknown type ${msg.type}` };
   }

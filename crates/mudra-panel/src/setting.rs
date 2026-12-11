@@ -615,7 +615,23 @@ pub fn SettingsView(view: ReadSignal<String>, tick: ReadSignal<u64>) -> impl Int
     let post: Post = Arc::new(move |path, body| {
         spawn_local(async move {
             match http::verb(path, body).await {
-                Ok(()) => set_err.set(String::new()),
+                Ok(()) => {
+                    set_err.set(String::new());
+                    // Settings are read by two parties: this page and the browser
+                    // extension. The extension has no wire into this page, but its
+                    // content script runs *inside* it, so an event on the window is
+                    // the whole bridge — the script carries it to the service
+                    // worker, which re-reads /config into storage, and every tab
+                    // repaints. Without it a changed key waited for a browser
+                    // restart, which is not what "saved as you change them" means.
+                    if path == "/setting_set" || path == "/setting_unset" {
+                        if let Some(win) = web_sys::window() {
+                            let _ = win.dispatch_event(
+                                &web_sys::Event::new("mudra:config-written").expect("event"),
+                            );
+                        }
+                    }
+                }
                 Err(e) => {
                     // A refused value means the row is showing something the store
                     // does not hold: pull once, so the screen stops lying.

@@ -179,6 +179,8 @@ textarea + `execCommand("copy")`。成功与否都在状态条上落一行字（
 
 `export` 组不进 `chrome.storage`：导出目录与规则由 mudrad 每次导出时直接读 `config.kdl`，`:set` 改不到它们；用法见 `docs/EXPORT.md`。
 
+**改一个键立刻生效**：控制台的颜色是 CSS 变量（`--mudra-bar-bg`、`--mudra-cmd-bg`、`--mudra-hint-bg` …），这组变量由 `MudraStyle.apply(cfg)` 一处写。控制台写成功后在自己的窗口上发一声 `mudra:config-written`，扩展的内容脚本转给 service worker，worker 重读 `/config` 写进 `chrome.storage.local`；每个标签页的 `onChanged` 再调用一次 `apply`，浏览器自己把用到这些变量的东西重绘——状态条、命令面板、已经开着的菜单，都不用刷新页面。`statusHeight`/`statusFont`/`statusBlur` 也在这组变量里，所以尺寸与模糊同样是即改即变。
+
 **优先级**：`config.kdl`（仓库层 + `~/.config/mudra/config.kdl` 用户层逐键合并）是源——服务
 worker 每次同步都跟上文件，改文件即改外观；`:set` 写过的键会被钉住（storage 的 `setKeys`），
 此后文件不再覆盖它。`:set <key> -` 把该键交还给文件（下一次 SW 同步时按文件值落地，其间用内置

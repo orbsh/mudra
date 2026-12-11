@@ -234,6 +234,58 @@ const MudraLine = {
 // ---- status bar (a one-character-tall chip in the bottom-right corner) ----
 // Plain DOM, imperative repaint: render(data) stores state and rewrites the
 // single slot: title + url + scroll position.
+// Every colour the extension paints is a CSS variable, and every variable is
+// written from one place. Painting emits var(--mudra-*); a config change is one
+// write to this rule, and the browser re-styles whatever uses it — the bar, an
+// open menu, a command panel — without walking nodes. The inline-style version
+// could not do that: a value baked into a cssText string dies with that paint,
+// which is why a changed colour waited for a page reload.
+const MudraStyle = {
+  mount() {
+    if (document.getElementById("mudra-tokens")) return;
+    const st = document.createElement("style");
+    st.id = "mudra-tokens";
+    (document.head || document.documentElement).appendChild(st);
+  },
+
+  // `auto` is a decision, not a colour: it means "whichever of black and white
+  // clears the tint", which CSS cannot ask. It is resolved here so every rule
+  // below only ever sees a colour.
+  apply(cfg) {
+    this.mount();
+    const st = document.getElementById("mudra-tokens");
+    const v = {
+      barBg: MudraConfig.withAlpha(cfg.statusBg, cfg.statusOpacity),
+      barFg: MudraConfig.fgFor(cfg.statusBg, cfg.statusFg),
+      insertBg: MudraConfig.withAlpha(cfg.insertBg, cfg.statusOpacity),
+      insertFg: MudraConfig.fgFor(cfg.insertBg, cfg.insertFg),
+      cmdBg: MudraConfig.withAlpha(cfg.cmdBg, cfg.cmdOpacity),
+      cmdFg: MudraConfig.fgFor(cfg.cmdBg, cfg.cmdFg),
+      hintBg: MudraConfig.withAlpha(cfg.hintBg, cfg.hintOpacity),
+      hintFg: MudraConfig.fgFor(cfg.hintBg, cfg.hintFg),
+    };
+    st.textContent = [
+      ":root{",
+      `--mudra-bar-bg:${v.barBg};--mudra-bar-fg:${v.barFg};`,
+      `--mudra-insert-bg:${v.insertBg};--mudra-insert-fg:${v.insertFg};`,
+      `--mudra-cmd-bg:${v.cmdBg};--mudra-cmd-fg:${v.cmdFg};`,
+      `--mudra-hint-bg:${v.hintBg};--mudra-hint-fg:${v.hintFg};`,
+      `--mudra-font:${cfg.statusFont};--mudra-h:${cfg.statusHeight}px;`,
+      `--mudra-blur:${cfg.statusBlur}px;--mudra-cmd-scrollbar:${cfg.cmdScrollbar}px;`,
+      "}",
+      // The mode is an attribute, not a colour: the status chip keeps its box and
+      // changes tint, so a mode switch is one attribute and no repaint. Height,
+      // font and frost are here too — every value in this block is a setting, so
+      // changing one is changing this text and nothing else.
+      "#mudra-bar{background:var(--mudra-bar-bg);color:var(--mudra-bar-fg);",
+      "height:var(--mudra-h);font:var(--mudra-font);",
+      "backdrop-filter:blur(var(--mudra-blur)) saturate(1.4);",
+      "-webkit-backdrop-filter:blur(var(--mudra-blur)) saturate(1.4)}",
+      "#mudra-bar[data-mode=\"insert\"]{background:var(--mudra-insert-bg);color:var(--mudra-insert-fg)}",
+    ].join("");
+  },
+};
+
 const MudraBar = {
   el: null,
   bar: null,
@@ -245,6 +297,7 @@ const MudraBar = {
     if (this.el && this.el.isConnected) return this;
     const cfg = await MudraConfig.all();
     this._cfg = cfg;
+    MudraStyle.apply(cfg);
 
     const root = document.createElement("div");
     root.id = "mudra-bar-root";
@@ -270,19 +323,6 @@ const MudraBar = {
     return this;
   },
 
-  // The bar's two colours for a mode. `fg` may be "auto": the tint then picks
-  // black or white (the frosted backdrop is page content, so the tint is the
-  // only stable signal).
-  _colors(mode) {
-    const cfg = this._cfg;
-    const [fg, bg] = {
-      normal: [cfg.statusFg, cfg.statusBg],
-      insert: [cfg.insertFg, cfg.insertBg],
-      hint:   [cfg.statusFg, "oklch(0.385 0.115 262.4 / 0.62)"],
-    }[mode] || [cfg.statusFg, cfg.statusBg];
-    return { fg: MudraConfig.fgFor(bg, fg), bg };
-  },
-
   // Frosted glass on the bar's own surfaces (strip + the command panel it
   // hosts). One formula lives on MudraConfig so the hint labels get the same.
   _frost() {
@@ -294,16 +334,16 @@ const MudraBar = {
   _paint() {
     if (!this.bar) return;
     const d = this._state;
-    const cfg = this._cfg;
     const mode = d.mode || "normal";
-    const col = this._colors(mode);
+    // Colours, height, font and frost all come from the token rule above, keyed by
+    // this attribute: a mode switch repaints nothing, and a config change never
+    // has to come through here at all.
+    this.bar.dataset.mode = mode;
     // A chip, not a strip: the box is only as wide as its text and tucks into
     // the bottom-right corner — `left` must stay unset or it spans the viewport.
     this.bar.style.cssText = [
       "position:fixed", "right:0", "bottom:0", "z-index:2147483647",
       "max-width:70vw", "border-radius:4px",
-      `height:${cfg.statusHeight}px`, `font:${cfg.statusFont}`,
-      `color:${col.fg}`, `background:${MudraConfig.withAlpha(col.bg, cfg.statusOpacity)}`, ...this._frost(),
       "display:flex", "align-items:center",
       "padding:0 8px", "box-sizing:border-box", "user-select:none",
       "pointer-events:none", "white-space:nowrap", "overflow:hidden",
@@ -312,7 +352,7 @@ const MudraBar = {
     // The chip carries the right-hand status only (title · url · scroll).
     // ctx/tags/mode are not drawn: they were the strip's left half, and a
     // 4-corner chip has no room for a second block. Mode still reads off the
-    // tint, which is why _colors() keeps feeding the background.
+    // tint: the token rule picks the background from the mode.
     this.right.textContent = d.message != null
       ? d.message
       : `${d.title || ""} ${d.url || ""}${d.scroll != null ? " " + d.scroll : ""}`;
@@ -327,6 +367,16 @@ const MudraBar = {
     this._paint();
   },
 
+  // A setting changed (the console wrote it, the worker re-read `/config` into
+  // storage). The colours live in the token rule, so re-applying it IS the
+  // repaint: nothing here walks nodes, and whatever is already on screen — the
+  // chip, an open menu — takes the new values from the browser.
+  async restyle() {
+    if (!this.el) return;
+    this._cfg = await MudraConfig.all();
+    MudraStyle.apply(this._cfg);
+  },
+
   // ---- key menus (sequence hints and the ? keymap) ----
   // Bottom-right, stacked directly above the status chip, wearing the command
   // panel's clothes: same pale tint, same frost, same 2px thumb with no track.
@@ -337,7 +387,7 @@ const MudraBar = {
   async showMenu({ rows, maxVh = 66 }) {
     if (!this.el) await this.mount();
     this.hideMenu();
-    const cfg = this._cfg || (await MudraConfig.all());
+    const cfg = await MudraConfig.all();
     const tint = MudraConfig.withAlpha(cfg.cmdBg, cfg.cmdOpacity);
     const fg = MudraConfig.fgFor(cfg.cmdBg, cfg.cmdFg);
 
