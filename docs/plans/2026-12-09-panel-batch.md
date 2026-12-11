@@ -10,7 +10,7 @@
   非空时点头部 = 暂存并置空，空时点头部 = 取回；面板头部两个阈值 chip 传 `quick`（一次点掉过滤，
   再一次恢复），行内评分 chip 不传（仍靠点中同一枚 rung 取消，防误触）。reflux 门 15/15，其中
   两条专测"放下 / 取回"。
-落点：`crates/mudra-panel/src/lib.rs`、`crates/mudra-panel/css.css`、
+落点：`crates/mudra-panel/src/lib.rs`、`crates/mudra-panel/styles.css`、
 `crates/tag-forest/src/leptos.rs`（仅第 4 条可能触及）
 
 ## 1. 状态位图标：关闭 = 空心方块，删除 = X
@@ -52,7 +52,7 @@ X 与空心方块都画成 SVG，和 check/圆环同一套描边，不再混用�
 
 ## 3. 行距可调
 
-现状：行高由 `.ncard { padding: 2px 10px }` 决定（css.css:145）。
+现状：行高由 `.ncard { padding: 2px 10px }` 决定（styles.css:145）。
 
 改法：`.ncard { padding: var(--rowpad, 2px) 10px }`，`--rowpad` 写在 `main.tree` 上。
 入口是头部 `rankctl` 附近的一个图标按钮，循环三档：紧凑 1px / 标准 2px / 宽松 5px，
