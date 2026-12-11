@@ -146,7 +146,9 @@ fn config_endpoint_exposes_grouped_keys_the_extension_reads() {
     );
     assert_eq!(status, 200);
     let v: serde_json::Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(v["config"]["hintOpacity"], serde_json::json!(1));
+    // the shipped file does not carry hintOpacity: this pins the parser's
+    // built-in default, which is the value the extension actually gets
+    assert_eq!(v["config"]["hintOpacity"], serde_json::json!(0.42));
     assert_eq!(v["config"]["hintFontSize"], serde_json::json!(14));
     assert_eq!(v["config"]["seqTimeout"], serde_json::json!(1200));
 }

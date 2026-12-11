@@ -2468,7 +2468,8 @@ fn tag_crud_verbs_create_rename_move_and_delete() {
     let made = h
         .verb("/create_tag", json!({"name": "personal", "parent_id": sit.id}))
         .unwrap();
-    let personal = made["id"].as_u64().unwrap() as u32;
+    // `tag_id`, not `id`: the WS answer carries the request's id under `id`
+    let personal = made["tag_id"].as_u64().unwrap() as u32;
     assert!(h.store.tag_by_name("personal").unwrap().iter().any(|(k, _)| k.id == personal));
 
     // rename in place
