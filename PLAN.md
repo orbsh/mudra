@@ -88,7 +88,7 @@
 
 ## 待办（2026-12-11）
 
-- [ ] 导出过 md 的页面，点击优先打开那份 md；md 里按 `M` 打开原链接（2026-12-11 用户定）。现状：`m` 只写文件（`<data>/md/<标题>.md`），行上不留任何"已导出"的记录，所以列表无从知道该开哪个。缺口有三处：① 需要一个"url → md 文件"的对应——零 schema 的做法是导出时在 `<data>/md/` 维护一份索引（或启动时扫 frontmatter 的 `url:` 反查），要持久化位则等 `page_state` blob v2→v3；② 打开 md 需要一个阅读器（`docs/ideas/md-brief.md` §5，第三片），现在只有落盘没有渲染；③ `M` 的原料：导出文件的 frontmatter 已经带 `url:`，用户另提议在文档尾部再附一次原链接当作兜底。
+- [ ] 导出过 md 的页面，点击优先打开那份 md；md 里按 `M` 打开原链接（2026-12-11 用户定）。现状：`m` 只写文件（`<data>/md/<标题>.md`），行上不留任何"已导出"的记录，所以列表无从知道该开哪个。缺口有三处：① 需要一个"url → md 文件"的对应——零 schema 的做法是导出时在 `<data>/md/` 维护一份索引（或启动时扫 frontmatter 的 `url:` 反查），要持久化位则等 `page_state` blob v2→v3；② 打开 md 需要一个阅读器（`docs/ideas/md-brief.md` §5，第三片），现在只有落盘没有渲染；③ `M` 的原料就是 frontmatter 的 `url:`——**不在文档尾部重复附原链接**（2026-12-11 定：已经有了就不再写第二遍）。
 - [ ] `tag_crud_verbs_create_rename_move_and_delete` 长期红：`control_test` 里 `tag_by_name("situation")` 取不到 isolated 标签，测试套件因此一直挂着 1 failed——回归信号被噪音盖住，要先修好它（或证明测试假设已过时）。
 
 ## 排除的方案

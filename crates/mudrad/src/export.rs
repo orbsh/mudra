@@ -202,7 +202,53 @@ pub fn write_page(
     body.push_str(markdown.trim_end());
     body.push('\n');
     let (path, _) = write_at(&dir, &base, &body)?;
+    // The store says the page exists; this says a copy of it exists on disk, and
+    // where. Nothing about the path is derivable — the export directory is
+    // free-form and the file names number themselves on collision — so the one
+    // moment the answer is known is right here.
+    if !url.trim().is_empty() {
+        index_put(data_dir, url.trim(), &path)?;
+    }
     Ok((path.clone(), crate::interchange::display_path(&path)))
+}
+
+/// The record of exported copies: `<data>/md/index.tsv`, one line per page,
+/// `url<TAB>absolute path`. Deliberately not in the store: an export is a file on
+/// this machine, and a page row that has to be migrated to learn about it would
+/// be a schema change for a fact the filesystem already holds.
+pub fn index_get(data_dir: &Path, url: &str) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(index_file(data_dir)).ok()?;
+    let want = url.trim();
+    text.lines()
+        .filter_map(|l| l.split_once('\t'))
+        .find(|(u, _)| *u == want)
+        .map(|(_, p)| PathBuf::from(p.trim()))
+        .filter(|p| p.is_file())
+}
+
+/// Replace this url's line (one page, one copy: a re-export overwrites the file
+/// and must not leave the old path behind as a second claim).
+pub fn index_put(data_dir: &Path, url: &str, path: &Path) -> Result<(), String> {
+    let file = index_file(data_dir);
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
+    let want = url.trim();
+    let mut rows: Vec<String> = std::fs::read_to_string(&file)
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| !l.starts_with(&format!("{want}\t")))
+        .map(str::to_string)
+        .collect();
+    rows.push(format!("{want}\t{}", path.display()));
+    let body = format!("{}\n", rows.join("\n"));
+    let tmp = file.with_file_name(".index.tsv.tmp");
+    std::fs::write(&tmp, body).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, &file).map_err(|e| format!("{}: {e}", file.display()))
+}
+
+fn index_file(data_dir: &Path) -> PathBuf {
+    data_dir.join(SUBDIR).join("index.tsv")
 }
 
 /// A document the caller wrote: no frontmatter of ours is added, because its head
@@ -430,6 +476,47 @@ fn yaml_title(title: &str) -> String {
 }
 
 #[cfg(test)]
+mod index_tests {
+    use super::*;
+
+    #[test]
+    fn a_page_is_recorded_once_and_a_re_export_replaces_the_line() {
+        let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let dir = tmp.path();
+        let cfg = json!({"export": {"frontmatter": false}});
+        let (first, _) =
+            write_page(&cfg, &dir, "https://a.test/x", "A", "# one\n\ntext").unwrap();
+        let got = index_get(&dir, "https://a.test/x").expect("recorded");
+        assert_eq!(got, first);
+
+        // the same page again, now with a title that lands on a new file name
+        let (second, _) =
+            write_page(&cfg, &dir, "https://a.test/x", "A", "# two\n\nmore").unwrap();
+        assert_ne!(first, second, "collision naming gives a new file");
+        assert_eq!(
+            index_get(&dir, "https://a.test/x").unwrap(),
+            second,
+            "one page, one copy: the old path is not a second claim"
+        );
+        let rows = std::fs::read_to_string(index_file(&dir)).unwrap();
+        assert_eq!(rows.lines().count(), 1, "{rows}");
+    }
+
+    #[test]
+    fn a_deleted_file_is_no_longer_an_export() {
+        let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let dir = tmp.path();
+        let cfg = json!({"export": {"frontmatter": false}});
+        let (path, _) = write_page(&cfg, &dir, "https://b.test/y", "B", "x").unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(
+            index_get(&dir, "https://b.test/y").is_none(),
+            "the record points at a file; a missing file is not a copy"
+        );
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -545,7 +632,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
         let target = dir.path().join("notes");
         let c = json!({"export": {"dir": target.to_string_lossy()}});
-        let (first, _) = write_page(&c, std::path::Path::new("/data"), "https://example.com/a", "A page", "body\n")
+        // the data dir is where the export record lives, so it must be real too
+        let data = dir.path().join("data");
+        let (first, _) = write_page(&c, &data, "https://example.com/a", "A page", "body\n")
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             first
@@ -557,7 +646,7 @@ mod tests {
         let text = std::fs::read_to_string(&first).unwrap_or_else(|e| panic!("{e}"));
         assert!(text.starts_with("---\ntitle: \"A page\"\nurl: https://example.com/a\nexported: "));
         assert!(text.ends_with("---\n\nbody\n"));
-        let (second, _) = write_page(&c, std::path::Path::new("/data"), "https://example.com/a", "A page", "more\n")
+        let (second, _) = write_page(&c, &data, "https://example.com/a", "A page", "more\n")
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             second
@@ -572,7 +661,8 @@ mod tests {
     fn frontmatter_can_be_switched_off() {
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
         let c = json!({"export": {"dir": dir.path().to_string_lossy(), "frontmatter": false}});
-        let (path, _) = write_page(&c, std::path::Path::new("/data"), "https://example.com/a", "Plain", "body")
+        let data = dir.path().join("data");
+        let (path, _) = write_page(&c, &data, "https://example.com/a", "Plain", "body")
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(std::fs::read_to_string(path).unwrap_or_default(), "body\n");
     }

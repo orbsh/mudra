@@ -303,6 +303,10 @@ impl Harness {
             dir.path().join("out").display()
         );
         std::fs::write(dir.path().join("config.kdl"), cfg).unwrap();
+        // The export verbs resolve their data directory through `mudra_home`;
+        // without this the test writes notes (and the export record) into the
+        // reader's real `~/.local/share/mudra`.
+        mudrad::spawn::set_home(dir.path().join("home"));
         Harness {
             _dir: dir,
             store,

@@ -362,10 +362,28 @@ pub fn spawn_detached_session(cmd: &mut std::process::Command) -> io::Result<u32
     Ok(pid)
 }
 
+thread_local! {
+    /// A data directory for THIS thread only. Tests point their own thread at a
+    /// temp dir instead of setting `MUDRA_HOME` for the process, which parallel
+    /// tests would then fight over (and which Rust makes unsafe to write from a
+    /// test at all). The daemon sets nothing: its threads all read the platform's.
+    static HOME: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Point this thread's `mudra_home()` somewhere else. Used by tests so an export
+/// does not land in the reader's real notes.
+pub fn set_home(dir: impl Into<PathBuf>) {
+    let dir = dir.into();
+    HOME.with(|h| *h.borrow_mut() = Some(dir));
+}
+
 /// Data directory: `MUDRA_HOME` override, else the platform's root
 /// (`~/.local/share/mudra` on Linux). See `os::Os::data_dir` for why this is
 /// fallible rather than invented.
 pub fn mudra_home() -> Result<PathBuf, String> {
+    if let Some(dir) = HOME.with(|h| h.borrow().clone()) {
+        return Ok(dir);
+    }
     crate::os::platform().data_dir()
 }
 

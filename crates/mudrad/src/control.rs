@@ -193,6 +193,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
             // apart from `/export`, which is the history interchange.
             "/export_rules" => self.export_rules(body),
             "/export_md" => self.export_md(body),
+            "/exported" => self.exported(body),
             other => Err(format!("unknown endpoint {other}")),
         }
     }
@@ -830,6 +831,26 @@ impl<'a, R: Runtime> Controller<'a, R> {
     /// POST /export_md {url, title, markdown} — write one page under the
     /// configured directory. `display` is the path with `$HOME` shortened for
     /// the status bar; `path` is absolute.
+    /// POST /exported {url} — does this page have a markdown copy on disk, and
+    /// where. Asked before offering the copy: an export is a file, and a file can
+    /// be deleted from outside mudra, so the answer is the disk's, not a flag's.
+    pub fn exported(&mut self, body: &Value) -> Result<Value, String> {
+        let url = body.get("url").and_then(Value::as_str).unwrap_or("").trim();
+        if url.is_empty() {
+            return Err("url required".into());
+        }
+        let data_dir = crate::spawn::mudra_home()?;
+        Ok(match crate::export::index_get(&data_dir, url) {
+            Some(path) => json!({
+                "ok": true,
+                "url": url,
+                "path": crate::interchange::display_path(&path),
+                "absolute": path,
+            }),
+            None => json!({"ok": true, "url": url, "path": Value::Null}),
+        })
+    }
+
     pub fn export_md(&mut self, body: &Value) -> Result<Value, String> {
         let url = body.get("url").and_then(Value::as_str).unwrap_or_default();
         let title = body
