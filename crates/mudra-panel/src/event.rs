@@ -22,13 +22,13 @@ use wasm_bindgen_futures::spawn_local;
 use crate::http::{self, EventRow};
 
 /// The view key the panel switches on (lib.rs's tab and branch read it).
-pub const VIEW: &str = "events";
+pub const VIEW: &str = "event";
 
 /// The tail window (the daemon caps at 500).
 const TAIL: u64 = 200;
 
 #[component]
-pub fn EventsView(view: ReadSignal<String>, tick: ReadSignal<u64>) -> impl IntoView {
+pub fn EventView(view: ReadSignal<String>, tick: ReadSignal<u64>) -> impl IntoView {
     let (rows, set_rows) = signal(Arc::new(Vec::<EventRow>::new()));
     let (head, set_head) = signal(0u64);
     let (sel, set_sel) = signal(Arc::new(Vec::<String>::new()));

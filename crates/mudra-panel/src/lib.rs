@@ -31,12 +31,12 @@
 // denied (a panicking test is a failing test). `cfg(test)` is on only for this
 // crate's own test build; `tests/` crates set the same line at their own root.
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unwrap_in_result, clippy::panic_in_result_fn))]
-pub mod events;
-pub mod hooks;
-pub mod tags;
+pub mod event;
+pub mod hook;
+pub mod tag;
 pub mod adblock;
-pub mod exportcfg;
-pub mod settings;
+pub mod extractor;
+pub mod setting;
 pub mod http;
 pub mod remote;
 pub mod schema;
@@ -520,7 +520,7 @@ pub fn App() -> impl IntoView {
     // the surface switch (page tree / event log / hook list) and the
     // epoch hint as a counter: the log and hook views re-read on it, and
     // neither brings a push channel of its own
-    let (view, set_view) = signal("pages".to_string());
+    let (view, set_view) = signal("page".to_string());
     let (tick, set_tick) = signal(0u64);
 
     // Alt+1..5 picks a surface, numbered in the order the rail shows them. The
@@ -530,13 +530,13 @@ pub fn App() -> impl IntoView {
     {
         use wasm_bindgen::JsCast;
         let views: [&'static str; 7] = [
-            "pages",
-            tags::VIEW,
-            hooks::VIEW,
+            "page",
+            tag::VIEW,
+            hook::VIEW,
             adblock::VIEW,
-            events::VIEW,
-            exportcfg::VIEW,
-            settings::VIEW,
+            event::VIEW,
+            extractor::VIEW,
+            setting::VIEW,
         ];
         let keys = Closure::<dyn Fn(web_sys::KeyboardEvent)>::new(
             move |e: web_sys::KeyboardEvent| {
@@ -1085,15 +1085,15 @@ pub fn App() -> impl IntoView {
     // into a printer reads, not the one a book spine does.
     let side = view! {
         <nav class="side">
-            <ViewTab name="pages" label="pages" view=view set_view=set_view />
-            <ViewTab name=tags::VIEW label="tags" view=view set_view=set_view />
-            <ViewTab name=hooks::VIEW label="hooks" view=view set_view=set_view />
+            <ViewTab name="page" label="page" view=view set_view=set_view />
+            <ViewTab name=tag::VIEW label="tag" view=view set_view=set_view />
+            <ViewTab name=hook::VIEW label="hook" view=view set_view=set_view />
             <ViewTab name=adblock::VIEW label="adblock" view=view set_view=set_view />
-            <ViewTab name=events::VIEW label="events" view=view set_view=set_view />
+            <ViewTab name=event::VIEW label="event" view=view set_view=set_view />
             // one table per page: adblock has its own, export has this one, and
             // settings — the presentation half of config.kdl — sits last
-            <ViewTab name=exportcfg::VIEW label="export" view=view set_view=set_view />
-            <ViewTab name=settings::VIEW label="settings" view=view set_view=set_view />
+            <ViewTab name=extractor::VIEW label="extractor" view=view set_view=set_view />
+            <ViewTab name=setting::VIEW label="setting" view=view set_view=set_view />
         </nav>
     };
 
@@ -1101,7 +1101,7 @@ pub fn App() -> impl IntoView {
     // their own header inside their view, so an empty strip here would be
     // a border with nothing under it
     let hdr = view! {
-        <Show when=move || view.get() == "pages" fallback=|| ()>
+        <Show when=move || view.get() == "page" fallback=|| ()>
             <header class="hdr">
                 {
                     // the tree's controls need the panel-state handle by
@@ -1416,7 +1416,7 @@ pub fn App() -> impl IntoView {
                 maybe_grow();
             }
         >
-            <Show when=move || view.get() == "pages" fallback=|| ()>
+            <Show when=move || view.get() == "page" fallback=|| ()>
                 <For
                     each=move || flatten(&tree.get(), limit.get())
                     // The key is the row's DATA, not its allocation. A delta replaces the list
@@ -1451,23 +1451,23 @@ pub fn App() -> impl IntoView {
                     }
                 />
             </Show>
-            <Show when=move || view.get() == events::VIEW fallback=|| ()>
-                <events::EventsView view=view tick=tick />
+            <Show when=move || view.get() == event::VIEW fallback=|| ()>
+                <event::EventView view=view tick=tick />
             </Show>
-            <Show when=move || view.get() == hooks::VIEW fallback=|| ()>
-                <hooks::HooksView view=view tick=tick />
+            <Show when=move || view.get() == hook::VIEW fallback=|| ()>
+                <hook::HookView view=view tick=tick />
             </Show>
-            <Show when=move || view.get() == tags::VIEW fallback=|| ()>
-                <tags::TagsView roots=roots tick=tick />
+            <Show when=move || view.get() == tag::VIEW fallback=|| ()>
+                <tag::TagView roots=roots tick=tick />
             </Show>
             <Show when=move || view.get() == adblock::VIEW fallback=|| ()>
                 <adblock::AdblockView view=view tick=tick />
             </Show>
-            <Show when=move || view.get() == exportcfg::VIEW fallback=|| ()>
-                <exportcfg::ExportView view=view tick=tick />
+            <Show when=move || view.get() == extractor::VIEW fallback=|| ()>
+                <extractor::ExtractorView view=view tick=tick />
             </Show>
-            <Show when=move || view.get() == settings::VIEW fallback=|| ()>
-                <settings::SettingsView view=view tick=tick />
+            <Show when=move || view.get() == setting::VIEW fallback=|| ()>
+                <setting::SettingsView view=view tick=tick />
             </Show>
         </main>
     };
@@ -1622,8 +1622,8 @@ pub fn App() -> impl IntoView {
     }
 }
 
-/// One surface-switch button. `name` is the view key (`events::VIEW` /
-/// `hooks::VIEW` keep the tabs and the branches on one spelling), `label`
+/// One surface-switch button. `name` is the view key (`event::VIEW` /
+/// `hook::VIEW` keep the tabs and the branches on one spelling), `label`
 /// is what the operator reads.
 #[component]
 fn ViewTab(

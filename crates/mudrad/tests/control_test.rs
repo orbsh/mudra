@@ -299,7 +299,7 @@ impl Harness {
         // the daemon layer the export verbs read: a global rule and one site
         // rule, so both resolution and the write path have something to prove
         let cfg = format!(
-            "export {{\n    dir \"{}\"\n    \"mp.weixin.qq.com\" {{ images \"drop\" }}\n}}\n",
+            "extract {{\n    dir \"{}\"\n    \"mp.weixin.qq.com\" {{ images \"drop\" }}\n}}\n",
             dir.path().join("out").display()
         );
         std::fs::write(dir.path().join("config.kdl"), cfg).unwrap();
@@ -1846,13 +1846,13 @@ fn export_verbs_resolve_rules_and_write_the_file() {
     let mut h = Harness::new();
     let site = h
         .verb(
-            "/export_rules",
+            "/extract_rules",
             json!({"url": "https://mp.weixin.qq.com/s/x"}),
         )
         .unwrap();
     assert_eq!(site["rules"]["images"], json!("drop"));
     let plain = h
-        .verb("/export_rules", json!({"url": "https://example.com/a"}))
+        .verb("/extract_rules", json!({"url": "https://example.com/a"}))
         .unwrap();
     assert_eq!(
         plain["rules"]["images"],
@@ -1860,7 +1860,7 @@ fn export_verbs_resolve_rules_and_write_the_file() {
         "global rule applies"
     );
     assert_eq!(plain["rules"]["minWidth"], json!(120));
-    assert!(h.verb("/export_rules", json!({})).is_err(), "url required");
+    assert!(h.verb("/extract_rules", json!({})).is_err(), "url required");
 
     // long enough to be a document: the floor refuses what an extractor found
     // almost nothing of (a captcha, a login wall, an error page)

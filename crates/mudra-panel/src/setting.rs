@@ -20,7 +20,7 @@ use wasm_bindgen_futures::spawn_local;
 
 use crate::http;
 
-pub const VIEW: &str = "settings";
+pub const VIEW: &str = "setting";
 
 // ================= colour =================
 //

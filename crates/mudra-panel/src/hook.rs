@@ -21,7 +21,7 @@ use wasm_bindgen_futures::spawn_local;
 use crate::http::{self, HookRow};
 
 /// The view key the panel switches on (lib.rs's tab and branch read it).
-pub const VIEW: &str = "hooks";
+pub const VIEW: &str = "hook";
 
 /// What the editor holds. Deliberately a plain mutex'd draft and NOT a
 /// signal: binding the fields reactively would write the value back into
@@ -39,7 +39,7 @@ struct Draft {
 }
 
 #[component]
-pub fn HooksView(view: ReadSignal<String>, tick: ReadSignal<u64>) -> impl IntoView {
+pub fn HookView(view: ReadSignal<String>, tick: ReadSignal<u64>) -> impl IntoView {
     let (rows, set_rows) = signal(Arc::new(Vec::<HookRow>::new()));
     let (err, set_err) = signal(String::new());
     let (open, set_open) = signal(false);

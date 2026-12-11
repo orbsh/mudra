@@ -1,4 +1,6 @@
-//! Export templates — the table `/export_rules` answers from.
+//! Extractors — the table `/extract_rules` answers from: how a page's content is
+//! found, not how the result is written. Export is the other half (`m` on a page),
+//! and today it has one format; this page would not change if it grew another.
 //!
 //! Same split as `/adblock`: the config file holds what NixOS has to own (the
 //! defaults, the machine's paths), and everything a person tunes by looking at the
@@ -12,14 +14,14 @@ use wasm_bindgen_futures::spawn_local;
 
 use crate::http;
 
-pub const VIEW: &str = "export";
+pub const VIEW: &str = "extractor";
 
 /// One row is a template (`tpl:name`) or a host's binding (`site:host`). One way to
 /// edit: click the row, it loads into the form, change, save. Not one input per
 /// field in place — ten fields would turn a row into a grid.
 #[component]
-pub fn ExportView(view: ReadSignal<String>, tick: ReadSignal<u64>) -> impl IntoView {
-    let (rows, set_rows) = signal(Arc::new(Vec::<http::ExportRuleRow>::new()));
+pub fn ExtractorView(view: ReadSignal<String>, tick: ReadSignal<u64>) -> impl IntoView {
+    let (rows, set_rows) = signal(Arc::new(Vec::<http::ExtractRuleRow>::new()));
     let (err, set_err) = signal(String::new());
     let (seq, set_seq) = signal(0u64);
     // Controlled inputs: a row has to be loaded INTO the form, which is the one
@@ -42,7 +44,7 @@ pub fn ExportView(view: ReadSignal<String>, tick: ReadSignal<u64>) -> impl IntoV
         move || {
             crate::later(&pull_at, 150, move || {
                 spawn_local(async move {
-                    match http::export_rules().await {
+                    match http::extract_rules().await {
                         Ok(r) => {
                             set_rows.set(Arc::new(r.rules));
                             set_err.set(String::new());
@@ -94,7 +96,7 @@ pub fn ExportView(view: ReadSignal<String>, tick: ReadSignal<u64>) -> impl IntoV
             if let Ok(n) = min_width.get_untracked().trim().parse::<u64>() {
                 body["minWidth"] = serde_json::json!(n);
             }
-            post("/export_rule_set", body);
+            post("/extract_rule_set", body);
         })
     };
 
@@ -108,12 +110,12 @@ pub fn ExportView(view: ReadSignal<String>, tick: ReadSignal<u64>) -> impl IntoV
                 })
                 .unwrap_or(false);
             if ok {
-                post("/export_rule_del", serde_json::json!({ "key": k }));
+                post("/extract_rule_del", serde_json::json!({ "key": k }));
             }
         })
     };
 
-    let load: Arc<dyn Fn(http::ExportRuleRow) + Send + Sync> = Arc::new(move |r| {
+    let load: Arc<dyn Fn(http::ExtractRuleRow) + Send + Sync> = Arc::new(move |r| {
         set_key.set(r.key.clone());
         set_template.set(r.template.clone());
         set_content.set(r.content.clone());
@@ -191,7 +193,7 @@ pub fn ExportView(view: ReadSignal<String>, tick: ReadSignal<u64>) -> impl IntoV
                     key=|r| (r.key.clone(), r.updated_at, r.enabled, r.filename.clone())
                     children={
                         let (load, remove) = (Arc::clone(&load), Arc::clone(&remove));
-                        move |r: http::ExportRuleRow| {
+                        move |r: http::ExtractRuleRow| {
                             let (load, remove) = (Arc::clone(&load), Arc::clone(&remove));
                             let k = r.key.clone();
                             let (r1, k1) = (r.clone(), k.clone());

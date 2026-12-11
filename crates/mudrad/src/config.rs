@@ -319,7 +319,7 @@ pub fn apply_overrides(cfg: &mut Value, overrides: &[(String, String)]) -> Vec<S
 /// global rule; a child with its own block is a per-host rule keyed by the
 /// node name (a host or host suffix) and its children use this same table.
 /// `dir` is the one key the extension never sees: only the daemon writes.
-const EXPORT_KEYS: &[(&str, &str)] = &[
+const EXTRACT_KEYS: &[(&str, &str)] = &[
     ("dir", "dir"),
     ("frontmatter", "frontmatter"),
     ("content", "content"),
@@ -330,7 +330,7 @@ const EXPORT_KEYS: &[(&str, &str)] = &[
     ("maxImages", "maxImages"),
 ];
 
-const EXPORT_INT_KEYS: &[&str] = &["minWidth", "minHeight", "maxImages"];
+const EXTRACT_INT_KEYS: &[&str] = &["minWidth", "minHeight", "maxImages"];
 
 /// Render a KDL value as JSON. `wants_int`: integer-valued setting —
 /// a whole-number float is admitted and narrowed to i64 (mirrors the
@@ -470,14 +470,14 @@ pub fn parse(text: &str) -> Result<Value, String> {
                     kb.insert(child.name().value().to_string(), to_json(value, false));
                 }
             }
-        } else if gname == "export" {
+        } else if gname == "extract" {
             // Structured (ADR-export): scalar children are the global rule;
             // a child node with a block is a per-host rule whose node name
             // is the host (or a host suffix). Repeated node names would fold
             // into one key, which is why sites are keyed by name instead of
             // listed.
             let ex = out
-                .entry("export")
+                .entry("extract")
                 .or_insert_with(|| Value::Object(serde_json::Map::new()));
             // just created/kept as an object: the arm is the only reachable one
             let Some(ex) = ex.as_object_mut() else {
@@ -486,7 +486,7 @@ pub fn parse(text: &str) -> Result<Value, String> {
             for child in children(group) {
                 let cname = child.name().value();
                 if let Some(value) = first_arg(child) {
-                    let Some(key) = EXPORT_KEYS
+                    let Some(key) = EXTRACT_KEYS
                         .iter()
                         .find(|(c, _)| *c == cname)
                         .map(|(_, k)| *k)
@@ -495,7 +495,7 @@ pub fn parse(text: &str) -> Result<Value, String> {
                     };
                     ex.insert(
                         key.to_string(),
-                        to_json(value, EXPORT_INT_KEYS.contains(&key)),
+                        to_json(value, EXTRACT_INT_KEYS.contains(&key)),
                     );
                     continue;
                 }
@@ -504,7 +504,7 @@ pub fn parse(text: &str) -> Result<Value, String> {
                 for opt in children(child) {
                     let Some(arg) = first_arg(opt) else { continue };
                     let oname = opt.name().value();
-                    let Some(key) = EXPORT_KEYS
+                    let Some(key) = EXTRACT_KEYS
                         .iter()
                         .find(|(c, _)| *c == oname)
                         .map(|(_, k)| *k)
@@ -513,7 +513,7 @@ pub fn parse(text: &str) -> Result<Value, String> {
                     };
                     rule.insert(
                         key.to_string(),
-                        to_json(arg, EXPORT_INT_KEYS.contains(&key)),
+                        to_json(arg, EXTRACT_INT_KEYS.contains(&key)),
                     );
                 }
                 let sites = ex
@@ -538,7 +538,7 @@ fn apply_layer(base: &mut serde_json::Map<String, Value>, parsed: Value) {
         return;
     };
     let mut mergeable: Vec<(&str, serde_json::Map<String, Value>)> = Vec::new();
-    for key in ["keybindings", "extensions", "export"] {
+    for key in ["keybindings", "extensions", "extract"] {
         if let Some(Value::Object(group)) = parsed.remove(key)
             && !group.is_empty()
         {
@@ -935,10 +935,10 @@ scroll { stepLines 4 }
         // map for per-host rules (keyed by node name — repeated KDL nodes fold)
         // no `dir` in the shipped config: the default is `<data>/md`, next to
         // the pictures, and a test that pins a home path would pin the old one
-        assert_eq!(cfg["export"]["dir"], serde_json::Value::Null);
-        assert_eq!(cfg["export"]["frontmatter"], json!(true));
-        assert_eq!(cfg["export"]["minWidth"], json!(120));
-        assert_eq!(cfg["export"]["maxImages"], json!(200));
+        assert_eq!(cfg["extract"]["dir"], serde_json::Value::Null);
+        assert_eq!(cfg["extract"]["frontmatter"], json!(true));
+        assert_eq!(cfg["extract"]["minWidth"], json!(120));
+        assert_eq!(cfg["extract"]["maxImages"], json!(200));
         // em, and a float must stay a float (the panel multiplies it as one)
         assert_eq!(cfg["indent"], json!(1.4));
         // the shipped file carries no key overrides on purpose: the layout lives in

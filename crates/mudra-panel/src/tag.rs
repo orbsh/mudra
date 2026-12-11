@@ -18,7 +18,7 @@ use wasm_bindgen_futures::spawn_local;
 use crate::http::{self, TagNode};
 
 /// The view key the panel switches on (lib.rs's tab and branch read it).
-pub const VIEW: &str = "tags";
+pub const VIEW: &str = "tag";
 
 /// Node box and the gaps between columns/rows: one place, so the SVG edges and
 /// the boxes cannot disagree about where a node ends.
@@ -186,7 +186,7 @@ fn edge(parent: &Placed, child: &Placed) -> String {
 }
 
 #[component]
-pub fn TagsView(roots: ReadSignal<Arc<Vec<TagNode>>>, tick: ReadSignal<u64>) -> impl IntoView {
+pub fn TagView(roots: ReadSignal<Arc<Vec<TagNode>>>, tick: ReadSignal<u64>) -> impl IntoView {
     let (seq, set_seq) = signal(0u64);
     let (err, set_err) = signal(String::new());
     let editing = RwSignal::new(None::<u32>);

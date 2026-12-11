@@ -69,12 +69,15 @@ scroll {
 //     exclude "https://vault.bitwarden.com"
 // }
 
-// Markdown export (`m` on a page, or `:exportMd`). The rules are applied in
-// the page; the daemon owns the directory, the file name and the frontmatter.
+// How a page becomes a markdown document (`m`, or `:exportMd`). The selectors are
+// applied in the page; the daemon owns the directory, the file name and the
+// frontmatter. One group, not two: a host's selectors and the name of the file
+// they produce only make sense together, and splitting them would let the two
+// halves of one rule drift apart.
 // A child node with a block is a per-host rule: its name is the host (or a
 // host suffix, longest match wins), and only the fields it names override the
 // globals below — a site that sets `images` keeps the global `drop`.
-export {
+extract {
     // No `dir` = `<data>/md`, next to `thumbs/`. A `dir` here (or in local.kdl)
     // overrides it; ~ and relative paths resolve against HOME.
     frontmatter true                        // title/url/exported block at the top of each file

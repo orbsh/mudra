@@ -513,7 +513,7 @@
   // ---- markdown export (`m`) ------------------------------------------------
   // The DOM only exists here, so the page does the conversion; mudrad owns the
   // directory, the filename and the frontmatter and never parses HTML. Rules
-  // arrive per page from config.kdl (`export_rules`): a content selector
+  // arrive per page from config.kdl (`extract_rules`): a content selector
   // chain, a drop list, and the image policy.
   const MD_SKIP = new Set(["SCRIPT","STYLE","NOSCRIPT","TEMPLATE","IFRAME","SVG","CANVAS","OBJECT","EMBED","INPUT","BUTTON","SELECT","TEXTAREA","AUDIO","VIDEO"]);
   const MD_BLOCK = new Set(["P","DIV","SECTION","ARTICLE","MAIN","HEADER","FOOTER","ASIDE","FIGURE","FIGCAPTION","H1","H2","H3","H4","H5","H6","UL","OL","LI","BLOCKQUOTE","PRE","TABLE","THEAD","TBODY","TR","TD","TH","HR","DL","DT","DD","ADDRESS","DETAILS","SUMMARY","FIELDSET","FORM"]);
@@ -736,7 +736,7 @@
     // the console is the UI, not a document; exporting it would save the panel
     if (isConsolePage()) return flashBar("the console page is not exported");
     const url = location.href;
-    const r = await send({ type: "export_rules", url });
+    const r = await send({ type: "extract_rules", url });
     if (r && r.ok === false) return flashBar(r.err || "export rules failed");
     const got = pageAsMarkdown((r && r.rules) || {});
     const markdown = got.markdown;

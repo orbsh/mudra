@@ -304,11 +304,11 @@ pub async fn adblock_list() -> Result<AdRules, String> {
     call_json("/adblock_list", serde_json::json!({})).await
 }
 
-/// One row of the export table: a template (`tpl:name`) or a host's binding
+/// One row of the extraction table: a template (`tpl:name`) or a host's binding
 /// (`site:host`). Fields come back as the daemon stores them, empty meaning
 /// "not set here".
 #[derive(serde::Deserialize, Clone, Debug)]
-pub struct ExportRuleRow {
+pub struct ExtractRuleRow {
     #[serde(default)]
     pub key: String,
     #[serde(default)]
@@ -336,13 +336,13 @@ pub struct ExportRuleRow {
 }
 
 #[derive(serde::Deserialize, Clone, Debug)]
-pub struct ExportRules {
+pub struct ExtractRules {
     #[serde(default)]
-    pub rules: Vec<ExportRuleRow>,
+    pub rules: Vec<ExtractRuleRow>,
 }
 
-pub async fn export_rules() -> Result<ExportRules, String> {
-    call_json("/export_rule_ls", serde_json::json!({})).await
+pub async fn extract_rules() -> Result<ExtractRules, String> {
+    call_json("/extract_rule_ls", serde_json::json!({})).await
 }
 
 /// One extension-facing config key: its type, the value in force (file and store

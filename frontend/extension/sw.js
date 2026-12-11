@@ -131,9 +131,9 @@ async function handle(msg, tabId) {
       await chrome.tabs.remove(tabId);
       return { ok: true };
     }
-    case "export_rules": {
+    case "extract_rules": {
       // `m`: the export group from config.kdl, resolved for this page's url
-      return post("/export_rules", { url: msg.url });
+      return post("/extract_rules", { url: msg.url });
     }
     case "export_md": {
       // the page sends its markdown; mudrad owns the directory and the file

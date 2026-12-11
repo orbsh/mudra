@@ -16,14 +16,14 @@
 
 ## 存哪
 
-默认为 mudra 自己的数据目录下的 `md/`（Linux 上 `~/.local/share/mudra/md/`，与截图目录 `thumbs/` 同级）——导出的页面是 mudra 对"我留存了什么"的记录，不该散在读的 home 里。`export { dir … }` 可以改到别处。
+默认为 mudra 自己的数据目录下的 `md/`（Linux 上 `~/.local/share/mudra/md/`，与截图目录 `thumbs/` 同级）——导出的页面是 mudra 对"我留存了什么"的记录，不该散在读的 home 里。`extract { dir … }` 可以改到别处。
 
 ## 配置
 
-`config.kdl` 的 `export` 组（机器层 `local.kdl` 同样生效）：
+`config.kdl` 的 `extract` 组（机器层 `local.kdl` 同样生效）：
 
 ```kdl
-export {
+extract {
     dir "~/notes/mudra"                     // 不给就用 <data>/md（与 thumbs/ 同级）；~ 与相对路径相对 HOME
     frontmatter true                        // 文件头 title/url/exported
     content "article, main, [role=main]"    // 正文区域：选择器链，第一个命中的胜出；全不中退 body
@@ -42,10 +42,10 @@ export {
 
 ## 站点规则
 
-`export` 里带子块的节点名就是主机（或主机后缀）：
+`extract` 里带子块的节点名就是主机（或主机后缀）：
 
 ```kdl
-export {
+extract {
     content "article, main"
     images "keep"
     "weixin.qq.com" { images "drop" }        // 所有子域
@@ -83,7 +83,7 @@ export {
 
 ## 端点（实现备注）
 
-- `POST /export_rules {url}` → `{ok, rules}`：默认值 ← `export` 全局标量 ← 由宽到窄的站点规则；只带页面需要的字段（`content`/`drop`/`images`/`minWidth`/`minHeight`/`maxImages`），`dir` 与 `frontmatter` 留在 daemon。
+- `POST /extract_rules {url}` → `{ok, rules}`：默认值 ← `extract` 全局标量 ← 由宽到窄的站点规则；只带页面需要的字段（`content`/`drop`/`images`/`minWidth`/`minHeight`/`maxImages`），`dir` 与 `frontmatter` 留在 daemon。
 - `POST /export_md {url, title, markdown}` → `{ok, path, display}`：`display` 把 `$HOME` 缩成 `~`，状态条显示它。
 - 规则每次导出现读三层配置，改 `config.kdl` 不用重启 daemon；`:set` 管的是 chrome.storage 里的扩展配置，改不到导出规则。
 

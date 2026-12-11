@@ -52,9 +52,9 @@ pub fn defaults() -> Value {
 /// can only write files ships defaults, the hand that can click wins).
 ///
 /// `dir` and `frontmatter` stay daemon-side — they never travel to the extension.
-pub fn rules_for(cfg: &Value, url: &str, rows: &[mudra_store::ExportRule]) -> Value {
+pub fn rules_for(cfg: &Value, url: &str, rows: &[mudra_store::ExtractRule]) -> Value {
     let mut out = defaults();
-    if let Some(group) = cfg.get("export").and_then(Value::as_object) {
+    if let Some(group) = cfg.get("extract").and_then(Value::as_object) {
         merge_rule(&mut out, group);
         if let (Some(sites), Some(host)) =
             (group.get("sites").and_then(Value::as_object), host_of(url))
@@ -85,8 +85,8 @@ pub fn rules_for(cfg: &Value, url: &str, rows: &[mudra_store::ExportRule]) -> Va
 /// (or `article`), then the site's own overrides from the broadest suffix to the
 /// longest. A site row that fills a field wins over its template's field; one
 /// that leaves it empty keeps whatever the layer below said.
-fn apply_store_rules(out: &mut Value, host: &str, rows: &[mudra_store::ExportRule]) {
-    let mut sites: Vec<&mudra_store::ExportRule> = rows
+fn apply_store_rules(out: &mut Value, host: &str, rows: &[mudra_store::ExtractRule]) {
+    let mut sites: Vec<&mudra_store::ExtractRule> = rows
         .iter()
         .filter(|r| r.enabled == 1)
         .filter(|r| {
@@ -116,7 +116,7 @@ fn apply_store_rules(out: &mut Value, host: &str, rows: &[mudra_store::ExportRul
 
 /// Fields a row sets are written; empty text and zero numbers mean "not set
 /// here" so a site that only changes `images` does not resend the selectors.
-fn merge_row(dst: &mut Value, r: &mudra_store::ExportRule) {
+fn merge_row(dst: &mut Value, r: &mudra_store::ExtractRule) {
     let Value::Object(dst) = dst else { return };
     for (key, value) in [
         ("content", &r.content),
@@ -162,9 +162,9 @@ fn merge_rule(dst: &mut Value, rule: &serde_json::Map<String, Value>) {
 /// The least text worth a note. An extractor that found almost nothing did not
 /// find a document: it found a login wall, a captcha, a "please enable
 /// JavaScript" interstitial or an error page, and saving that writes a note the
-/// reader has to notice and delete. `export { minChars 0 }` turns the floor off.
+/// reader has to notice and delete. `extract { minChars 0 }` turns the floor off.
 pub fn min_chars(cfg: &Value) -> usize {
-    cfg.get("export")
+    cfg.get("extract")
         .and_then(|e| e.get("minChars"))
         .and_then(Value::as_u64)
         .map(|n| n as usize)
@@ -177,7 +177,7 @@ pub const MIN_CHARS: usize = 120;
 
 pub fn dir_of(cfg: &Value, data_dir: &Path) -> PathBuf {
     match cfg
-        .get("export")
+        .get("extract")
         .and_then(|e| e.get("dir"))
         .and_then(Value::as_str)
         .map(str::trim)
@@ -652,7 +652,7 @@ fn bare_link(s: &str) -> (String, usize) {
 }
 
 fn frontmatter(cfg: &Value) -> bool {
-    cfg.get("export")
+    cfg.get("extract")
         .and_then(|e| e.get("frontmatter"))
         .and_then(Value::as_bool)
         .unwrap_or(true)
@@ -676,7 +676,7 @@ mod copy_tests {
     fn a_page_is_one_file_and_a_re_export_overwrites_it() {
         let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
         let dir = tmp.path().join("notes");
-        let cfg = json!({"export": {"dir": dir.to_string_lossy(), "frontmatter": false}});
+        let cfg = json!({"extract": {"dir": dir.to_string_lossy(), "frontmatter": false}});
         let rules = json!({"filename": "{title}"});
         let (first, _) = write_with(
             &cfg, tmp.path(), "https://a.test/x", "A", "one body long enough here for the test",
@@ -710,7 +710,7 @@ mod copy_tests {
     fn a_deleted_file_is_no_longer_a_copy() {
         let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
         let dir = tmp.path().join("notes");
-        let cfg = json!({"export": {"dir": dir.to_string_lossy(), "frontmatter": false}});
+        let cfg = json!({"extract": {"dir": dir.to_string_lossy(), "frontmatter": false}});
         let (path, _) = write_with(
             &cfg, tmp.path(), "https://b.test/y", "B", "body long enough here for the test",
             &Value::Null, &json!({}), 7,
@@ -755,7 +755,7 @@ mod tests {
         // to `thumbs/` unless the config names somewhere else.
         let data = std::path::Path::new("/data/mudra");
         assert_eq!(dir_of(&json!({}), data), data.join("md"));
-        let set = cfg("export {\n    dir \"/tmp/notes\"\n}\n");
+        let set = cfg("extract {\n    dir \"/tmp/notes\"\n}\n");
         assert_eq!(dir_of(&set, data), std::path::PathBuf::from("/tmp/notes"));
     }
 
@@ -769,7 +769,7 @@ mod tests {
 
     #[test]
     fn a_site_rule_overrides_only_the_fields_it_names() {
-        let c = cfg(r##"export {
+        let c = cfg(r##"extract {
                 content "main"
                 images "keep"
                 "mp.weixin.qq.com" { content "#js_content"; images "drop" }
@@ -786,9 +786,9 @@ mod tests {
     fn a_managed_template_is_what_the_site_names_and_a_site_row_wins_over_it() {
         // The config file ships nothing here: this is the console's table, and it
         // has to be able to say "wechat looks like this" without a rebuild.
-        let c = cfg("export {}");
+        let c = cfg("extract {}");
         let rows = vec![
-            mudra_store::ExportRule {
+            mudra_store::ExtractRule {
                 key: "tpl:wechat".into(),
                 content: "#js_content".into(),
                 images: "drop".into(),
@@ -798,7 +798,7 @@ mod tests {
                 enabled: 1,
                 ..Default::default()
             },
-            mudra_store::ExportRule {
+            mudra_store::ExtractRule {
                 key: "site:mp.weixin.qq.com".into(),
                 template: "wechat".into(),
                 enabled: 1,
@@ -820,7 +820,7 @@ mod tests {
 
         // and the site row's own fields beat its template's
         let mut narrow = rows.clone();
-        narrow.push(mudra_store::ExportRule {
+        narrow.push(mudra_store::ExtractRule {
             key: "site:mp.weixin.qq.com".into(),
             template: "wechat".into(),
             images: "keep".into(),
@@ -838,7 +838,7 @@ mod tests {
 
     #[test]
     fn site_rules_stack_from_broad_to_specific() {
-        let c = cfg(r##"export {
+        let c = cfg(r##"extract {
                 "weixin.qq.com" { images "drop" }
                 "mp.weixin.qq.com" { content "#js_content" }
             }"##);
@@ -854,7 +854,7 @@ mod tests {
 
     #[test]
     fn non_matching_hosts_and_bare_urls_fall_back_to_defaults() {
-        let c = cfg(r#"export { "example.com" { images "drop" } }"#);
+        let c = cfg(r#"extract { "example.com" { images "drop" } }"#);
         assert_eq!(
             rules_for(&c, "https://notexample.com/x", &[])["images"],
             json!("keep")
@@ -891,7 +891,7 @@ mod tests {
     fn write_page_creates_the_dir_adds_frontmatter_and_avoids_collisions() {
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
         let target = dir.path().join("notes");
-        let c = json!({"export": {"dir": target.to_string_lossy()}});
+        let c = json!({"extract": {"dir": target.to_string_lossy()}});
         // the data dir is where the export record lives, so it must be real too
         let data = dir.path().join("data");
         let (first, _) = write_page(&c, &data, "https://example.com/a", "A page", "body\n")
@@ -922,7 +922,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
         let dir = tmp.path().join("notes");
         let data = tmp.path().join("data");
-        let cfg = json!({"export": {"dir": dir.to_string_lossy()}});
+        let cfg = json!({"extract": {"dir": dir.to_string_lossy()}});
         let rules = json!({"filename": "{date}-{host}-{title}", "meta": "author, published"});
         let meta = json!({
             "author": "张三", "published": "2026-12-10T08:00:00Z", "site": "example.com",
@@ -949,7 +949,7 @@ mod tests {
     #[test]
     fn frontmatter_can_be_switched_off() {
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
-        let c = json!({"export": {"dir": dir.path().to_string_lossy(), "frontmatter": false}});
+        let c = json!({"extract": {"dir": dir.path().to_string_lossy(), "frontmatter": false}});
         let data = dir.path().join("data");
         let (path, _) = write_page(&c, &data, "https://example.com/a", "Plain", "body")
             .unwrap_or_else(|e| panic!("{e}"));
@@ -959,7 +959,7 @@ mod tests {
     #[test]
     fn tilde_expands_against_home() {
         let home = std::env::var("HOME").unwrap_or_default();
-        let p = dir_of(&json!({"export": {"dir": "~/notes/x"}}), std::path::Path::new("/data"));
+        let p = dir_of(&json!({"extract": {"dir": "~/notes/x"}}), std::path::Path::new("/data"));
         assert!(p.starts_with(&home), "{p:?} not under {home}");
     }
 }

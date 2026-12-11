@@ -368,7 +368,7 @@ pub mod state {
     pub const EVENT_ID: u8 = 13;
     pub const HOOK_ID: u8 = 14;
     pub const AD_RULE_ID: u8 = 15;
-    pub const EXPORT_RULE_ID: u8 = 16;
+    pub const EXTRACT_RULE_ID: u8 = 16;
     pub const SETTING_ID: u8 = 17;
 }
 
@@ -991,21 +991,21 @@ pub struct AdRule {
     pub updated_at: u64,
 }
 
-// ================= ExportRule (ns 13) =================
+// ================= ExtractRule (ns 15) =================
 
-/// Identity of one export rule: surrogate id, `key` is the upsert identity
+/// Identity of one extraction rule: surrogate id, `key` is the upsert identity
 /// (indexed) — the discipline every table here follows.
 #[derive(KeyEncode, Clone, PartialEq, Eq, Debug, Default)]
-pub struct ExportRuleKey {
+pub struct ExtractRuleKey {
     pub id: u64,
 }
 
-fn export_rule_key(rule: &ExportRule) -> [String; 1] {
+fn extract_rule_key(rule: &ExtractRule) -> [String; 1] {
     [rule.key.clone()]
 }
 
 /// One table, two kinds of row, because one hand edits them and one read answers
-/// both: `tpl:<name>` is a template for turning a page into markdown, `site:<host>`
+/// both: `tpl:<name>` is a template for EXTRACTING a page's content, `site:<host>`
 /// binds a host to a template. A site row may fill the same fields as a template
 /// and win over it — the exception is written where the exception is, not as a
 /// second template.
@@ -1018,10 +1018,10 @@ fn export_rule_key(rule: &ExportRule) -> [String; 1] {
 /// Empty string means "not set here" for every text field, so a site row that
 /// only changes `images` does not have to repeat the template's selectors.
 #[derive(DocumentEncode, Clone, PartialEq, Eq, Debug, Default)]
-#[ok_ref(ExportRuleKey)]
-#[ok_ns(13)]
-#[ok_index(by_export_key { func(export_rule_key) })]
-pub struct ExportRule {
+#[ok_ref(ExtractRuleKey)]
+#[ok_ns(15)]
+#[ok_index(by_key { func(extract_rule_key) })]
+pub struct ExtractRule {
     /// `tpl:<name>` or `site:<host>` — the upsert identity.
     pub key: String,
     /// site rows: the template this host starts from. Template rows leave it "".
@@ -1328,7 +1328,7 @@ fn sim_chars(q: &[char], target: &str) -> f64 {
 // types; `Collection::scan::<I>` takes the marker as a type parameter.
 // `pub` so the wasm panel (frame-level scans) addresses the same markers.
 pub use __OkmIndex_AdRule_by_ad_filter as ByAdFilter;
-pub use __OkmIndex_ExportRule_by_export_key as ByExportKey;
+pub use __OkmIndex_ExtractRule_by_key as ByExtractKey;
 pub use __OkmIndex_History_by_url as ByHistoryUrl;
 pub use __OkmIndex_Hook_by_name as ByHookName;
 pub use __OkmIndex_Instance_by_profile as ByProfile;
@@ -1420,7 +1420,7 @@ pub struct MudraStore {
     pub events: Collection<FjallStore, EventKey, Event>,
     pub hooks: Collection<FjallStore, HookKey, Hook>,
     pub ad_rules: Collection<FjallStore, AdRuleKey, AdRule>,
-    pub export_rules: Collection<FjallStore, ExportRuleKey, ExportRule>,
+    pub extract_rules: Collection<FjallStore, ExtractRuleKey, ExtractRule>,
     pub settings: Collection<FjallStore, SettingKey, Setting>,
     pub states: Collection<FjallStore, PageStateKey, PageState>,
     db: FjallStore,
@@ -1455,7 +1455,7 @@ impl MudraStore {
             events: Collection::open(store.clone())?,
             hooks: Collection::open(store.clone())?,
             ad_rules: Collection::open(store.clone())?,
-            export_rules: Collection::open(store.clone())?,
+            extract_rules: Collection::open(store.clone())?,
             settings: Collection::open(store.clone())?,
             states: Collection::open(store.clone())?,
             db: store,
@@ -2395,10 +2395,10 @@ impl MudraStore {
 
     // ---- export rules (ns 13): templates and per-site bindings ------------
 
-    pub fn export_rule_by_key(&self, key: &str) -> StoreResult<Option<(ExportRuleKey, ExportRule)>> {
+    pub fn extract_rule_by_key(&self, key: &str) -> StoreResult<Option<(ExtractRuleKey, ExtractRule)>> {
         Ok(self
-            .export_rules
-            .scan::<ByExportKey>(key.as_bytes())
+            .extract_rules
+            .scan::<ByExtractKey>(key.as_bytes())
             .collect::<okm_core::error::Result<Vec<_>>>()?
             .into_iter()
             .filter_map(|(_, pk, row)| row.map(|r| (pk.decoded, r)))
@@ -2407,26 +2407,26 @@ impl MudraStore {
 
     /// Upsert on `key`. The whole row is passed because a template is ten fields
     /// and a positional call of that length says nothing at the call site.
-    pub fn export_rule_put(&mut self, row: &ExportRule) -> StoreResult<(u64, bool)> {
-        match self.export_rule_by_key(&row.key)? {
+    pub fn extract_rule_put(&mut self, row: &ExtractRule) -> StoreResult<(u64, bool)> {
+        match self.extract_rule_by_key(&row.key)? {
             Some((k, _)) => {
-                self.export_rules.put(&k, row)?;
+                self.extract_rules.put(&k, row)?;
                 Ok((k.id, false))
             }
             None => {
-                let k = ExportRuleKey {
-                    id: self.next_id(state::EXPORT_RULE_ID)?,
+                let k = ExtractRuleKey {
+                    id: self.next_id(state::EXTRACT_RULE_ID)?,
                 };
-                self.export_rules.put(&k, row)?;
+                self.extract_rules.put(&k, row)?;
                 Ok((k.id, true))
             }
         }
     }
 
-    pub fn export_rules_all(&self) -> StoreResult<Vec<(ExportRuleKey, ExportRule)>> {
-        let mut rows: Vec<(ExportRuleKey, ExportRule)> = Vec::new();
-        for k in all_keys(&self.export_rules)? {
-            if let Some(r) = self.export_rules.get_row(&k)? {
+    pub fn extract_rules_all(&self) -> StoreResult<Vec<(ExtractRuleKey, ExtractRule)>> {
+        let mut rows: Vec<(ExtractRuleKey, ExtractRule)> = Vec::new();
+        for k in all_keys(&self.extract_rules)? {
+            if let Some(r) = self.extract_rules.get_row(&k)? {
                 rows.push((k, r));
             }
         }
@@ -2434,9 +2434,9 @@ impl MudraStore {
         Ok(rows)
     }
 
-    pub fn export_rule_delete(&mut self, key: &str) -> StoreResult<bool> {
-        match self.export_rule_by_key(key)? {
-            Some((k, _)) => self.export_rules.purge(&k),
+    pub fn extract_rule_delete(&mut self, key: &str) -> StoreResult<bool> {
+        match self.extract_rule_by_key(key)? {
+            Some((k, _)) => self.extract_rules.purge(&k),
             None => Ok(false),
         }
     }

@@ -305,18 +305,26 @@ index bodies and no 12-byte ones. The reverse read above is a lead face
   same injection point through `host:invoke` — the Hook collection is not an
   extension-storage substitute.
 
-### ExportRule (ns 13) — registered 2026-12-11
+### ExtractRule (ns 15) — registered 2026-12-11
 
-The table a page's markdown template comes from: one collection, two kinds of row.
-`tpl:<name>` is a document shape (`content`, `drop`, `images`, `links`, `meta`,
+The table a page's extraction rule comes from: one collection, two kinds of row.
+`tpl:<name>` is an extraction rule (`content`, `drop`, `images`, `links`, `meta`,
 `h1`, `filename`); `site:<host>` binds a host to a template and may override any of
 those fields in place. Empty text and zero numbers mean "not set here", so a site
 row changes one thing without repeating the rest. Upsert identity is `key`
-(`by_export_key`), the surrogate id is a state slot (`EXPORT_RULE_ID = 16`).
+(`by_key`), the surrogate id is a state slot (`EXTRACT_RULE_ID = 16`).
 
 It is in the store rather than `config.kdl` for the reason AdRule is: a table a
 person edits belongs where the console can edit it, and the config file is for what
 NixOS has to own. The merge order is therefore file first, store second.
+
+It was briefly `ExportRule` at ns 13 earlier the same day, under a name that said
+"export" about a table whose job is extraction. Renaming it is not a textual edit:
+the store's declaration fingerprint covers the face name, the function name and the
+field names, so a renamed table is a different declaration and would refuse to open
+the old namespace. The table moved to a namespace no build had stamped, and ns 13
+never held a row — which is the only reason this was cheap. A table with data would
+have needed a copy step, not a rename.
 
 ### Setting (ns 14) — registered 2026-12-11
 
@@ -340,7 +348,6 @@ overridden.
 this document and is not: an earlier build used it for a table whose key field was
 named `page`, and okm refuses to open a stamped namespace under a different
 declaration (`key_fields[0].name: stored "page", build "id"`). The first version of
-ExportRule used 11 and the daemon would not start. 13 and 14 were never written;
 verify by starting the daemon, because the error names the mismatch and costs a
 restart, not a store.
 

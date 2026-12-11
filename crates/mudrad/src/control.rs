@@ -191,15 +191,15 @@ impl<'a, R: Runtime> Controller<'a, R> {
             // markdown export: rules come from config.kdl per request, the
             // file is written here (the extension cannot touch disks). Kept
             // apart from `/export`, which is the history interchange.
-            "/export_rules" => self.export_rules(body),
+            "/extract_rules" => self.extract_rules(body),
             "/export_md" => self.export_md(body),
             "/exported" => self.exported(body),
             "/setting_set" => self.setting_set(body),
             "/setting_unset" => self.setting_unset(body),
             "/setting_ls" => self.setting_ls(),
-            "/export_rule_set" => self.export_rule_set(body),
-            "/export_rule_ls" => self.export_rule_ls(),
-            "/export_rule_del" => self.export_rule_del(body),
+            "/extract_rule_set" => self.extract_rule_set(body),
+            "/extract_rule_ls" => self.extract_rule_ls(),
+            "/extract_rule_del" => self.extract_rule_del(body),
             other => Err(format!("unknown endpoint {other}")),
         }
     }
@@ -445,7 +445,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
                 "context {ctx:?} has no browser yet: open a page in it first"
             ));
         };
-        let cfg = self.export_config()?;
+        let cfg = self.extract_config()?;
         let data = crate::spawn::mudra_home()?;
         let want = body
             .get("path")
@@ -821,19 +821,19 @@ impl<'a, R: Runtime> Controller<'a, R> {
         }))
     }
 
-    /// POST /export_rules {url} — the per-page rules the extension applies
+    /// POST /extract_rules {url} — the per-page rules the extension applies
     /// before converting the DOM: built-in defaults, the `export` group's
     /// scalars, then the longest matching per-host rule. `dir` and
     /// `frontmatter` stay daemon-side and never travel.
-    pub fn export_rules(&mut self, body: &Value) -> Result<Value, String> {
+    pub fn extract_rules(&mut self, body: &Value) -> Result<Value, String> {
         let url = body.get("url").and_then(Value::as_str).unwrap_or_default();
         if !url.contains("://") {
             return Err("export: url required".into());
         }
-        let cfg = self.export_config()?;
-        let rows: Vec<mudra_store::ExportRule> = self
+        let cfg = self.extract_config()?;
+        let rows: Vec<mudra_store::ExtractRule> = self
             .store
-            .export_rules_all()
+            .extract_rules_all()
             .map_err(serr)?
             .into_iter()
             .map(|(_, r)| r)
@@ -841,21 +841,21 @@ impl<'a, R: Runtime> Controller<'a, R> {
         Ok(json!({ "rules": crate::export::rules_for(&cfg, url, &rows) }))
     }
 
-    /// POST /export_rule_set {key, …fields} — write one row of the export table.
+    /// POST /extract_rule_set {key, …fields} — write one row of the extraction table.
     /// `key` is `tpl:<name>` or `site:<host>`: a template, or a host's binding to
     /// one. Absent fields are left as they were, so the console can change one
     /// thing without sending the rest back.
-    pub fn export_rule_set(&mut self, body: &Value) -> Result<Value, String> {
+    pub fn extract_rule_set(&mut self, body: &Value) -> Result<Value, String> {
         let key = body.get("key").and_then(Value::as_str).unwrap_or("").trim();
         if !(key.starts_with("tpl:") || key.starts_with("site:")) || key.len() < 5 {
             return Err("export rule: key must be `tpl:<name>` or `site:<host>`".into());
         }
         let mut row = self
             .store
-            .export_rule_by_key(key)
+            .extract_rule_by_key(key)
             .map_err(serr)?
             .map(|(_, r)| r)
-            .unwrap_or(mudra_store::ExportRule {
+            .unwrap_or(mudra_store::ExtractRule {
                 key: key.to_string(),
                 enabled: 1,
                 ..Default::default()
@@ -882,15 +882,15 @@ impl<'a, R: Runtime> Controller<'a, R> {
             row.enabled = u8::from(v);
         }
         row.updated_at = crate::watch::now_ms();
-        let (id, created) = self.store.export_rule_put(&row).map_err(serr)?;
+        let (id, created) = self.store.extract_rule_put(&row).map_err(serr)?;
         Ok(json!({"ok": true, "key": key, "id": id, "created": created}))
     }
 
-    /// POST /export_rule_ls {} — every row of the export table, templates first.
-    pub fn export_rule_ls(&mut self) -> Result<Value, String> {
+    /// POST /extract_rule_ls {} — every row of the extraction table, templates first.
+    pub fn extract_rule_ls(&mut self) -> Result<Value, String> {
         let rows: Vec<Value> = self
             .store
-            .export_rules_all()
+            .extract_rules_all()
             .map_err(serr)?
             .into_iter()
             .map(|(_, r)| {
@@ -989,12 +989,12 @@ impl<'a, R: Runtime> Controller<'a, R> {
         Ok(json!({ "ok": true, "settings": rows }))
     }
 
-    pub fn export_rule_del(&mut self, body: &Value) -> Result<Value, String> {
+    pub fn extract_rule_del(&mut self, body: &Value) -> Result<Value, String> {
         let key = body.get("key").and_then(Value::as_str).unwrap_or("").trim();
         if key.is_empty() {
             return Err("export rule: key required".into());
         }
-        let gone = self.store.export_rule_delete(key).map_err(serr)?;
+        let gone = self.store.extract_rule_delete(key).map_err(serr)?;
         Ok(json!({"ok": true, "key": key, "deleted": gone}))
     }
 
@@ -1014,7 +1014,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
             .page_id_for_url(url)
             .map_err(serr)?
             .unwrap_or(0);
-        let cfg = self.export_config()?;
+        let cfg = self.extract_config()?;
         let dir = crate::export::dir_of(&cfg, &data_dir);
         Ok(match crate::export::find_for(&dir, id) {
             Some(path) => json!({
@@ -1048,7 +1048,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
         if markdown.len() > 16 * 1024 * 1024 {
             return Err("export: markdown too large".into());
         }
-        let cfg = self.export_config()?;
+        let cfg = self.extract_config()?;
         // An extractor that found almost nothing did not find a document — it
         // found a captcha, a login wall or an error page. Writing that leaves a
         // note the reader has to notice and delete, so it is refused here.
@@ -1061,11 +1061,11 @@ impl<'a, R: Runtime> Controller<'a, R> {
         }
         let data_dir = crate::spawn::mudra_home()?;
         // The shape is the template's, not this verb's: the same rule set the
-        // extension was given (`/export_rules`) decides the file name and which
+        // extension was given (`/extract_rules`) decides the file name and which
         // page facts reach the frontmatter.
-        let rows: Vec<mudra_store::ExportRule> = self
+        let rows: Vec<mudra_store::ExtractRule> = self
             .store
-            .export_rules_all()
+            .extract_rules_all()
             .map_err(serr)?
             .into_iter()
             .map(|(_, r)| r)
@@ -1087,7 +1087,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
 
     /// The three config layers, folded. The export group is read per request:
     /// a rules edit needs no daemon restart, same rule as `/config`.
-    fn export_config(&self) -> Result<Value, String> {
+    fn extract_config(&self) -> Result<Value, String> {
         crate::config::load(self.config_default, self.config_user, self.config_local)
     }
 
@@ -1096,7 +1096,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
     /// so a row shows the value in force, not the value NixOS wrote before someone
     /// changed it.
     fn config_now(&self) -> Result<Value, String> {
-        let mut cfg = self.export_config()?;
+        let mut cfg = self.extract_config()?;
         let overrides: Vec<(String, String)> = self
             .store
             .settings_all()
