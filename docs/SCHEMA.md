@@ -305,6 +305,28 @@ index bodies and no 12-byte ones. The reverse read above is a lead face
   same injection point through `host:invoke` — the Hook collection is not an
   extension-storage substitute.
 
+### ExportRule (ns 13) — registered 2026-12-11
+
+The table a page's markdown template comes from: one collection, two kinds of row.
+`tpl:<name>` is a document shape (`content`, `drop`, `images`, `links`, `meta`,
+`h1`, `filename`); `site:<host>` binds a host to a template and may override any of
+those fields in place. Empty text and zero numbers mean "not set here", so a site
+row changes one thing without repeating the rest. Upsert identity is `key`
+(`by_export_key`), the surrogate id is a state slot (`EXPORT_RULE_ID = 16`).
+
+It is in the store rather than `config.kdl` for the reason AdRule is: a table a
+person edits belongs where the console can edit it, and the config file is for what
+NixOS has to own. The merge order is therefore file first, store second.
+
+**A new table needs a namespace this store has never stamped — check before
+choosing.** ns 11 looks free in this document and is not: an earlier build used it
+for a table whose key field was named `page`, and okm refuses to open a stamped
+namespace with a different declaration (`key_fields[0].name: stored "page", build
+"id"`). The first version of this table used 11 and the daemon would not start;
+13 is the one that was never written. The error message names the mismatch, so the
+cost of guessing is a failed start, not a corrupt store — but the check is free:
+grep the store's stamp or pick a number no build ever used.
+
 ### AdRule (ns 10) — registered 2026-12-04, per the same rule
 
 - key: `id: u64` (auto-increment via the `ad_rule` counter).

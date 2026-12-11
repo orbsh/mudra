@@ -990,7 +990,7 @@ pub struct AdRule {
     pub updated_at: u64,
 }
 
-// ================= ExportRule (ns 11) =================
+// ================= ExportRule (ns 13) =================
 
 /// Identity of one export rule: surrogate id, `key` is the upsert identity
 /// (indexed) — the discipline every table here follows.
@@ -1018,7 +1018,7 @@ fn export_rule_key(rule: &ExportRule) -> [String; 1] {
 /// only changes `images` does not have to repeat the template's selectors.
 #[derive(DocumentEncode, Clone, PartialEq, Eq, Debug, Default)]
 #[ok_ref(ExportRuleKey)]
-#[ok_ns(11)]
+#[ok_ns(13)]
 #[ok_index(by_export_key { func(export_rule_key) })]
 pub struct ExportRule {
     /// `tpl:<name>` or `site:<host>` — the upsert identity.
@@ -2354,7 +2354,7 @@ impl MudraStore {
         }
     }
 
-    // ---- export rules (ns 11): templates and per-site bindings ------------
+    // ---- export rules (ns 13): templates and per-site bindings ------------
 
     pub fn export_rule_by_key(&self, key: &str) -> StoreResult<Option<(ExportRuleKey, ExportRule)>> {
         Ok(self
