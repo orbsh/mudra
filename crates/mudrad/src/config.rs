@@ -142,9 +142,6 @@ const COLOR_KEYS: &[&str] = &[
 /// control rather than a single swatch.
 const COLOR_LIST_KEYS: &[&str] = &["progressColors"];
 
-/// Flat keys whose value is text a person types (a font stack, a character pool).
-const TEXT_KEYS: &[&str] = &["statusFont", "hintChars"];
-
 /// Sliders: (key, min, max, step). A number with a known useful range is dragged,
 /// not typed — the panel is the place to feel an opacity, not to calculate one.
 const RANGES: &[(&str, f64, f64, f64)] = &[
