@@ -81,6 +81,18 @@ pub struct Daemon {
     /// `watch`: a watch channel would coalesce two bursts and the second frame
     /// would drop the first burst's rows; a slow subscriber is told to resync.
     pub delta_tx: broadcast::Sender<crate::delta::Delta>,
+    /// One message per console write, carrying ONLY the keys that changed:
+    /// every open window holds a live config and applies the delta, so a colour
+    /// edit costs one small frame per window instead of a full `/config` read in
+    /// each. A window that was not open when the frame went by reads `/config`
+    /// when it opens, which is the same values.
+    pub cfg_tx: broadcast::Sender<Value>,
+    /// `default { }` of config.kdl with `local.kdl` folded on top, parsed ONCE at
+    /// start. This is the value a key falls back to when nobody overrode it, and
+    /// the value a section's reset icon restores — a snapshot, not a re-read:
+    /// "reset" has to mean the numbers this daemon is running with, not whatever
+    /// the file says a minute later.
+    pub cfg_floor: Value,
     /// Last published epoch: a fresh socket reads it for its hello frame, and
     /// publish suppresses a burst that did not move the number (a read).
     pub last_epoch: std::sync::atomic::AtomicU64,
@@ -104,9 +116,6 @@ pub struct Daemon {
     /// Page thumbnails (`<data>/thumbs/<page id>.webp`), captured once a page
     /// is ready and served under `/thumbs/` by the static server.
     pub thumbs_dir: std::path::PathBuf,
-    /// `ui { thumbnails, thumbWidth, thumbQuality }`, cached per config state
-    /// (the same mtime key as the exclusion list: an edit lands next read).
-    pub thumbs_cache: std::sync::Mutex<(Vec<Option<std::time::SystemTime>>, Option<(f64, u8)>)>,
     /// Static root: the trunk build output (crates/mudra-panel/dist).
     /// R2 slice 2 switch: the served panel is the wasm bundle — the
     /// hyperscript tree it replaces is deleted in the same slice.
@@ -158,41 +167,16 @@ impl Daemon {
     }
 
     /// Thumbnail geometry — `None` when `ui.thumbnails` is off (no capture, no
-    /// files: the switch gates the work, not just the hover). Cached on the
-    /// config files' mtimes, like the exclusion list: an edit lands next tick.
+    /// files: the switch gates the work, not just the hover). Read off the same
+    /// floor `/config` answers from, so the console and the capture walk cannot
+    /// disagree about whether previews are on.
     pub(crate) fn thumb_size(&self) -> Option<(f64, u8)> {
-        fn stamp(p: &std::path::Path) -> Option<std::time::SystemTime> {
-            std::fs::metadata(p).and_then(|m| m.modified()).ok()
-        }
-        let user = crate::config::user_config_path();
-        let local = crate::config::local_config_path();
-        let stamps: Vec<Option<std::time::SystemTime>> = vec![
-            stamp(&self.config_default),
-            user.as_deref().and_then(stamp),
-            local.as_deref().and_then(stamp),
-        ];
-        let mut cache = self.thumbs_cache.lock().unwrap_or_else(|e| e.into_inner());
-        if cache.0 == stamps {
-            return cache.1;
-        }
-        let cfg = crate::config::load(
-            &self.config_default,
-            user.as_deref().unwrap_or(std::path::Path::new("/nonexistent")),
-            local.as_deref().unwrap_or(std::path::Path::new("/nonexistent")),
-        )
-        .ok();
-        let empty = serde_json::Value::Null;
-        let c = cfg.as_ref().unwrap_or(&empty);
-        let size = c["thumbnails"]
-            .as_bool()
-            .unwrap_or(false)
-            .then(|| {
-                let width = c["thumbWidth"].as_f64().unwrap_or(420.0).clamp(80.0, 2000.0);
-                let quality = c["thumbQuality"].as_u64().unwrap_or(72).min(100) as u8;
-                (width, quality)
-            });
-        *cache = (stamps, size);
-        size
+        let c = &self.cfg_floor;
+        c["thumbnails"].as_bool().unwrap_or(false).then(|| {
+            let width = c["thumbWidth"].as_f64().unwrap_or(420.0).clamp(80.0, 2000.0);
+            let quality = c["thumbQuality"].as_u64().unwrap_or(72).min(100) as u8;
+            (width, quality)
+        })
     }
 
     /// Shape and push what one write burst touched. Called by the sites that
@@ -456,6 +440,8 @@ pub(crate) async fn run_verb(d: &Arc<Daemon>, path: &str, req: Value) -> Result<
             config_user: &user,
             config_local: &local,
             excluded,
+            cfg_floor: &d.cfg_floor,
+            cfg_tx: &d.cfg_tx,
         };
         c.handle(path, &req)
     };
@@ -785,6 +771,11 @@ async fn handle_ws_conn(sock: TcpStream, d: Arc<Daemon>) {
     // Subscribe BEFORE the hello so no burst can fall between the two: a
     // panel that has the hello epoch and a later frame can order them.
     let mut delta_rx = d.delta_tx.subscribe();
+    // Config pushes ride the same socket as deltas: a console write moves a few
+    // keys, and every window holding a live config applies them and repaints. The
+    // frame is `{"config":{key: value|null}}` — no `epoch`, so the delta branch
+    // below never mistakes it for a change to the page tree.
+    let mut cfg_rx = d.cfg_tx.subscribe();
     let hello = json!({"epoch": d.last_epoch.load(std::sync::atomic::Ordering::Relaxed)});
     if sink
         .send(Message::Text(hello.to_string().into()))
@@ -845,6 +836,16 @@ async fn handle_ws_conn(sock: TcpStream, d: Arc<Daemon>) {
                         }
                     }
                     Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
+            push = cfg_rx.recv() => {
+                // The instruction carries only the keys a write moved, so a
+                // window applies them to the config it already holds and repaints;
+                // nothing re-reads a whole config for one colour.
+                if let Ok(frame) = push
+                    && sink.send(Message::Text(frame.to_string().into())).await.is_err()
+                {
+                    break;
                 }
             }
         }
@@ -1936,14 +1937,24 @@ pub async fn run() -> Result<(), String> {
     let nest = host.serve();
 
     let (delta_tx, _) = broadcast::channel(256);
+    // The floor, read ONCE: what `default { }` plus `local.kdl` say. A store row
+    // overrides it, and a section's reset deletes those rows back to these numbers.
+    let user_cfg = crate::config::user_config_path()
+        .unwrap_or_else(|| std::path::PathBuf::from("/nonexistent"));
+    let local_cfg = crate::config::local_config_path()
+        .unwrap_or_else(|| std::path::PathBuf::from("/nonexistent"));
+    let cfg_floor =
+        crate::config::load(&config_default, &user_cfg, &local_cfg).unwrap_or(Value::Null);
+    let (cfg_tx, _) = broadcast::channel(64);
     let d = Arc::new(Daemon {
         profiles_dir: real.profiles_dir.clone(),
         store: Arc::new(Mutex::new(store)),
         rt: Arc::new(Mutex::new(real)),
         delta_tx,
+        cfg_tx,
+        cfg_floor,
         last_epoch: std::sync::atomic::AtomicU64::new(current_epoch),
         exclusion_cache: std::sync::Mutex::new((Vec::new(), Vec::new())),
-        thumbs_cache: std::sync::Mutex::new((Vec::new(), None)),
         watched: Arc::new(Mutex::new(HashMap::new())),
         thumbs_dir,
         host: Arc::new(crate::host::Registry::default()),

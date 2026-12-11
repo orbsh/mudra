@@ -617,22 +617,11 @@ pub fn SettingsView(view: ReadSignal<String>, tick: ReadSignal<u64>) -> impl Int
             match http::verb(path, body).await {
                 Ok(()) => {
                     set_err.set(String::new());
-                    // Settings are read by two parties: this page and the browser
-                    // extension. The extension has no wire into this page, but its
-                    // content script runs *inside* it, so an event on the window is
-                    // the whole bridge — the script carries it to the service
-                    // worker, which re-reads /config into storage, and every tab
-                    // repaints. Without it a changed key waited for a browser
-                    // restart, which is not what "saved as you change them" means.
-                    if path == "/setting_set" || path == "/setting_unset" {
-                        if let Some(win) = web_sys::window() {
-                            let _ = win.dispatch_event(
-                                &web_sys::Event::new("mudra:config-written").expect("event"),
-                            );
-                        }
-                        // The console is one of the surfaces these keys name: its own
-                        // colours land here, without a reload.
-                        crate::http::ui().await.theme.apply();
+                    // A reset deleted the rows the page was showing: pull once, so
+                    // the controls read the values the file restored (the browser
+                    // already got the same numbers on the socket).
+                    if path == "/setting_reset" {
+                        set_seq.update(|g| *g += 1);
                     }
                 }
                 Err(e) => {
@@ -672,9 +661,26 @@ pub fn SettingsView(view: ReadSignal<String>, tick: ReadSignal<u64>) -> impl Int
                             .into_iter()
                             .map(|r| view! { <Row row=r post=Arc::clone(&post) /> })
                             .collect::<Vec<_>>();
+                        let g = group.clone();
+                        let post_reset = Arc::clone(&post);
                         view! {
                             <section class="set-sec">
-                                <h3>{group}</h3>
+                                <h3>
+                                    {group}
+                                    <button
+                                        class="set-reset"
+                                        title="reset this section to config.kdl"
+                                        on:click=move |_| {
+                                            let g = g.clone();
+                                            post_reset(
+                                                "/setting_reset",
+                                                serde_json::json!({ "group": g }),
+                                            )
+                                        }
+                                    >
+                                        "\u{21ba}"
+                                    </button>
+                                </h3>
                                 {rows}
                             </section>
                         }

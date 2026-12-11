@@ -113,6 +113,12 @@ const GROUP_TABLES: &[(&str, &[(&str, &str)])] = &[
     ),
 ];
 
+/// The flat keys a KDL group spells, as (child name, key). The console's
+/// sections ARE these groups; `setting_reset` walks a section through this.
+pub fn group_keys(group: &str) -> Option<&'static [(&'static str, &'static str)]> {
+    GROUP_TABLES.iter().find(|(g, _)| *g == group).map(|(_, t)| *t)
+}
+
 /// Settings the extension must never see: they change a launch, not a bar.
 /// `config_response` strips them, so `:set` cannot misread them as bar keys.
 pub const LAUNCH_ONLY_KEYS: &[&str] = &["browserProxy"];
@@ -277,9 +283,20 @@ pub enum Kind {
     Float,
     Bool,
     Text,
+    /// One merged object stored as JSON text — the keymap today. It has no row in
+    /// `GROUP_TABLES` (a map is not a child of a section), and the console does
+    /// not draw it, but `:set keybindings.j=pageDown` still has to be storable
+    /// somewhere that every window hears about.
+    Json,
 }
 
+/// Keys the store holds that are not a section's child.
+const JSON_KEYS: &[&str] = &["keybindings"];
+
 pub fn kind_of(key: &str) -> Option<Kind> {
+    if JSON_KEYS.contains(&key) {
+        return Some(Kind::Json);
+    }
     if !known_keys().iter().any(|k| *k == key) {
         return None;
     }
@@ -321,6 +338,11 @@ pub fn parse_value(kind: Kind, text: &str) -> Option<Value> {
             _ => None,
         },
         Kind::Text => Some(json!(t)),
+        // one object, stored as text: the keymap, so a browser-wide override has
+        // a home in the store and every window hears it on the same push
+        Kind::Json => serde_json::from_str::<Value>(t)
+            .ok()
+            .filter(|v| v.is_object()),
     }
 }
 
@@ -337,6 +359,18 @@ pub fn apply_overrides(cfg: &mut Value, overrides: &[(String, String)]) -> Vec<S
     let mut refused = Vec::new();
     for (key, text) in overrides {
         match kind_of(key).and_then(|kind| parse_value(kind, text).map(|v| (kind, v))) {
+            Some((Kind::Json, value)) => {
+                // A map merges per entry: the store row is one object and the
+                // file's map keeps every key the row does not name. Inserting the
+                // row over the map would delete the file's bindings, which is what
+                // a one-line override must never do.
+                let slot = map.entry(key.clone()).or_insert_with(|| json!({}));
+                if let (Some(dst), Some(src)) = (slot.as_object_mut(), value.as_object()) {
+                    for (k, v) in src {
+                        dst.insert(k.clone(), v.clone());
+                    }
+                }
+            }
             Some((_, value)) => {
                 map.insert(key.clone(), value);
             }
@@ -419,7 +453,20 @@ fn parse_err(e: kdl::KdlError) -> String {
 pub fn parse(text: &str) -> Result<Value, String> {
     let doc: kdl::KdlDocument = text.parse().map_err(parse_err)?;
     let mut out = serde_json::Map::new();
-    for group in doc.nodes() {
+    // The shipped defaults sit under one `default { }` node: the file states what
+    // every key is worth before anyone overrides it, and the store holds what this
+    // person made it. Its children ARE the groups — `default` is a statement about
+    // the layer, not a group of its own — so they are walked as if they sat at the
+    // top level, and every other node keeps its meaning.
+    let mut groups: Vec<&kdl::KdlNode> = Vec::new();
+    for node in doc.nodes() {
+        if node.name().value() == "default" {
+            groups.extend(children(node).iter());
+        } else {
+            groups.push(node);
+        }
+    }
+    for group in groups {
         let gname = group.name().value();
         if let Some((_, table)) = GROUP_TABLES.iter().find(|(g, _)| *g == gname) {
             for child in children(group) {
@@ -719,6 +766,29 @@ mod tests {
                 assert_eq!(control_of(k), "text", "{k} holds a string, drawn as {}", control_of(k));
             }
         }
+    }
+
+    #[test]
+    fn a_group_inside_default_means_what_it_means_at_the_top() {
+        // `default { }` states which LAYER its children belong to — the numbers a
+        // section is reset to — and nothing else. Parsing treats them as the same
+        // groups, so a key cannot behave differently for having moved inside.
+        let wrapped = parse("default {\n    bar {\n        height 16\n    }\n}\n").unwrap();
+        let plain = parse("bar {\n    height 16\n}\n").unwrap();
+        assert_eq!(wrapped, plain);
+        assert_eq!(wrapped["statusHeight"], json!(16));
+    }
+
+    #[test]
+    fn a_default_block_can_carry_several_groups_and_leave_the_rest_alone() {
+        let cfg = parse(
+            "browser {\n    search \"https://s.test/?q={q}\"\n}\n\
+             default {\n    hint {\n        opacity 0.5\n    }\n    ui {\n        indent 2\n    }\n}\n",
+        )
+        .unwrap();
+        assert_eq!(cfg["hintOpacity"], json!(0.5));
+        assert_eq!(cfg["indent"], json!(2));
+        assert_eq!(cfg["browserSearch"], json!("https://s.test/?q={q}"));
     }
 
     #[test]

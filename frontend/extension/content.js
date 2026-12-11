@@ -1142,29 +1142,21 @@
     keyIndex = keys;
     return unknown;
   }
-  // `:set keybindings.x=y` writes through chrome.storage, which every window of
-  // this profile sees — including the ones that did not type it.
-  //
-  // A setting changed in the console arrives the other way round: the console
-  // talks to the daemon, the daemon talks to nobody here, so the console says it
-  // on its own page and the content script that is already running there (this
-  // one) passes the word to the service worker. The worker re-reads `/config`,
-  // and the storage write below is what reaches every tab.
+  // The config is the daemon's; the service worker is its single holder (a content
+  // script cannot open a socket to 127.0.0.1 from an https page). A console write
+  // arrives here as one message carrying ONLY the keys it moved: apply those,
+  // rewrite the CSS variables, repaint — no reload, no re-read.
   try {
-    window.addEventListener("mudra:config-written", () => {
-      try { chrome.runtime?.sendMessage?.({ type: "config-changed" }); } catch { /* no runtime */ }
+    chrome.runtime.onMessage.addListener((msg) => {
+      if (!msg || msg.type !== "config" || !msg.patch) return;
+      const cfg = MudraConfig.patch(msg.patch);
+      if (!cfg) return;
+      MudraStyle.apply(cfg);
+      rebuildKeyIndex();
+      MudraBar.restyle?.();
+      MudraConfig.all().then((c) => MudraProgress.restyle?.(c)).catch(() => {});
     });
-  } catch { /* no window */ }
-  chrome.storage?.onChanged?.addListener((ch, area) => {
-    if (area !== "local") return;
-    rebuildKeyIndex();
-    // What the bar and the progress bar painted was read from the storage that
-    // just changed: repaint from the new values now, instead of leaving them for
-    // the next page load (which was the whole reason a new colour needed a
-    // restart to be seen).
-    MudraBar.restyle?.();
-    MudraConfig.all().then((c) => MudraProgress.restyle?.(c)).catch(() => {});
-  });
+  } catch { /* no runtime */ }
 
   // Say it once, at boot, when a stored binding names nothing we have: the key
   // is dead, and a bar that never mentions it reads as "the feature is gone".

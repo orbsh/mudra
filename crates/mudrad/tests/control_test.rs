@@ -290,6 +290,10 @@ struct Harness {
     revive: Vec<mudrad::watch::PendingRevive>,
     /// `/collect`'s rows waiting for a background look.
     collect: Vec<mudrad::control::CollectJob>,
+    /// The channel every window listens on: a test keeps the receiver and reads
+    /// what a write announced.
+    cfg_tx: tokio::sync::broadcast::Sender<Value>,
+    cfg_rx: tokio::sync::broadcast::Receiver<Value>,
 }
 
 impl Harness {
@@ -307,6 +311,7 @@ impl Harness {
         // without this the test writes notes (and the export record) into the
         // reader's real `~/.local/share/mudra`.
         mudrad::spawn::set_home(dir.path().join("home"));
+        let (cfg_tx, cfg_rx) = tokio::sync::broadcast::channel(16);
         Harness {
             _dir: dir,
             store,
@@ -315,7 +320,14 @@ impl Harness {
             pending: Vec::new(),
             revive: Vec::new(),
             collect: Vec::new(),
+            cfg_tx,
+            cfg_rx,
         }
+    }
+
+    /// What the last successful write announced, or `None` when it said nothing.
+    fn announced(&mut self) -> Option<Value> {
+        self.cfg_rx.try_recv().ok()
     }
 
     /// Run one verb. The split borrow (store / rt) is why Controller is
@@ -328,9 +340,17 @@ impl Harness {
             pending,
             revive,
             collect,
+            cfg_tx,
             ..
         } = self;
         let config = self._dir.path().join("config.kdl");
+        // the same floor the daemon snapshots at start: the file's value, read fresh
+        let cfg_floor = mudrad::config::load(
+            &config,
+            std::path::Path::new("/nonexistent-user.kdl"),
+            std::path::Path::new("/nonexistent-local.kdl"),
+        )
+        .unwrap_or(Value::Null);
         let mut c = Controller {
             store,
             rt,
@@ -343,6 +363,8 @@ impl Harness {
             config_user: std::path::Path::new("/nonexistent-user.kdl"),
             config_local: std::path::Path::new("/nonexistent-local.kdl"),
             excluded: Vec::new(),
+            cfg_floor: &cfg_floor,
+            cfg_tx,
         };
         c.handle(path, &body)
     }
@@ -350,6 +372,55 @@ impl Harness {
     fn calls(&mut self) -> Vec<Call> {
         self.rt.take_calls()
     }
+}
+
+#[test]
+fn a_setting_write_announces_only_the_key_it_moved() {
+    let mut h = Harness::new();
+    h.verb("/setting_set", json!({"key": "statusHeight", "value": "18"}))
+        .unwrap();
+    let a = h.announced().expect("a write says what it did");
+    let cfg = a["config"].as_object().expect("a config patch");
+    assert_eq!(cfg.len(), 1, "one key, not the whole config: {a}");
+    assert_eq!(cfg["statusHeight"], json!(18));
+}
+
+#[test]
+fn a_section_reset_hands_its_keys_back_to_the_file() {
+    let mut h = Harness::new();
+    // the section's defaults are the FILE's: this harness config carries one
+    std::fs::write(
+        h._dir.path().join("config.kdl"),
+        "default {\n    bar {\n        height 20\n    }\n}\n",
+    )
+    .unwrap();
+    h.verb("/setting_set", json!({"key": "statusHeight", "value": "18"}))
+        .unwrap();
+    let _ = h.announced();
+
+    let r = h.verb("/setting_reset", json!({"group": "bar"})).unwrap();
+    assert_eq!(r["cleared"], json!(["statusHeight"]), "{r}");
+    let a = h.announced().expect("the reset says what came back");
+    assert_eq!(
+        a["config"]["statusHeight"],
+        json!(20),
+        "the file's value, not the code's default: {a}"
+    );
+    let ls = h.verb("/setting_ls", json!({})).unwrap();
+    let row = ls["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["key"] == "statusHeight")
+        .expect("the row is still there");
+    assert_eq!(row["value"], json!("20"), "the section reads the file again");
+    assert!(row["override"].is_null(), "and holds no override: {row}");
+}
+
+#[test]
+fn a_group_that_is_not_a_section_is_refused() {
+    let mut h = Harness::new();
+    assert!(h.verb("/setting_reset", json!({"group": "nope"})).is_err());
 }
 
 /// Seed: situation root + `work` leaf; a running instance for `work`
@@ -591,6 +662,13 @@ fn launch_takes_the_proxy_from_the_controller_not_the_row() {
     let mut revive = Vec::new();
     let mut collect: Vec<mudrad::control::CollectJob> = Vec::new();
     let config = h._dir.path().join("config.kdl");
+    let (cfg_tx, _cfg_rx) = tokio::sync::broadcast::channel(8);
+    let cfg_floor = mudrad::config::load(
+        &config,
+        std::path::Path::new("/nonexistent-user.kdl"),
+        std::path::Path::new("/nonexistent-local.kdl"),
+    )
+    .unwrap_or(Value::Null);
     let mut c = Controller {
         store: &mut h.store,
         rt: &mut h.rt,
@@ -603,6 +681,8 @@ fn launch_takes_the_proxy_from_the_controller_not_the_row() {
         config_user: std::path::Path::new("/nonexistent-user.kdl"),
         config_local: std::path::Path::new("/nonexistent-local.kdl"),
         excluded: Vec::new(),
+        cfg_floor: &cfg_floor,
+        cfg_tx: &cfg_tx,
     };
     c.handle("/add", &json!({"url": "https://x.test", "ctx": "work"}))
         .unwrap();

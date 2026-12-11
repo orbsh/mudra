@@ -22,6 +22,14 @@ async function post(path, body) {
     headers: { "Content-Type": "text/plain" },
     body: JSON.stringify(body || {}),
   });
+  return read(path, r);
+}
+
+async function get(path) {
+  return read(path, await fetch(MUDRAD + path));
+}
+
+async function read(path, r) {
   const text = await r.text();
   let out = null;
   try { out = JSON.parse(text); } catch { /* not JSON: the status line is all we have */ }
@@ -139,54 +147,92 @@ async function handle(msg, tabId) {
       // the page sends its markdown; mudrad owns the directory and the file
       return post("/export_md", { url: msg.url, title: msg.title, markdown: msg.markdown });
     }
-    case "config-changed": {
-      // The console wrote a key and said so on its own page; the content script
-      // that heard it is asking for the storage to be brought up to date. This is
-      // the only reader of `/config` besides the boot sync, and it is why a value
-      // edited in the console reaches open tabs instead of waiting for a restart.
-      await syncConfig();
-      const { configSyncedAt } = await chrome.storage.local.get("configSyncedAt");
-      return { ok: true, at: configSyncedAt || 0 };
+    case "config": {
+      // A window's whole config. The WORKER owns it: a content script cannot open
+      // a socket to 127.0.0.1 from an https page (mixed-content and
+      // private-network rules block both fetch and ws — measured), and this
+      // context is the only exempt one. So there is one read of `/config` and one
+      // holder of the push, and every tab reads and hears it through here.
+      return { ok: true, config: await config() };
     }
+    case "config-set": {
+      // `:set key=value` from the address line. The write lands in the store and
+      // the daemon pushes it to every window, this one included.
+      return post("/setting_set", { key: msg.key, value: msg.value });
+    }
+    case "config-unset": {
+      // `:unset key`: the store row goes, the file's value comes back.
+      return post("/setting_unset", { key: msg.key });
+    }
+    case "config-changed":
+      return { ok: false, err: "config-changed is gone: the daemon pushes config now" };
     default:
       return { ok: false, err: `unknown type ${msg.type}` };
   }
 }
 
-// ---- config fetch: GET /config at extension startup -> chrome.storage.local ----
-// The config file is the source of truth; a key the user pinned with :set is the
-// exception (storage had to be authoritative for runtime changes). So every key
-// the file carries is re-applied on each sync unless it is in `setKeys` — that
-// way editing ~/.config/mudra/config.kdl actually changes the bar instead of
-// being shadowed by a value some earlier sync wrote once.
-async function syncConfig() {
-  try {
-    const r = await fetch(MUDRAD + "/config");
-    if (!r.ok) return;
-    const { ok, config } = await r.json();
-    if (!ok || !config) return;
-    const stored = await chrome.storage.local.get(null);
-    const pinned = new Set(stored.setKeys || []);
-    const patch = {};
-    for (const [k, v] of Object.entries(config)) {
-      if (pinned.has(k)) continue; // :set wins over the file
-      if (!(k in stored) || stored[k] !== v) patch[k] = v;
-    }
-    // A key the file STOPS carrying goes away with it. Without this, emptying
-    // `keys { }` left the last map answering on screen for good — the file said
-    // the built-in layout, the page still ran a layout from some earlier config,
-    // and nothing was ever going to overwrite it. The last sync's list is what
-    // makes "no longer declared" knowable.
-    const drop = (stored.configKeys || []).filter((k) => !(k in config) && !pinned.has(k));
-    if (drop.length) await chrome.storage.local.remove(drop);
-    if (Object.keys(patch).length) await chrome.storage.local.set(patch);
-    await chrome.storage.local.set({ configKeys: Object.keys(config), configSyncedAt: Date.now() });
-  } catch { /* mudrad offline: silently fall back to local defaults */ }
+
+// ---- the config: one owner, one socket -------------------------------------
+// The daemon is the authority: `/config` is its merge of the store over
+// `config.kdl`'s defaults, and every console write comes back as a push carrying
+// only the keys it moved. This worker is the single reader and the single holder,
+// because it is the only context that may reach 127.0.0.1 from an https page; the
+// tabs read the same object through `{type:"config"}` and hear changes through a
+// message from here.
+let CFG = null;
+let LOADING = null;
+
+async function config() {
+  if (CFG) return CFG;
+  if (!LOADING) {
+    LOADING = get("/config")
+      .then((r) => (CFG = (r && r.config) || {}))
+      .catch(() => (CFG = {}))
+      .finally(() => { LOADING = null; });
+  }
+  return LOADING;
 }
 
-chrome.runtime.onInstalled.addListener(syncConfig);
-chrome.runtime.onStartup.addListener(syncConfig);
-syncConfig();
+// A push, applied to the one copy and handed to every tab as the same patch:
+// nobody re-reads a whole config because one colour moved.
+function fanout(patch) {
+  if (CFG) {
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === null || v === undefined) delete CFG[k];
+      else CFG[k] = v;
+    }
+  }
+  chrome.tabs.query({}, (tabs) => {
+    for (const t of tabs) {
+      if (t.id == null) continue;
+      // a tab that is not listening (chrome://, a discarded page) is not an error
+      chrome.tabs.sendMessage(t.id, { type: "config", patch }).catch(() => {});
+    }
+  });
+}
+
+// The socket is receive-only and lives as long as this worker does: Chrome keeps
+// an MV3 worker alive while a WebSocket is open (the daemon pings every 15 s).
+// If the worker is reaped anyway, the next message from any tab boots it again,
+// which re-reads `/config` — the tabs that stayed open keep their values until
+// then, so a lost frame costs a repaint, never a wrong colour forever.
+function live() {
+  let sock;
+  try {
+    sock = new WebSocket("ws://127.0.0.1:9300/");
+  } catch {
+    setTimeout(live, 3000);
+    return;
+  }
+  sock.onmessage = (ev) => {
+    let frame;
+    try { frame = JSON.parse(ev.data); } catch { return; }
+    if (frame && frame.config) fanout(frame.config);
+  };
+  sock.onclose = () => setTimeout(live, 3000);
+  sock.onerror = () => { try { sock.close(); } catch { /* already down */ } };
+}
+live();
 
 // ---- chrome:// pages: injected from here, not declaratively ----------------
 // A "chrome://*/*" match pattern in content_scripts makes Chrome reject the

@@ -465,7 +465,20 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
   margin: 10px 0 4px; font-size: 11px; font-weight: 600; letter-spacing: .06em;
   text-transform: uppercase; color: var(--muted);
   border-bottom: 1px solid var(--line); padding-bottom: 3px;
+  display: flex; align-items: center; gap: 6px;
 }
+/* The section's reset: it belongs to the heading, so it rides at the heading's
+   own size and weight and only shows itself when the pointer is in the section —
+   a row of visible buttons above every section is furniture, not a control. It
+   keeps its box either way (visibility, not display), so nothing shifts. */
+.set-sec h3 .set-reset {
+  margin-left: auto; padding: 0 4px; line-height: 1;
+  font-size: 13px; font-weight: 400; letter-spacing: 0;
+  color: var(--muted); background: none; border: 0; border-radius: 3px;
+  cursor: pointer; visibility: hidden;
+}
+.set-sec:hover .set-reset { visibility: visible; }
+.set-sec h3 .set-reset:hover { color: var(--fg); background: var(--chip); }
 .set-row { position: relative; padding: 2px 0; }
 /* An open card hangs BELOW its row's box (it is absolute, so the rows below keep
    their place). That means the rows underneath are still drawn — and painted

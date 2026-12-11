@@ -690,6 +690,10 @@ pub fn App() -> impl IntoView {
     });
     let forest_only = do_forest;
     link.on_stale(move |_| forest_only(()));
+    // A console write redraws this page on the keys it moved — the console is one
+    // of the surfaces those keys name, and it hears about them the same way every
+    // other window does, on the socket it already holds.
+    link.on_config(|patch| http::apply_theme_push(&patch));
     let (resync_f, resync_p) = (do_forest, do_pages);
     link.on_resync(move |_| {
         resync_f(());

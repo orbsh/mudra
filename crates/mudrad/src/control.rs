@@ -69,6 +69,11 @@ pub struct Controller<'a, R: Runtime> {
     /// (parsing the three KDL layers costs ~12 ms — far more than the read it
     /// feeds).
     pub excluded: Vec<String>,
+    /// The floor this daemon started with (`default` + `local.kdl`), and the
+    /// channel every open window listens on. A write publishes the keys it moved;
+    /// `setting_reset` publishes the floor values it restored.
+    pub cfg_floor: &'a Value,
+    pub cfg_tx: &'a tokio::sync::broadcast::Sender<Value>,
 }
 
 /// Keep asking the compositor to raise the page's window until it is focused.
@@ -196,6 +201,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
             "/exported" => self.exported(body),
             "/setting_set" => self.setting_set(body),
             "/setting_unset" => self.setting_unset(body),
+            "/setting_reset" => self.setting_reset(body),
             "/setting_ls" => self.setting_ls(),
             "/extract_rule_set" => self.extract_rule_set(body),
             "/extract_rule_ls" => self.extract_rule_ls(),
@@ -927,11 +933,12 @@ impl<'a, R: Runtime> Controller<'a, R> {
             Some(Value::Bool(b)) => b.to_string(),
             _ => return Err(format!("setting: {key} needs a value")),
         };
-        if crate::config::parse_value(kind, &text).is_none() {
+        let Some(parsed) = crate::config::parse_value(kind, &text) else {
             return Err(format!("setting: {key} is {kind:?}, not {text:?}"));
-        }
+        };
         let now = crate::watch::now_ms();
         let (id, created) = self.store.setting_put(key, &text, now).map_err(serr)?;
+        self.announce(std::iter::once((key.to_string(), parsed)).collect());
         Ok(json!({ "ok": true, "key": key, "id": id, "created": created }))
     }
 
@@ -941,7 +948,48 @@ impl<'a, R: Runtime> Controller<'a, R> {
             return Err("setting: key required".into());
         }
         let gone = self.store.setting_delete(key).map_err(serr)?;
+        // What the key is worth once the override is gone: the floor's value, or
+        // nothing at all if this daemon never had one.
+        let restored = self.cfg_floor.get(key).cloned().unwrap_or(Value::Null);
+        self.announce(std::iter::once((key.to_string(), restored)).collect());
         Ok(json!({ "ok": true, "key": key, "cleared": gone }))
+    }
+
+    /// POST /setting_reset {group} — hand one section of the console back to the
+    /// defaults this daemon started with. The section IS a KDL group, so the verb
+    /// takes the group's name and deletes whatever the store holds for its keys;
+    /// one frame announces the restored values, and the console needs no second
+    /// read to know what they are.
+    pub fn setting_reset(&mut self, body: &Value) -> Result<Value, String> {
+        let group = body.get("group").and_then(Value::as_str).unwrap_or("").trim();
+        let Some(table) = crate::config::group_keys(group) else {
+            return Err(format!("setting: {group} is not a section of config.kdl"));
+        };
+        let mut patch = serde_json::Map::new();
+        let mut cleared = Vec::new();
+        for (_, key) in table {
+            if self.store.setting_delete(key).map_err(serr)? {
+                cleared.push(*key);
+            }
+            if let Some(v) = self.cfg_floor.get(*key) {
+                patch.insert((*key).to_string(), v.clone());
+            }
+        }
+        self.announce(patch);
+        Ok(json!({ "ok": true, "group": group, "cleared": cleared }))
+    }
+
+    /// Tell every open window what a write did: ONLY the keys it moved, with the
+    /// value now in force. A window that was not listening reads `/config` when it
+    /// opens; a window that is listening needs no read at all.
+    fn announce(&self, patch: serde_json::Map<String, Value>) {
+        if patch.is_empty() {
+            return;
+        }
+        // Err = nobody is listening, which is not a failure of the write.
+        let _ = self
+            .cfg_tx
+            .send(json!({ "config": Value::Object(patch) }));
     }
 
     /// POST /setting_ls {} — every key the extension reads, with its place in
@@ -1096,7 +1144,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
     /// so a row shows the value in force, not the value NixOS wrote before someone
     /// changed it.
     fn config_now(&self) -> Result<Value, String> {
-        let mut cfg = self.extract_config()?;
+        let mut cfg = self.cfg_floor.clone();
         let overrides: Vec<(String, String)> = self
             .store
             .settings_all()

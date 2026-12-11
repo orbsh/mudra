@@ -51,6 +51,8 @@ pub struct WsLink {
     delta_listeners: Listeners<Delta>,
     stale_listeners: Listeners<u64>,
     resync_listeners: Listeners<u64>,
+    /// Config pushes: `{key: value|null}` for the keys one console write moved.
+    config_listeners: Listeners<serde_json::Map<String, serde_json::Value>>,
     open_listeners: RefCell<Vec<Box<dyn Fn()>>>,
     last_epoch: RefCell<u64>,
     /// False until the connection's hello lands: an unprimed link orders the
@@ -75,6 +77,7 @@ impl WsLink {
             delta_listeners: RefCell::new(Vec::new()),
             stale_listeners: RefCell::new(Vec::new()),
             resync_listeners: RefCell::new(Vec::new()),
+            config_listeners: RefCell::new(Vec::new()),
             open_listeners: RefCell::new(Vec::new()),
             last_epoch: RefCell::new(0),
             primed: Cell::new(false),
@@ -202,6 +205,14 @@ impl WsLink {
             return;
         }
         let epoch = v.get("epoch").and_then(|x| x.as_u64()).unwrap_or(0);
+        // A config push is not a change to the page tree: it carries the keys a
+        // console write moved, and every listener applies those and nothing else.
+        if let Some(patch) = v.get("config").and_then(|c| c.as_object()) {
+            for l in self.config_listeners.borrow().iter() {
+                l(patch.clone());
+            }
+            return;
+        }
         // the first frame of a connection is the hello: it anchors ordering
         // and asserts nothing changed
         if !self.primed.replace(true) {
@@ -252,6 +263,12 @@ impl WsLink {
 
     pub fn on_delta(&self, f: impl Fn(Delta) + 'static) {
         self.delta_listeners.borrow_mut().push(Box::new(f));
+    }
+
+    /// A console write, already narrowed to the keys it moved: apply them where
+    /// they land on screen and touch nothing else.
+    pub fn on_config(&self, f: impl Fn(serde_json::Map<String, serde_json::Value>) + 'static) {
+        self.config_listeners.borrow_mut().push(Box::new(f));
     }
 
     /// An epoch with no rows: pull `/forest` (never the pages).

@@ -38,7 +38,11 @@ const MudraConfig = {
     // `browser { search }` overrides this default.
     browserSearch: "https://www.google.com/search?q={q}",
   },
-  storage: chrome.storage.local,
+  // What the daemon last said, filled at the page's first read and kept current
+  // by the config push on the socket. There is no second store on this side: the
+  // daemon merges (store over `config.kdl`) and every window reads one answer.
+  _cfg: null,
+  _loading: null,
 
   // A CSS colour as [r, g, b]. Alpha is dropped on purpose: a frosted bar's real
   // backdrop is whatever page is behind it, so the tint the user configured is
@@ -130,44 +134,62 @@ const MudraConfig = {
     return [`-webkit-backdrop-filter:${f}`, `backdrop-filter:${f}`];
   },
 
+  // The config every surface paints from: `/config` read once per page, then kept
+  // live by the push. A daemon that is down leaves the built-in defaults, which is
+  // the same shape a page had before there was a config file at all.
   async all() {
-    const stored = await this.storage.get(null);
-    return { ...this.defaults, ...stored };
+    if (this._cfg) return this._cfg;
+    if (!this._loading) this._loading = this._load();
+    return this._loading;
   },
 
-  async set(patch) {
-    const keys = Object.keys(patch);
-    // Pinned keys: the service worker leaves them alone when it re-reads the
-    // config file, so a :set survives later file edits — and every key NOT
-    // pinned keeps tracking the file.
-    const stored = await this.storage.get("setKeys");
-    await this.storage.set(patch);
-    const pinned = (stored && stored.setKeys) || [];
-    const next = [...new Set([...pinned, ...keys])];
-    if (next.length !== pinned.length) await this.storage.set({ setKeys: next });
-    return this.all();
+  async _load() {
+    let cfg = null;
+    try {
+      const r = await chrome.runtime.sendMessage({ type: "config" });
+      cfg = r && r.config;
+    } catch { /* no worker, or the daemon is offline */ }
+    this._cfg = { ...this.defaults, ...(cfg || {}) };
+    return this._cfg;
   },
 
-  // Hand a key back to the config file: drop the stored value and its pin, so
-  // the next sync restores what config.kdl says (until then the built-in
-  // default applies).
-  async unpin(key) {
-    const stored = await this.storage.get("setKeys");
-    await this.storage.remove(key);
-    const pinned = ((stored && stored.setKeys) || []).filter((k) => k !== key);
-    await this.storage.set({ setKeys: pinned });
-    return this.all();
-  },
-
-  // Import from a JSON string (replaces keybindings wholesale)
-  async importJson(text) {
-    const obj = JSON.parse(text);
-    if (obj.keybindings !== undefined) await this.set({ keybindings: obj.keybindings });
-    const pass = {};
-    for (const k of Object.keys(this.defaults)) {
-      if (k !== "keybindings" && obj[k] !== undefined) pass[k] = obj[k];
+  /// A push carries ONLY the keys a write moved: apply those and leave the rest
+  /// alone. `null` means the store has no value for the key any more — the file's
+  /// value already travelled in the same frame, so this only happens for a key no
+  /// layer carries, and the built-in default is then the honest answer.
+  patch(patch) {
+    if (!this._cfg) {
+      this.all().then(() => this.patch(patch));
+      return null;
     }
-    if (Object.keys(pass).length) await this.set(pass);
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === null || v === undefined) {
+        if (k in this.defaults) this._cfg[k] = this.defaults[k];
+        else delete this._cfg[k];
+      } else {
+        this._cfg[k] = v;
+      }
+    }
+    return this._cfg;
+  },
+
+  // `:set key value` from the address line: the write goes to the daemon, which
+  // stores it and pushes it to every window — this one included — so the local
+  // copy is updated by the same path as everyone else's.
+  async set(patch) {
+    for (const [k, v] of Object.entries(patch)) {
+      // an object has to travel as JSON text: the store holds one text row per key
+      const value = v !== null && typeof v === "object" ? JSON.stringify(v) : v;
+      const r = await chrome.runtime.sendMessage({ type: "config-set", key: k, value });
+      if (r && r.ok === false) throw new Error(r.err || `${k} was refused`);
+    }
+    return this.all();
+  },
+
+  // Hand a key back to the file: the row goes, the value in force is the file's.
+  async unpin(key) {
+    const r = await chrome.runtime.sendMessage({ type: "config-unset", key });
+    if (r && r.ok === false) throw new Error(r.err || `${key} was not cleared`);
     return this.all();
   },
 };

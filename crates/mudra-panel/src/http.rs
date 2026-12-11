@@ -73,6 +73,44 @@ impl Theme {
     }
 }
 
+/// The console's keys as a push names them (the same flat names `/config`
+/// serves) mapped to the CSS variable each feeds. The stylesheet is the only
+/// reader, so this table is the whole wiring between a store row and a pixel.
+const THEME_VARS: &[(&str, &str)] = &[
+    ("consoleBg", "--bg"),
+    ("consoleFg", "--fg"),
+    ("consolePanel", "--panel"),
+    ("consoleChip", "--chip"),
+    ("consoleLine", "--line"),
+    ("consoleMuted", "--muted"),
+];
+
+/// Apply the keys one push carried, and nothing else: a colour the console just
+/// wrote redraws this page without a re-read of the whole config, and a key the
+/// push did not mention keeps whatever it is wearing. `null` means the key went
+/// back to the file — the property is removed, so the stylesheet's own palette
+/// answers again instead of a stale inline value.
+pub fn apply_theme_push(patch: &serde_json::Map<String, serde_json::Value>) {
+    let Some(root) = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.document_element())
+    else {
+        return;
+    };
+    let el: web_sys::HtmlElement = leptos::wasm_bindgen::JsCast::unchecked_into(root);
+    for (key, var) in THEME_VARS {
+        match patch.get(*key) {
+            Some(serde_json::Value::String(v)) => {
+                let _ = el.style().set_property(var, v);
+            }
+            Some(serde_json::Value::Null) => {
+                let _ = el.style().remove_property(var);
+            }
+            _ => {}
+        }
+    }
+}
+
 impl Default for Ui {
     fn default() -> Self {
         Ui { thumbnails: false, indent: 1.4, theme: Theme::default() }

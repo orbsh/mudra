@@ -100,7 +100,7 @@ Tab 走选中、Enter 取高亮的那条 URL，
 | `z` | q | 关闭当前页（与 `:q` 同一命令）；**控制台页拒答**——控制台只能由窗口管理器关 |
 | `:` | — | command 模式 |
 
-整页**上**翻是 `E`、**下**翻是 `SPC`（与 vimium 同键，`D` 同义），平键 `e`/`d` 是半页。整页保留上一屏的 20%——纯粹整屏替换会让人丢掉"我读到哪"的锚点，而五分之一屏足够认出上一屏的末尾。翻页后屏幕上会亮一条横带，标出旧视图的边界：硬边 1px，落在原来的边界上；带高一行，渐变朝**新内容来的那一侧**散开——向下翻尾巴朝下、向上翻尾巴朝上，于是这条带是一条彗星尾巴，"从哪儿到哪儿、朝哪边走"一次说完。满色 0.7 秒，再用 0.42 秒淡出后移除：重叠的那一段本身不说明旧边界在哪一行，这条带负责说"上一次的屏幕到这儿为止"，然后让开。位置是量出来的（翻之前的 `scrollTop` 与翻之后的差值），所以滚到页尾被 clamp 时它自然落在屏幕外、什么都不画。颜色是 `scroll { markColor "oklch(0.725 0.143 77.7)" }`（默认琥珀；机器层 `local.kdl` 同样生效，`:set pageBreakColor "oklch(0.7 0.08 216)"` 当场换、并像其他 `:set` 一样钉在 chrome.storage 里），**色值写法由浏览器定**——hex、`rgb()`、`hsl()`、`oklch()`、`color()` 都行，控制台的颜色字段写的就是 `oklch()`；扩展把它交给 1×1 canvas 换算成 sRGB（`getComputedStyle` 不行：它把 `oklch()` 原样返回），所以两种写入路径读得一样。透明度固定：硬边 0.85、渐隐 0.30——色相是"这个站点的纸是什么颜色"的判断，浓淡与高度是"别挡字"的工程。取舍与前后两版为什么这么改见 `docs/ADR-page-break-marker.md`。比例按视口算（`clientHeight`），跟字号与窗口大小无关——同一个 20% 在任何字号、任何窗口上都是同一段锚点。比例在 `scroll { overlapPercent N }` 里调（机器层写 `~/.config/mudra/local.kdl` 同样生效），临时想换一次就写数字前缀：`30 SPC` 留 30%（上限 95%，免得步长归零）。`space` 是配置里写空格的拼法（KDL 的节点名不能是裸空格），面板里显示成 `SPC`——空格本身在键列里是看不见的。别名只影响显示与默认键：`keybindings` 里写一条显式绑定，永远压过默认键和别名。
+整页**上**翻是 `E`、**下**翻是 `SPC`（与 vimium 同键，`D` 同义），平键 `e`/`d` 是半页。整页保留上一屏的 20%——纯粹整屏替换会让人丢掉"我读到哪"的锚点，而五分之一屏足够认出上一屏的末尾。翻页后屏幕上会亮一条横带，标出旧视图的边界：硬边 1px，落在原来的边界上；带高一行，渐变朝**新内容来的那一侧**散开——向下翻尾巴朝下、向上翻尾巴朝上，于是这条带是一条彗星尾巴，"从哪儿到哪儿、朝哪边走"一次说完。满色 0.7 秒，再用 0.42 秒淡出后移除：重叠的那一段本身不说明旧边界在哪一行，这条带负责说"上一次的屏幕到这儿为止"，然后让开。位置是量出来的（翻之前的 `scrollTop` 与翻之后的差值），所以滚到页尾被 clamp 时它自然落在屏幕外、什么都不画。颜色是 `scroll { markColor "oklch(0.725 0.143 77.7)" }`（默认琥珀；机器层 `local.kdl` 同样生效，`:set pageBreakColor "oklch(0.7 0.08 216)"` 当场换、并像其他 `:set` 一样写进 store（daemon 随即广播给所有窗口）），**色值写法由浏览器定**——hex、`rgb()`、`hsl()`、`oklch()`、`color()` 都行，控制台的颜色字段写的就是 `oklch()`；扩展把它交给 1×1 canvas 换算成 sRGB（`getComputedStyle` 不行：它把 `oklch()` 原样返回），所以两种写入路径读得一样。透明度固定：硬边 0.85、渐隐 0.30——色相是"这个站点的纸是什么颜色"的判断，浓淡与高度是"别挡字"的工程。取舍与前后两版为什么这么改见 `docs/ADR-page-break-marker.md`。比例按视口算（`clientHeight`），跟字号与窗口大小无关——同一个 20% 在任何字号、任何窗口上都是同一段锚点。比例在 `scroll { overlapPercent N }` 里调（机器层写 `~/.config/mudra/local.kdl` 同样生效），临时想换一次就写数字前缀：`30 SPC` 留 30%（上限 95%，免得步长归零）。`space` 是配置里写空格的拼法（KDL 的节点名不能是裸空格），面板里显示成 `SPC`——空格本身在键列里是看不见的。别名只影响显示与默认键：`keybindings` 里写一条显式绑定，永远压过默认键和别名。
 
 **机器层可以整套搬走，`none` 用来拔键。** 上表就是**内置默认**：这套布局（esdf cluster、
 平键半页、shift 整页、`w`/`r` 历史、`s`/`S` hints、`f` 重载）写在 `content.js` 的 `COMMANDS` 里，
@@ -167,7 +167,8 @@ textarea + `execCommand("copy")`。成功与否都在状态条上落一行字（
 
 ## 配置
 
-存储在 `chrome.storage.local`（默认值见 `shared/lib.js` 的 `MudraConfig.defaults`）：
+值存在 mudrad 的 store 里（`settings` 表，一行一个键），默认值写在 `config.kdl` 的 `default { }` 块中，daemon 启动时读一次。`chrome.storage` 不再是配置的一环：`
+/config` 给出的就是"文件默认 ← `local.kdl` ← store"合并后的结果，窗口打开时读它，之后靠推送更新。客户端仍保留一份内置默认（`shared/lib.js` 的 `MudraConfig.defaults`）作 daemon 不可达时的兜底。
 
 `hintChars`（字符池，顺序即分配顺序；默认 `asdfghjkl;qwertyuiopzxcv`，含 `;`，池里每个
 字符都必须能敲进去）、`hintFontSize`、`statusHeight/Font/Fg/Bg`、
@@ -179,22 +180,23 @@ textarea + `execCommand("copy")`。成功与否都在状态条上落一行字（
 
 控制台主题在 `console` 段（`bg`/`fg`/`panel`/`chip`/`line`/`muted`）：面板把自己的 CSS 变量写在 `:root` 上，`Theme::apply` 一次写入，样式表里 `var(--bg)` 这些直接用；改一条颜色当场重绘，不用刷新。没配的键保持样式表里的内置调色板。
 
-`export` 组不进 `chrome.storage`：导出目录与规则由 mudrad 每次导出时直接读 `config.kdl`，`:set` 改不到它们；用法见 `docs/EXPORT.md`。
+`export` 组不进 store：导出目录与规则由 mudrad 每次导出时直接读 `config.kdl`，`:set` 改不到它们；用法见 `docs/EXPORT.md`。
 
-**改一个键立刻生效**：控制台的颜色是 CSS 变量（`--mudra-bar-bg`、`--mudra-cmd-bg`、`--mudra-hint-bg` …），这组变量由 `MudraStyle.apply(cfg)` 一处写。控制台写成功后在自己的窗口上发一声 `mudra:config-written`，扩展的内容脚本转给 service worker，worker 重读 `/config` 写进 `chrome.storage.local`；每个标签页的 `onChanged` 再调用一次 `apply`，浏览器自己把用到这些变量的东西重绘——状态条、命令面板、已经开着的菜单，都不用刷新页面。`statusHeight`/`statusFont`/`statusBlur` 也在这组变量里，所以尺寸与模糊同样是即改即变。
+**改一个键，所有窗口立刻生效**：写入先进 store，再由 daemon 广播。顺序是固定的——`/setting_set`、`/setting_unset`、`/setting_reset` 先落库，然后往 9300 的 WS 上发一帧 `{"config": {key: value|null}}`，**只带这次动的键**（重置带的是恢复后的文件值，交还则是 `null`）。每个窗口各持一条这条 socket：内容脚本收到帧就 patch 本地那份配置、重写 CSS 变量（`MudraStyle.apply`）、重画状态条与进度条；控制台页面收到同一帧，把 `console*` 那几个键写到 `:root` 上。所以改一条颜色，状态条、命令面板、已经开着的菜单、控制台自己的底色一起变，不刷新、不重读整份配置。新开的窗口走另一条路：打开时读一次 `/config`，读到的是当下 store 的值。
 
-**优先级**：`config.kdl`（仓库层 + `~/.config/mudra/config.kdl` 用户层逐键合并）是源——服务
-worker 每次同步都跟上文件，改文件即改外观；`:set` 写过的键会被钉住（storage 的 `setKeys`），
-此后文件不再覆盖它。`:set <key> -` 把该键交还给文件（下一次 SW 同步时按文件值落地，其间用内置
-默认）。
+**分层**：`config.kdl` 的 `default { }` 是出厂默认（bar / hint / console / command / progress / sequence / scroll / ui），`~/.config/mudra/local.kdl` 是机器层，store 是这个人在控制台里改出来的值；三者逐键合并，后者覆盖前者。`default` 之外的块（`browser`、`extract`、`extensions`、`server`）决定启动与规则，运行中的浏览器听不到，所以它们不属于控制台、也不受重置影响。
+
+**重置**：控制台每一段的标题右侧有个 `↺`，点它就把该段所有键上的 store 行删掉，值回到 `default { }` 里的数——广播里带的就是这些数，所以屏幕上当场回到默认。重置只认启动时读到的默认值：改 `config.kdl` 需要重启 daemon 才生效，store 才是活的那一层。
+
+**`:set` / `:unset`**：地址行写的是同一个 store。`:set key value` 走 `/setting_set`（值要按类型解析，`keybindings.x=y` 以 JSON 文本存成一行），`:unset key` 走 `/setting_unset` 把键交还给文件值；两者都通过同一条广播回到所有窗口，包括敲命令的这个。
 
 **状态栏形态**：右下角一块单行高的 chip（`#mudra-bar`），宽度随文字长（上限 `70vw`），
 四角 4px 圆角，**只显示右侧那段状态**——`title · url · 滚动百分比`（消息态改成一整行提示）。
 ctx、数字前缀、模式名、tag 胶囊都不再画：chip 让掉了左半边，模式只从底色色相看出来。
-**颜色**：chip 底色默认半透明（`bg "rgba(0,0,0,.55)"`、insert 模式另用
-`insertBg "rgba(232,232,232,.62)"`、hint 模式的深蓝 `rgba(32,64,128,.62)` 同理），配
-`statusBlur`（毛玻璃/backdrop-filter 半径，`0` = 只留半透明；chip、命令面板与 hint 标签共用这一个半径）。**条本身的透明度单独一个
-旋钮**：`bar.opacity`（默认 0.1）——色相仍由 `bg` 给，alpha 由它接管。
+**颜色**：chip 底色默认 `oklch(0 0 0 / 0.1)`（insert 模式 `oklch(0.931 0 0 / 0.1)`），
+**alpha 写在颜色里**，没有第二个透明度旋钮——`bar { opacity }` 已被删除：它接管 A 通道后，
+配置里写的 alpha 和控制台色卡的 A 滑块都失效了，一个数两个旋钮，颜色那个输。毛玻璃半径是
+`bar { blur }`（`0` = 只留半透明），hint 标签有自己的 `hint { blur }`。
 **命令模式是另一块面，颜色也是它自己的**：`:` 弹出居中浮动面板（`#mudra-cmdpanel`：上沿
 `100vh / 3`、最大高度同为 `100vh / 3`（到 2/3 处为止）、宽 `50vw`、6px 圆角 + 投影），输入行
 （`#mudra-cmdline`）在面板顶部，候选列表（`#mudra-cmdbox`）占满余下空间并在面板内滚动。
