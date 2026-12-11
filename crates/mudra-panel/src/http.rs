@@ -23,27 +23,81 @@ pub async fn verb(path: &str, body: Value) -> Result<(), String> {
 /// GET /config — the flat two-layer-merged dict. The panel reads exactly two
 /// keys today (`ui.thumbnails`, `ui.indent`); a failure reads as the defaults
 /// (Python parity: a missing/broken config never breaks the view).
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Ui {
     /// hover screenshot preview on page links
     pub thumbnails: bool,
     /// one nesting level of the page tree, in em
     pub indent: f64,
+    /// the console's own colours (config.kdl `console { }`)
+    pub theme: Theme,
+}
+
+/// The surface the console draws itself on. Empty means "not configured": the
+/// stylesheet's built-in palette already says what the default is, and repeating
+/// it here would make two places to change one colour.
+#[derive(Clone, Default)]
+pub struct Theme {
+    pub bg: String,
+    pub fg: String,
+    pub panel: String,
+    pub chip: String,
+    pub line: String,
+    pub muted: String,
+}
+
+impl Theme {
+    /// One write to the document root: the stylesheet reads `var(--bg)` and the
+    /// rest, so setting the variables restyles every rule that uses them — no
+    /// node is touched, and a colour edited in this very page lands immediately.
+    pub fn apply(&self) {
+        let Some(root) = web_sys::window()
+            .and_then(|w| w.document())
+            .and_then(|d| d.document_element())
+        else {
+            return;
+        };
+        let el: web_sys::HtmlElement = leptos::wasm_bindgen::JsCast::unchecked_into(root);
+        for (var, v) in [
+            ("--bg", &self.bg),
+            ("--fg", &self.fg),
+            ("--panel", &self.panel),
+            ("--chip", &self.chip),
+            ("--line", &self.line),
+            ("--muted", &self.muted),
+        ] {
+            if !v.is_empty() {
+                let _ = el.style().set_property(var, v);
+            }
+        }
+    }
 }
 
 impl Default for Ui {
     fn default() -> Self {
-        Ui { thumbnails: false, indent: 1.4 }
+        Ui { thumbnails: false, indent: 1.4, theme: Theme::default() }
     }
 }
 
 pub async fn ui() -> Ui {
-    #[derive(serde::Deserialize)]
+    #[derive(serde::Deserialize, Default)]
     struct Cfg {
         #[serde(default)]
         thumbnails: bool,
         #[serde(default = "default_indent")]
         indent: f64,
+        #[serde(default)]
+        consoleBg: String,
+        #[serde(default)]
+        consoleFg: String,
+        #[serde(default)]
+        consolePanel: String,
+        #[serde(default)]
+        consoleChip: String,
+        #[serde(default)]
+        consoleLine: String,
+        #[serde(default)]
+        consoleMuted: String,
     }
     fn default_indent() -> f64 {
         Ui::default().indent
@@ -76,7 +130,18 @@ pub async fn ui() -> Ui {
     }
     let Some(v) = v else { return Ui::default() };
     serde_json::from_value::<Wrap>(v)
-        .map(|w| Ui { thumbnails: w.config.thumbnails, indent: w.config.indent })
+        .map(|w| Ui {
+            thumbnails: w.config.thumbnails,
+            indent: w.config.indent,
+            theme: Theme {
+                bg: w.config.consoleBg,
+                fg: w.config.consoleFg,
+                panel: w.config.consolePanel,
+                chip: w.config.consoleChip,
+                line: w.config.consoleLine,
+                muted: w.config.consoleMuted,
+            },
+        })
         .unwrap_or_default()
 }
 

@@ -723,6 +723,10 @@ pub fn App() -> impl IntoView {
         let ui = http::ui().await;
         set_thumbnails.set(ui.thumbnails);
         set_indent.set(ui.indent);
+        // The console's own colours (config.kdl `console { }`), written onto the root
+        // as CSS variables — the stylesheet already reads them, so this is the whole
+        // theme application.
+        ui.theme.apply();
     });
 
     // ---- derived page tree ----

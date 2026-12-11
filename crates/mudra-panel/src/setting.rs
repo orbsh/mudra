@@ -630,6 +630,9 @@ pub fn SettingsView(view: ReadSignal<String>, tick: ReadSignal<u64>) -> impl Int
                                 &web_sys::Event::new("mudra:config-written").expect("event"),
                             );
                         }
+                        // The console is one of the surfaces these keys name: its own
+                        // colours land here, without a reload.
+                        crate::http::ui().await.theme.apply();
                     }
                 }
                 Err(e) => {

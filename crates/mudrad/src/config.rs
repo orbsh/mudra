@@ -45,9 +45,26 @@ const GROUP_TABLES: &[(&str, &[(&str, &str)])] = &[
             // chip, and a reader tuning hints should not have to look there
             ("fg", "hintFg"),
             ("bg", "hintBg"),
+            ("borderColor", "hintBorderColor"),
+            ("borderWidth", "hintBorderWidth"),
+            ("blur", "hintBlur"),
             ("chars", "hintChars"),
             ("fontSize", "hintFontSize"),
             ("opacity", "hintOpacity"),
+        ],
+    ),
+    (
+        // The console's own theme: the page it draws itself on. Colours only —
+        // geometry is the stylesheet's business, and a knob per padding is a
+        // knob nobody turns.
+        "console",
+        &[
+            ("bg", "consoleBg"),
+            ("fg", "consoleFg"),
+            ("panel", "consolePanel"),
+            ("chip", "consoleChip"),
+            ("line", "consoleLine"),
+            ("muted", "consoleMuted"),
         ],
     ),
     (
@@ -104,6 +121,7 @@ pub const LAUNCH_ONLY_KEYS: &[&str] = &["browserProxy"];
 const INT_KEYS: &[&str] = &[
     "statusHeight",
     "statusBlur",
+    "hintBlur",
     "hintFontSize",
     "scrollStepLines",
     "pageOverlapPercent",
@@ -116,6 +134,8 @@ const INT_KEYS: &[&str] = &[
 
 /// Flat keys that are real numbers but not whole ones.
 const FLOAT_KEYS: &[&str] = &[
+    // a ring is 1px or 1.5px; a whole-number table would round the half away
+    "hintBorderWidth",
     "hintOpacity",
     "cmdOpacity",
     "indent",
@@ -133,9 +153,16 @@ const COLOR_KEYS: &[&str] = &[
     "insertBg",
     "hintFg",
     "hintBg",
+    "hintBorderColor",
     "cmdBg",
     "cmdFg",
     "pageBreakColor",
+    "consoleBg",
+    "consoleFg",
+    "consolePanel",
+    "consoleChip",
+    "consoleLine",
+    "consoleMuted",
 ];
 
 /// A colour LIST (space separated). Painted as several stops, so it gets its own
@@ -149,6 +176,8 @@ const RANGES: &[(&str, f64, f64, f64)] = &[
     ("statusBlur", 0.0, 40.0, 1.0),
     ("hintFontSize", 8.0, 32.0, 1.0),
     ("hintOpacity", 0.0, 1.0, 0.01),
+    ("hintBlur", 0.0, 40.0, 1.0),
+    ("hintBorderWidth", 0.0, 8.0, 0.5),
     ("cmdOpacity", 0.0, 1.0, 0.01),
     ("cmdScrollbar", 0.0, 16.0, 1.0),
     ("progressHeight", 0.0, 16.0, 1.0),
@@ -168,6 +197,8 @@ const HELP: &[(&str, &str)] = &[
     ("statusBlur", "0 turns the frost off"),
     ("hintChars", "assigned in this order — the pool decides which keys are cheapest to type"),
     ("hintOpacity", "0.3 glassier, 0.55 more body"),
+    ("hintBlur", "0 turns the frost off; hints have their own radius"),
+    ("hintBorderWidth", "0 removes the ring entirely"),
     ("pageOverlapPercent", "keep this much of the viewport when paging: 20 = 80% step"),
     ("pageBreakColor", "amber reads on warm pages; a pale tint disappears"),
     ("progressColors", "one flat colour at a time, walked left to right"),

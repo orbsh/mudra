@@ -171,11 +171,13 @@ textarea + `execCommand("copy")`。成功与否都在状态条上落一行字（
 
 `hintChars`（字符池，顺序即分配顺序；默认 `asdfghjkl;qwertyuiopzxcv`，含 `;`，池里每个
 字符都必须能敲进去）、`hintFontSize`、`statusHeight/Font/Fg/Bg`、
-`insertFg/Bg`、`hintFg/Bg`（控制台里在 `hint` 段下，名 `fg`/`bg`）、`hintOpacity`（默认 0.42——标签是毛玻璃，页面的字透过来但被模糊掉；1 退回不透明的小块，0.3 更透、白字开始吃力）、`statusBlur`（默认 12，状态条、命令面板与 hint 标签共用）、
+`insertFg/Bg`、`hintFg/Bg`、`hintBorderColor`、`hintBorderWidth`、`hintBlur`（控制台里这几项都在 `hint` 段下：`fg`/`bg`/`borderColor`/`borderWidth`/`blur`——标签的边框与模糊是自己的，不再借 `bar { blur }`）、`hintOpacity`（默认 0.42——标签是毛玻璃，页面的字透过来但被模糊掉；1 退回不透明的小块，0.3 更透、白字开始吃力）、`statusBlur`（默认 12，状态条、命令面板与 hint 标签共用）、
 `cmdBg`/`cmdFg`/`cmdOpacity`/`cmdScrollbar`（命令面板的色相、文字色、alpha、候选列表滚动条宽度 px）、
 `progressHeight`（默认 2）/`progressColors`（纯色填充，颜色随进度从首色走到末色；默认 `oklch(0.832 0.159 83), oklch(0.765 0.158 110.8)`，黄→绿）、
 `seqTimeout`（序列等待毫秒数，默认 1200）、
 `keybindings`、`scrollStepLines`（默认 1）、`pageOverlapPercent`（默认 20）。
+
+控制台主题在 `console` 段（`bg`/`fg`/`panel`/`chip`/`line`/`muted`）：面板把自己的 CSS 变量写在 `:root` 上，`Theme::apply` 一次写入，样式表里 `var(--bg)` 这些直接用；改一条颜色当场重绘，不用刷新。没配的键保持样式表里的内置调色板。
 
 `export` 组不进 `chrome.storage`：导出目录与规则由 mudrad 每次导出时直接读 `config.kdl`，`:set` 改不到它们；用法见 `docs/EXPORT.md`。
 

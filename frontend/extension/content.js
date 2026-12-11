@@ -1463,6 +1463,26 @@
     return out;
   };
 
+  // The label's glass, in one place so the two hint painters (page links and form
+  // fields) cannot drift: tint from `hintBg` at `hintOpacity`, frost at
+  // `hintBlur` — its own radius, because a label sits on page text and wants a
+  // tighter blur than a status strip — and a ring in `hintBorderColor` at
+  // `hintBorderWidth`. Without the ring a translucent label on a similarly lit
+  // page has no edge to read; with width 0 there is no ring at all, which is a
+  // choice someone is allowed to make.
+  function hintGlass(c) {
+    const w = parseFloat(c.hintBorderWidth) || 0;
+    return [
+      `color:${MudraConfig.fgFor(c.hintBg, c.hintFg)}`,
+      `background:${MudraConfig.withAlpha(c.hintBg, c.hintOpacity)}`,
+      ...MudraConfig.frost(c.hintBlur),
+      // the ring is the chip's edge, the inset line is its thickness
+      w > 0
+        ? `box-shadow:0 0 0 ${w}px ${c.hintBorderColor}, inset 0 0 0 1px oklch(1 0 0 / 0.18)`
+        : "box-shadow:none",
+    ];
+  }
+
   // Letter sequences: hintChars pool + short codes first (initials bias toward the pool head, the one-hand zone)
   function hintStrings(n, chars) {
     const out = [];
@@ -1500,19 +1520,9 @@
         `left:${Math.max(0, r.left + r.width / 2)}px`, `top:${Math.max(0, r.top + r.height / 2)}px`,
         "transform:translate(-50%,-50%)",
         `font:${c.hintFontSize}px monospace`,
-        // Frosted glass, not a solid chip: the hue is `hintBg`, the tint alpha
-        // `hintOpacity`, and `statusBlur` (the one frost radius) blurs whatever
-        // of the page sits under the label. The hairline ring is in the same hue at a higher alpha —
-        // without it a translucent label on a similarly lit page has no edge to
-        // read, which is the one thing the frost must not cost. `hintFg`/auto
-        // picks the text against the hue, since the real backdrop is page content
-        // and cannot be known in advance.
-        `color:${MudraConfig.fgFor(c.hintBg, c.hintFg)}`,
-        `background:${MudraConfig.withAlpha(c.hintBg, c.hintOpacity)}`,
-        ...MudraConfig.frost(c.statusBlur),
-        // the ring is the chip's edge, the inset line is its thickness: at this
-        // alpha the tint alone does not say where the label ends
-        `box-shadow:0 0 0 1px ${MudraConfig.withAlpha(c.hintBg, 0.45)}, inset 0 0 0 1px oklch(1 0 0 / 0.18)`,
+        // Frosted glass, not a solid chip; the ring, the tint and the blur are
+        // `hintGlass` so the form-field labels get the same glass.
+        ...hintGlass(c),
         "padding:0 2px", "border-radius:3px", "white-space:pre",
       ].join(";");
       overlay.appendChild(d);
@@ -1687,8 +1697,8 @@
         `left:${Math.max(0, r.left + r.width / 2)}px`, `top:${Math.max(0, r.top + r.height / 2)}px`,
         "transform:translate(-50%,-50%)",
         `font:${c.hintFontSize}px monospace`,
-        `color:${MudraConfig.fgFor(c.hintBg, c.hintFg)}`,
-        `background:${MudraConfig.withAlpha(c.hintBg, c.hintOpacity)}`,
+        // same glass as the link labels, ring and frost included
+        ...hintGlass(c),
         "padding:0 2px", "border-radius:2px", "white-space:pre",
       ].join(";");
       overlay.appendChild(d);

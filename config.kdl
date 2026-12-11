@@ -34,9 +34,23 @@ bar {
 hint {
     fg "auto"                        // "auto" = black/white, picked from bg's luminance
     bg "oklch(0.277 0 0)"            // gruvbox dark gray — dark tint + blur is what reads as glass; its alpha is `opacity`
+    borderColor "oklch(0.277 0 0 / 0.45)" // the ring that gives a translucent label an edge; same hue, more alpha
+    borderWidth 1                    // ring thickness px; 0 = no ring at all
+    blur 12                          // frost radius px for the labels (the bar has its own `bar { blur }`)
     chars "asdfghjkl;qwertyuiopzxcv" // character pool; assignment follows this order
     fontSize 14                      // hint label font size px — read at a glance over page text
     opacity 0.42                     // hint label alpha: the page shows through the frost (0.3 glassier, 0.55 more body)
+}
+
+// The console draws itself with these: page, text, cards, chips, rules, and the
+// grey the second rank of text wears. Absent = the stylesheet's built-in palette.
+console {
+    bg "oklch(0.956 0.055 96.2)"  // the page
+    fg "oklch(0.344 0.007 48.5)"  // body text
+    panel "oklch(0.922 0.055 92.5)" // cards and popovers
+    chip "oklch(0.894 0.057 89.2)" // resting pills and buttons
+    line "oklch(0.825 0.051 85.1)" // hairlines and borders
+    muted "oklch(0.619 0.029 67.3)" // second-rank text, counts
 }
 
 command {

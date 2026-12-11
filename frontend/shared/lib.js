@@ -14,6 +14,9 @@ const MudraConfig = {
     insertBg: "oklch(0.931 0 0 / 0.1)",
     hintFg: "auto",                  // "auto" = white on a dark tint, black on a bright one
     hintBg: "oklch(0.277 0 0)",      // gruvbox dark gray — a dark tint over blurred page text is what reads as glass; a bright hue just looks solid
+    hintBorderColor: "oklch(0.277 0 0 / 0.45)", // the ring that gives a translucent label an edge (same hue, more alpha)
+    hintBorderWidth: 1,              // ring px; 0 = no ring at all
+    hintBlur: 12,                    // frost radius for the labels; the bar has its own
     hintOpacity: 0.42,               // hint label alpha: the page reads through the frost; a white label still clears 3:1 on a light page (radius is `statusBlur`)
     statusBlur: 12,                  // px of frosted glass; 0 = translucency only
     cmdBg: "oklch(0.956 0.055 96.2)", // command panel hue: same gruvbox light yellow
