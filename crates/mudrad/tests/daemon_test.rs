@@ -51,8 +51,8 @@ fn dist_root_serves_the_bundle_flat() {
     );
     assert_eq!(resolve_static_path(root, ""), Some(root.join("index.html")));
     assert_eq!(
-        resolve_static_path(root, "/styles.css"),
-        Some(root.join("styles.css"))
+        resolve_static_path(root, "/css.css"),
+        Some(root.join("css.css"))
     );
     assert_eq!(
         resolve_static_path(root, "/mudra-panel_bg.wasm"),
