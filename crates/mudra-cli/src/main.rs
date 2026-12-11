@@ -133,6 +133,14 @@ enum Cmd {
         #[arg(long)]
         ctx: Option<String>,
     },
+    /// add url to the list without opening a window (title + picture are taken
+    /// in the background, in the context's browser or a headless one)
+    Collect {
+        url: String,
+        /// situation leaf (default: current context)
+        #[arg(long)]
+        ctx: Option<String>,
+    },
     /// open the vault extension's own window (its action popup, which an --app
     /// window has no toolbar to open)
     #[command(alias = "bw")]
@@ -277,13 +285,17 @@ fn main() {
     if argv.len() == 2 {
         let a = argv[1].to_ascii_lowercase();
         if a.starts_with("http://") || a.starts_with("https://") {
-            argv.insert(1, "open".to_string());
+            // A link handed over by another application is a page to KEEP, not a
+            // window over the reader's work: `collect` writes the row and takes
+            // the title and picture in the background.
+            argv.insert(1, "collect".to_string());
         }
     }
     let opts = Opts::parse_from(argv);
     let code = match opts.cmd {
         Cmd::Ls { ctx, filter } => ls(ctx, filter),
         Cmd::Open { url, ctx } => open(&url, ctx),
+        Cmd::Collect { url, ctx } => collect(&url, ctx),
         Cmd::Vault { ctx } => vault(ctx),
         Cmd::Targets { ctx } => targets(&ctx),
         Cmd::Focus { query, ctx } => focus(&query, ctx),
@@ -399,6 +411,17 @@ fn ls(ctx: Option<String>, filter: Option<String>) -> i32 {
             }
         }
     }
+    0
+}
+
+fn collect(url: &str, ctx: Option<String>) -> i32 {
+    let r = ctl("/collect", with_ctx(json!( {"url": url} ), ctx));
+    println!(
+        "collected {} into ctx {} (page {})",
+        repr(url),
+        repr(r["ctx"].as_str().unwrap_or_default()),
+        r["page_id"].as_u64().unwrap_or(0)
+    );
     0
 }
 

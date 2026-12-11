@@ -27,6 +27,16 @@ pub const PANEL_PORT: u16 = 9299;
 /// the caller's filters drop cost nothing.
 const FOCUS_PROBES: usize = 32;
 
+/// A page collected from another application: the row exists already, and the
+/// daemon looks at it afterwards (title, picture) in a browser the reader never
+/// sees. The verb only enqueues — a capture must not hold the store lock.
+#[derive(Clone, Debug)]
+pub struct CollectJob {
+    pub page: u64,
+    pub url: String,
+    pub ctx: String,
+}
+
 pub struct Controller<'a, R: Runtime> {
     pub store: &'a mut MudraStore,
     pub rt: &'a mut R,
@@ -37,6 +47,8 @@ pub struct Controller<'a, R: Runtime> {
     /// `/reopen`'s click -> the row the arriving target must revive. The
     /// watcher reads it; without it a click only means "some row with this url".
     pub revive: &'a mut Vec<crate::watch::PendingRevive>,
+    /// `/collect`'s hand-offs: rows a background capture still has to look at.
+    pub collect: &'a mut Vec<CollectJob>,
     /// The extension `mudra vault` opens: `<data>/extensions/<name>`, resolved
     /// per request (a dir added later needs no restart). `None` = nothing
     /// installed there, and the verb says so instead of opening nothing.
@@ -63,6 +75,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
     pub fn handle(&mut self, path: &str, body: &Value) -> Result<Value, String> {
         match path {
             "/open" => self.open(body),
+            "/collect" => self.collect(body),
             "/open_external" => self.open_external(body),
             "/visit" => self.visit(body),
             "/history" => self.history(body),
@@ -316,6 +329,55 @@ impl<'a, R: Runtime> Controller<'a, R> {
             None => std::thread::sleep(std::time::Duration::from_millis(150)),
         }
         let _ = self.rt.wm().focus(id); // best effort: a plain tiler says no
+    }
+
+    /// Collect a link the reader opened somewhere else: a page row, NO window.
+    /// The row is the whole answer — it sorts, tags, ranks and reopens like any
+    /// other page — and the daemon fills in the title and the picture
+    /// afterwards, in a tab of the context's running browser (closed again) or
+    /// in a headless one. A window over the reader's work is not what an open
+    /// from another application asked for.
+    pub fn collect(&mut self, body: &Value) -> Result<Value, String> {
+        let raw = body.get("url").and_then(Value::as_str).unwrap_or_default();
+        if raw.trim().is_empty() {
+            return Err("need url".into());
+        }
+        let url = spawn::normalize_url(raw);
+        let ctx = match body
+            .get("ctx")
+            .and_then(Value::as_str)
+            .filter(|c| !c.is_empty())
+        {
+            Some(c) => c.to_string(),
+            None => {
+                let by_tab = self.ctx_for_tab(
+                    tab_text(body.get("tabId")).as_str(),
+                    body.get("url").and_then(Value::as_str),
+                )?;
+                match by_tab {
+                    Some(c) => c,
+                    None => self.current_ctx()?,
+                }
+            }
+        };
+        // A page row belongs to an instance: the context must have a browser
+        // record already. A context that never opened anything has nowhere to
+        // put the row, and saying so beats inventing a process-less instance.
+        let Some((ik, _)) = self.store.instance_for_context(&ctx).map_err(serr)? else {
+            return Err(format!(
+                "context {ctx:?} has no browser yet: open a page in it first"
+            ));
+        };
+        let id = self
+            .store
+            .collect_page(ik.id, &url, crate::watch::now_ms())
+            .map_err(serr)?;
+        self.collect.push(CollectJob {
+            page: id,
+            url,
+            ctx: ctx.clone(),
+        });
+        Ok(json!({"page_id": id, "ctx": ctx}))
     }
 
     pub fn open(&mut self, body: &Value) -> Result<Value, String> {

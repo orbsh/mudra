@@ -45,7 +45,7 @@ launcher 只保留 `p`（Page 热路径单动作）。面板成为 tag-forest �
     KV 查询面在 slice 2b 撤除，浏览器内 KV 消费方的起点是 okm 的 `WireClient`（ADR-0028）。
 - **HTTP `:8899`** = 扩展 service worker 与 `curl` 的入口，动词表不变：`/forest`、`/ctx_pages`、
   `/set_tags {page_id, tag_ids[]}`、`/create_tag {name, parent_id?}`、`/close {page_id}`、
-  `/reopen {page_id}`、`/delete {page_id}`、`/open_external {url}`、`/shot {page_id}`、`/ctx`、`/focus {page_id}`、
+  `/reopen {page_id}`、`/delete {page_id}`、`/collect {url}`、`/open_external {url}`、`/shot {page_id}`、`/ctx`、`/focus {page_id}`、
   `/events {tail}`（事件日志，见下）、`/hook_list` `/hook_set` `/hook_delete`（钩子面，见下）、
   `/config`（`ui.thumbnails` 开关）。响应均带 `Access-Control-Allow-Origin: *`。
   同一个 `run_verb`、同一份载荷——两条传输不是两套动词。

@@ -67,6 +67,7 @@ async fn test_daemon(home: &std::path::Path) -> Arc<mudrad::daemon::Daemon> {
         nest,
         pending_parent: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
         pending_revive: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+        pending_collect: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
     })
 }
 

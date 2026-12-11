@@ -182,6 +182,11 @@ impl Runtime for Fake {
         });
         Ok(())
     }
+    /// No tabs in a fake: a collected page keeps its row and takes the capture
+    /// task's error path, which is the same shape a dead browser leaves.
+    fn open_target(&mut self, _port: u16, _url: &str) -> Result<String, String> {
+        Err("no tabs in a fake".into())
+    }
     fn target_exists(&mut self, port: u16, target_id: &str) -> bool {
         self.live_targets.contains(&(port, target_id.to_string()))
     }
@@ -283,6 +288,8 @@ struct Harness {
     /// calls so a test can read what a verb queued.
     pending: Vec<mudrad::watch::PendingParent>,
     revive: Vec<mudrad::watch::PendingRevive>,
+    /// `/collect`'s rows waiting for a background look.
+    collect: Vec<mudrad::control::CollectJob>,
 }
 
 impl Harness {
@@ -303,6 +310,7 @@ impl Harness {
             vault_dir: None,
             pending: Vec::new(),
             revive: Vec::new(),
+            collect: Vec::new(),
         }
     }
 
@@ -315,6 +323,7 @@ impl Harness {
             vault_dir,
             pending,
             revive,
+            collect,
             ..
         } = self;
         let config = self._dir.path().join("config.kdl");
@@ -323,6 +332,7 @@ impl Harness {
             rt,
             pending,
             revive,
+            collect,
             vault_dir: vault_dir.clone(),
             proxy: None,
             config_default: &config,
@@ -575,12 +585,14 @@ fn launch_takes_the_proxy_from_the_controller_not_the_row() {
         .unwrap();
     let mut pending = Vec::new();
     let mut revive = Vec::new();
+    let mut collect: Vec<mudrad::control::CollectJob> = Vec::new();
     let config = h._dir.path().join("config.kdl");
     let mut c = Controller {
         store: &mut h.store,
         rt: &mut h.rt,
         pending: &mut pending,
         revive: &mut revive,
+        collect: &mut collect,
         vault_dir: h.vault_dir.clone(),
         proxy: Some("127.0.0.1:7890".into()),
         config_default: &config,
@@ -2640,4 +2652,60 @@ fn a_backwards_clock_does_not_write_an_out_of_order_instant() {
     h.store.note_open(1, first.saturating_sub(1_000)).unwrap();
     let st = h.store.page_state(1).unwrap();
     assert_eq!(st.opens.count(), 1, "the older instant was refused");
+}
+
+/// A page collected from another application is a ROW and no window: the list
+/// gains something to hover, tag and reopen, the row is not live (nothing holds
+/// it), and the look at it is queued for the daemon instead of done inline under
+/// the store lock.
+#[test]
+fn collect_writes_a_row_with_no_window_and_queues_the_look() {
+    let mut h = Harness::new();
+    seeded(&mut h);
+    // a page row belongs to an instance: the context needs its browser record
+    h.verb("/add", json!({"url": "https://a.test", "ctx": "work"}))
+        .unwrap();
+    let (ik, _) = h
+        .store
+        .instance_for_context("work")
+        .unwrap()
+        .expect("the context has a browser after /add");
+
+    let url = "https://b.test/x?y=1#z";
+    let r = h.verb("/collect", json!({"url": url, "ctx": "work"})).unwrap();
+    let id = r["page_id"].as_u64().unwrap();
+    assert_eq!(r["ctx"].as_str(), Some("work"));
+
+    let row = h
+        .store
+        .pages_of_instance(ik.id, false)
+        .unwrap()
+        .into_iter()
+        .find(|(k, _)| k.id == id)
+        .map(|(_, p)| p)
+        .expect("the collected row exists");
+    assert_eq!(row.url, url);
+    assert!(row.target_id.is_empty(), "no browser holds it");
+    assert_ne!(row.closed_at, 0, "born closed: the list must not paint it live");
+
+    assert_eq!(h.collect.len(), 1, "one look queued");
+    assert_eq!(h.collect[0].page, id);
+    assert_eq!(h.collect[0].ctx, "work");
+
+    // collecting what is already there says "I want it", not "another copy"
+    let again = h.verb("/collect", json!({"url": url, "ctx": "work"})).unwrap();
+    assert_eq!(again["page_id"].as_u64().unwrap(), id);
+    assert_eq!(h.collect.len(), 2, "a second look at the same row is fine");
+}
+
+/// A context that has never run has no instance to hang a row on, and the verb
+/// says so instead of inventing a process-less instance.
+#[test]
+fn collect_refuses_a_context_that_has_no_browser_yet() {
+    let mut h = Harness::new();
+    seeded(&mut h);
+    let err = h
+        .verb("/collect", json!({"url": "https://c.test", "ctx": "personal"}))
+        .unwrap_err();
+    assert!(err.contains("no browser"), "{err}");
 }

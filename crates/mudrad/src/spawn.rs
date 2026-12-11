@@ -153,8 +153,14 @@ pub fn live_instance(profile_dir: &Path) -> Option<(u32, u16)> {
 /// can be tested without a browser.
 pub fn port_from_cmdline(cmdline: &[u8]) -> Option<u16> {
     const FLAG: &[u8] = b"--remote-debugging-port=";
+    // BOTH separators. A process that is merely starting keeps the NUL-separated
+    // argv it was exec'd with, but chromium rewrites its own title once it is up
+    // — and the rewritten argv comes back as ONE space-separated string. Splitting
+    // on NUL alone therefore finds nothing on a browser that is actually running,
+    // which is exactly the case this is asked about (adoption after a daemon
+    // restart, and `collect` looking for the context's live browser).
     cmdline
-        .split(|b| *b == 0)
+        .split(|b| *b == 0 || *b == b' ')
         .find_map(|arg| arg.strip_prefix(FLAG))
         .and_then(|n| std::str::from_utf8(n).ok())
         .and_then(|n| n.trim().parse::<u16>().ok())
@@ -272,6 +278,42 @@ pub fn build_command(
     cmd
 }
 
+/// The same browser, with no window: it loads `url` in a headless renderer so a
+/// page the reader collected from another application can be looked at (title,
+/// settled picture) and closed again. The profile is the context's own — the
+/// picture must be the page the reader would see, cookies included — which is
+/// why a caller may only use this while no window holds that profile.
+pub fn build_headless_command(
+    url: &str,
+    profile_dir: &Path,
+    debug_port: Option<u16>,
+    proxy: Option<&str>,
+) -> std::process::Command {
+    let mut cmd = std::process::Command::new(crate::os::platform().browser());
+    let mut args = vec![
+        "--headless=new".to_string(),
+        "--disable-gpu".into(),
+        format!("--user-data-dir={}", profile_dir.display()),
+        "--no-first-run".into(),
+        "--no-default-browser-check".into(),
+        // Wide enough for `thumbWidth` at 1x: the capture is scaled by CDP, and a
+        // viewport narrower than the picture would crop the page instead.
+        "--window-size=1280,900".into(),
+    ];
+    if let Some(port) = debug_port {
+        args.push(format!("--remote-debugging-port={port}"));
+    }
+    if let Some(p) = proxy {
+        args.push(format!("--proxy-server={p}"));
+    }
+    args.push(url.to_string());
+    cmd.args(args);
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::inherit());
+    cmd
+}
+
 /// One line per launch in the daemon's journal: pid plus the exact argv.
 /// A window that dies at startup otherwise leaves nothing to read, and the
 /// command line is the first thing anyone needs to reproduce the launch by
@@ -357,6 +399,14 @@ mod tests {
             None,
             "no devtools port in our argv"
         );
+    }
+
+    #[test]
+    fn a_running_browser_rewrites_argv_into_one_line() {
+        // what /proc/<pid>/cmdline of a live chromium looks like: the process
+        // title trick joins the argv with spaces, no NULs left
+        let argv = b"chromium --app=https://a --remote-debugging-port=9202 --test-type";
+        assert_eq!(port_from_cmdline(argv), Some(9202));
     }
 
     #[test]

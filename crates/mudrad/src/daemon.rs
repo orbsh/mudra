@@ -125,6 +125,10 @@ pub struct Daemon {
     /// `/reopen`'s click -> the row it must revive (the watcher takes it when
     /// the target for that url arrives).
     pub pending_revive: std::sync::Arc<std::sync::Mutex<Vec<crate::watch::PendingRevive>>>,
+    /// `/collect`'s rows: the verb writes the row, and a capture task reads the
+    /// page afterwards. A queue (not a spawn inside the verb) because a verb
+    /// holds the store lock and must not wait on a browser.
+    pub pending_collect: std::sync::Arc<std::sync::Mutex<Vec<crate::control::CollectJob>>>,
 }
 
 impl Daemon {
@@ -412,6 +416,7 @@ pub(crate) async fn run_verb(d: &Arc<Daemon>, path: &str, req: Value) -> Result<
     let mut rt = d.rt.lock().await;
     let mut pending = d.pending_parent.lock().unwrap_or_else(|e| e.into_inner());
     let mut revive = d.pending_revive.lock().unwrap_or_else(|e| e.into_inner());
+    let mut collect = d.pending_collect.lock().unwrap_or_else(|e| e.into_inner());
     let out = {
         // Launch-only settings come from the config files, re-read here so an
         // edit takes effect on the next window without a daemon restart
@@ -435,6 +440,7 @@ pub(crate) async fn run_verb(d: &Arc<Daemon>, path: &str, req: Value) -> Result<
             rt: &mut *rt,
             pending: &mut pending,
             revive: &mut revive,
+            collect: &mut collect,
             vault_dir,
             proxy,
             config_default: &d.config_default,
@@ -449,6 +455,14 @@ pub(crate) async fn run_verb(d: &Arc<Daemon>, path: &str, req: Value) -> Result<
         // runtime side effects) may have bumped. A read moves no epoch, so
         // this says nothing — no frame for a pull.
         d.publish_store(&mut store);
+    }
+    // A collected page needs a look (title, picture) in a browser the reader
+    // never sees. Taken off the verb's thread here, after the lock is gone.
+    let jobs: Vec<crate::control::CollectJob> = collect.drain(..).collect();
+    drop(collect);
+    for job in jobs {
+        let d = Arc::clone(d);
+        tokio::spawn(async move { capture_collected(d, job).await });
     }
     out
 }
@@ -1532,6 +1546,199 @@ pub async fn thumbs(d: Arc<Daemon>) {
     }
 }
 
+/// Look at a page the reader collected from another application, then put the
+/// browser away: a row with a title and a picture, and no window anywhere.
+///
+/// There are two ways to look, and the choice is not a preference. The picture
+/// must be the page the reader would see — cookies and all — so the context's
+/// own profile is the only one worth loading, and a profile belongs to one
+/// browser at a time. When a window already holds it, the look happens as a
+/// background TAB in that browser, created and closed over CDP, so nothing is
+/// raised. When nothing holds it, a headless browser opens the page and is
+/// killed after the shot.
+async fn capture_collected(d: Arc<Daemon>, job: crate::control::CollectJob) {
+    /// A headless browser needs a moment to boot and list its target.
+    const WAIT_TARGET: std::time::Duration = std::time::Duration::from_secs(15);
+    /// The load event, then whatever the page does next.
+    const WAIT_LOAD: std::time::Duration = std::time::Duration::from_secs(20);
+    // A picture is a nicety; a browser that never answers is not worth a tab
+    // that stays behind, so every wait below has a deadline.
+    let profile = {
+        let rt = d.rt.lock().await;
+        rt.profile_dir(&job.ctx)
+    };
+    // A browser that is still starting has not written its lock yet, and one that
+    // just died left the old lock behind: both read as "nobody holds this
+    // profile". While the profile IS held, the honest answer is to wait for its
+    // port rather than to start a second browser that would only be refused.
+    let mut live = crate::spawn::live_instance(&profile);
+    for _ in 0..12 {
+        if live.is_some() || !crate::spawn::profile_in_use(&profile) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        live = crate::spawn::live_instance(&profile);
+    }
+    let mut headless: Option<u32> = None;
+    let (port, target) = match live {
+        Some((_pid, port)) => match {
+            let mut rt = d.rt.lock().await;
+            rt.open_target(port, &job.url)
+        } {
+            Ok(t) => (port, t),
+            Err(e) => {
+                eprintln!("[mudrad] collect {}: tab: {e}", job.page);
+                return;
+            }
+        },
+        None if crate::spawn::profile_in_use(&profile) => {
+            // Somebody holds this profile but serves no port we can read. Loading
+            // it anyway would fight the lock and produce a page nobody saw.
+            eprintln!(
+                "[mudrad] collect {}: profile held but no devtools port",
+                job.page
+            );
+            return;
+        }
+        None => {
+            let proxy = crate::config::browser_proxy(&d.config_default);
+            let Ok(port) = crate::spawn::free_port(9200, 200) else {
+                return;
+            };
+            let mut cmd = crate::spawn::build_headless_command(
+                &job.url,
+                &profile,
+                Some(port),
+                proxy.as_deref(),
+            );
+            let Ok(pid) = crate::spawn::spawn_detached(&mut cmd) else {
+                return;
+            };
+            let deadline = std::time::Instant::now() + WAIT_TARGET;
+            let mut found: Option<String> = None;
+            while std::time::Instant::now() < deadline && found.is_none() {
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                let rows = {
+                    let mut rt = d.rt.lock().await;
+                    rt.list_targets(port).ok()
+                };
+                found = rows.and_then(|rows| {
+                    rows.iter()
+                        .find(|t| t.get("type").and_then(|v| v.as_str()) == Some("page"))
+                        .and_then(|t| t.get("id").and_then(|v| v.as_str()))
+                        .map(str::to_string)
+                });
+            }
+            let Some(t) = found else {
+                let mut rt = d.rt.lock().await;
+                let _ = rt.kill(pid);
+                eprintln!("[mudrad] collect {}: headless never listed a page", job.page);
+                return;
+            };
+            headless = Some(pid);
+            (port, t)
+        }
+    };
+
+    // The title the browser gave the page, and the shape of what is on it. The
+    // target list calls a page by its URL until the document sets a title, so
+    // the title is read AGAIN once the page has had a moment to load — a row
+    // titled with its own address is a row nobody can scan.
+    let read_title = |d: Arc<Daemon>, port: u16, target: String| async move {
+        let rows = {
+            let mut rt = d.rt.lock().await;
+            rt.list_targets(port).ok()
+        };
+        rows.and_then(|rows| {
+            rows.into_iter()
+                .find(|r| r.get("id").and_then(|v| v.as_str()) == Some(target.as_str()))
+                .and_then(|r| r.get("title").and_then(|v| v.as_str()).map(str::to_string))
+        })
+        .unwrap_or_default()
+    };
+    let mut title = String::new();
+    let mut shape = String::new();
+    let deadline = std::time::Instant::now() + WAIT_LOAD;
+    let mut loaded = false;
+    while std::time::Instant::now() < deadline {
+        let seen = {
+            let mut rt = d.rt.lock().await;
+            let t = rt
+                .list_targets(port)
+                .ok()
+                .and_then(|rows| {
+                    rows.into_iter().find(|r| {
+                        r.get("id").and_then(|v| v.as_str()) == Some(target.as_str())
+                    })
+                })
+                .and_then(|r| {
+                    r.get("title")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string)
+                })
+                .unwrap_or_default();
+            let report = rt.page_report(port, &target);
+            (t, report)
+        };
+        if !seen.0.is_empty() {
+            title = seen.0;
+        }
+        match seen.1 {
+            Some((crate::runtime::PageStage::Loading, _)) | None => {
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            }
+            Some((_, s)) => {
+                shape = s;
+                loaded = true;
+                break;
+            }
+        }
+    }
+    if loaded {
+        let shot = match d.thumb_size() {
+            Some((width, quality)) => {
+                let mut rt = d.rt.lock().await;
+                rt.thumb(port, &target, width, quality).ok().flatten()
+            }
+            None => None,
+        };
+        if let Some(bytes) = shot {
+            let file = d.thumbs_dir.join(format!("{}.webp", job.page));
+            if let Err(e) = std::fs::write(&file, &bytes) {
+                eprintln!("[mudrad] collect {}: write {}: {e}", job.page, file.display());
+            }
+        }
+    }
+    if loaded {
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        let later = read_title(Arc::clone(&d), port, target.clone()).await;
+        if !later.is_empty() && later != job.url {
+            title = later;
+        }
+    }
+    {
+        let mut store = d.store.lock().await;
+        if !title.is_empty() && title != job.url
+            && let Err(e) = store.set_page_title(job.page, &title)
+        {
+            eprintln!("[mudrad] collect {}: title: {e}", job.page);
+        }
+        d.publish_store(&mut store);
+    }
+    let _ = shape;
+    // Put the browser away: the tab was ours, the headless process was ours.
+    match headless {
+        Some(pid) => {
+            let mut rt = d.rt.lock().await;
+            let _ = rt.kill(pid);
+        }
+        None => {
+            let mut rt = d.rt.lock().await;
+            let _ = rt.close_target(port, &target);
+        }
+    }
+}
+
 /// Record a picture just taken: the first one starts the watch window, and the
 /// shot budget counts up.
 fn watch_insert(
@@ -1722,6 +1929,7 @@ pub async fn run() -> Result<(), String> {
         nest,
         pending_parent: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
         pending_revive: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+        pending_collect: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
     });
 
     // A dead control or panel socket leaves a daemon nobody can drive (and no

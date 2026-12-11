@@ -18,11 +18,22 @@ use std::time::Duration;
 /// answer PLAIN TEXT, not JSON — parsing them was a live-fire bug; the
 /// call succeeded while the client choked on the body.
 pub fn devtools_get(port: u16, path: &str) -> Result<String, String> {
+    devtools_call("GET", port, path)
+}
+
+/// `/json/new` is a PUT — chromium answers a GET there with 405, so the one
+/// transport takes the method.
+pub fn devtools_put(port: u16, path: &str) -> Result<String, String> {
+    devtools_call("PUT", port, path)
+}
+
+fn devtools_call(method: &str, port: u16, path: &str) -> Result<String, String> {
     let mut sock = std::net::TcpStream::connect(("127.0.0.1", port))
         .map_err(|e| format!("connect {port}: {e}"))?;
     sock.set_read_timeout(Some(Duration::from_secs(5)))
         .map_err(|e| e.to_string())?;
-    let req = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+    let req =
+        format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
     sock.write_all(req.as_bytes())
         .map_err(|e| format!("{path}: {e}"))?;
     let mut buf = Vec::new();
@@ -51,6 +62,22 @@ pub fn devtools_get(port: u16, path: &str) -> Result<String, String> {
             }
         }
     }
+}
+
+/// Percent-encode everything but the unreserved set. A url travels as the QUERY
+/// of `/json/new`, where a raw `&` or `#` would end it early and a space would
+/// split the request line.
+fn query_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
 }
 
 /// Minimal blocking GET returning the parsed JSON body of a local devtools
@@ -166,6 +193,10 @@ pub trait Runtime {
     fn notify(&mut self, epoch: u64);
     /// Live page targets of an instance (CDP /json, type=page rows).
     fn list_targets(&mut self, port: u16) -> Result<Vec<serde_json::Value>, String>;
+    /// Open `url` as a TAB in a running instance and answer the new target id.
+    /// A page the reader collected from another application is looked at this
+    /// way: a tab can be read and closed again without a window ever appearing.
+    fn open_target(&mut self, port: u16, url: &str) -> Result<String, String>;
     /// Where this context's browser profile lives — the directory whose
     /// `SingletonLock` names the process that owns it, which is how a daemon
     /// restart tells a live browser from a stale row.
@@ -383,6 +414,14 @@ impl Runtime for Real {
 
     fn profile_dir(&self, ctx: &str) -> std::path::PathBuf {
         self.profiles_dir.join(ctx)
+    }
+
+    fn open_target(&mut self, port: u16, url: &str) -> Result<String, String> {
+        let body = devtools_put(port, &format!("/json/new?{}", query_encode(url)))?;
+        serde_json::from_str::<serde_json::Value>(&body)
+            .ok()
+            .and_then(|v| v.get("id").and_then(|s| s.as_str()).map(str::to_string))
+            .ok_or_else(|| format!("/json/new: {body}"))
     }
 
     fn close_target(&mut self, port: u16, target_id: &str) -> Result<(), String> {

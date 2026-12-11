@@ -587,6 +587,66 @@ impl MudraStore {
         Ok((k, UpsertMode::Insert))
     }
 
+    /// Add a page to the list without opening it. The row is the whole request —
+    /// kept, hoverable, taggable, rankable, reopenable later — and no window is.
+    /// `closed_at` is set at birth on purpose: nothing holds this page, so the
+    /// list must not paint it as one a window has (that is also what makes
+    /// `/reopen` the way to use it, and what keeps the picture walk away from a
+    /// row whose target is empty).
+    ///
+    /// One row per url in the context: collecting what is already there says
+    /// "I want this", not "another copy of it".
+    pub fn collect_page(
+        &mut self,
+        instance_id: u32,
+        url: &str,
+        ts: u64,
+    ) -> StoreResult<u64> {
+        let rows = self.pages_of_instance(instance_id, false)?;
+        if let Some((k, _)) = rows.iter().find(|(_, p)| p.url == url) {
+            return Ok(k.id);
+        }
+        let position = rows
+            .iter()
+            .map(|(_, p)| p.position)
+            .max()
+            .map(|m| m + 1)
+            .unwrap_or(0);
+        let k = PageKey {
+            id: self.next_id(state::PAGE_ID)?,
+        };
+        self.pages.put(
+            &k,
+            &Page {
+                instance_id,
+                target_id: String::new(),
+                url: url.to_string(),
+                title: String::new(),
+                position,
+                opened_at: ts,
+                closed_at: ts,
+                ..Default::default()
+            },
+        )?;
+        self.touch_page(k.id);
+        Ok(k.id)
+    }
+
+    /// The title a capture learned, on a row that has no target to refresh it.
+    pub fn set_page_title(&mut self, page: u64, title: &str) -> StoreResult<()> {
+        let k = PageKey { id: page };
+        let Some(mut row) = self.pages.get_row(&k)? else {
+            return Ok(());
+        };
+        if row.title == title {
+            return Ok(());
+        }
+        row.title = title.to_string();
+        self.pages.put(&k, &row)?;
+        self.touch_page(page);
+        Ok(())
+    }
+
     /// Mark a target closed (the single teardown path: an active close
     /// never DELETEs — the row survives with `closed_at` set). Port of
     /// `page_close_target` (UPDATE ... WHERE closed_at IS NULL).
