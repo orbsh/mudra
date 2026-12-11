@@ -39,6 +39,13 @@ const MudraConfig = {
   // A CSS colour as [r, g, b]. Alpha is dropped on purpose: a frosted bar's real
   // backdrop is whatever page is behind it, so the tint the user configured is
   // the only stable signal for choosing the text colour.
+  //
+  // Hex and rgb() are read by hand because they are the common case and cost no
+  // layout. Everything else — `oklch()`, `hsl()`, `color()`, a named colour — goes
+  // to the browser: it already owns the parser and the gamut mapping, and a list of
+  // syntaxes copied here would be the thing that goes stale. The console's colour
+  // field writes oklch, so a hand-written parser reads nothing and the marker falls
+  // back to its grey, which is exactly what happened.
   parseColor(c) {
     const s = String(c || "").trim().toLowerCase();
     const hex = s.match(/^#([0-9a-f]{3,8})$/);
@@ -54,7 +61,30 @@ const MudraConfig = {
       if (parts.length < 3 || parts.slice(0, 3).some(Number.isNaN)) return null;
       return parts.slice(0, 3);
     }
-    return null;
+    return this.computedColor(s);
+  },
+
+  // Ask the browser what a colour is. `getComputedStyle` is not usable here: it answers
+  // an `oklch()` colour with `oklch(...)` again, so the exotic syntaxes would still have to
+  // be converted by hand. A 1×1 canvas has no such mercy — its pixels are sRGB by
+  // construction, which is the space the marker, the bar and the contrast test all reason
+  // in. `CSS.supports` first, so a typo is refused rather than painted as black.
+  computedColor(s) {
+    if (typeof document === "undefined" || !s) return null;
+    if (!window.CSS || !CSS.supports("color", s)) return null;
+    const ctx = (this._canvas ||= (() => {
+      const c = document.createElement("canvas");
+      c.width = 1;
+      c.height = 1;
+      return c.getContext("2d", { willReadFrequently: true });
+    })());
+    if (!ctx) return null;
+    ctx.clearRect(0, 0, 1, 1);
+    ctx.fillStyle = "#000000";
+    ctx.fillStyle = s;
+    ctx.fillRect(0, 0, 1, 1);
+    const d = ctx.getImageData(0, 0, 1, 1).data;
+    return d[3] === 0 ? null : [d[0], d[1], d[2]];
   },
 
   // Black or white, whichever has the higher WCAG contrast against `bg`.
