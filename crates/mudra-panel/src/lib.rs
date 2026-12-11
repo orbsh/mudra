@@ -157,9 +157,11 @@ where
     // What the quick toggle put away. A gesture's memory, never sent: the next toggle overwrites it,
     // so what comes back is always the value that was just dropped.
     let (stash, set_stash) = signal(Option::<u8>::None);
-    // bound here, not inline: `when=move || cur() > 0` puts a `>` inside the tag, and the macro
-    // reads it as the end of the tag
-    let has = move || cur() > 0;
+    // What the mark reads: the value in place, or — while the pointer is on a candidate — the value
+    // that candidate would commit. The chip is the placeholder the ladder replaces, so it has to
+    // say the number the hand is about to give, not the one it is about to leave.
+    let shown = move || hover.get().map_or(cur(), |h| (h as u8) + 1);
+    let has = move || shown() > 0;
     // the mark with the value in it; built twice (the hold and the card's head) from one closure,
     // so both are the same code and the same box
     let head = move || {
@@ -167,7 +169,7 @@ where
             <span class="g">
                 {rank_svg(kind)}
                 <Show when=has fallback=|| ()>
-                    <b class="mark-n">{move || cur()}</b>
+                    <b class="mark-n">{shown}</b>
                 </Show>
             </span>
         }
@@ -362,10 +364,27 @@ fn index_forest(roots: &[TagNode]) -> ForestIndex {
 /// "Assign tag"; the sibling menu has none). The callback owns what happens
 /// after a pick — assigning closes the menu, a drill level replaces it — so
 /// the view never closes it behind the callback's back.
+///
+/// The capsule a menu belongs to: where it sits on screen and what it says. Present
+/// for a segment switch, so the card can be drawn FROM that capsule and contain it
+/// (aggregation, wiki §6); absent for the add picker, which opens at the pointer.
+#[derive(Clone)]
+struct MenuAnchor {
+    left: f64,
+    top: f64,
+    w: f64,
+    h: f64,
+    label: String,
+    leaf: bool,
+}
+
+/// One popup: a list of picks, or a column picker, drawn either at the pointer or
+/// from the capsule that opened it.
 #[derive(Clone)]
 struct Menu {
     x: f64,
     y: f64,
+    anchor: Option<MenuAnchor>,
     title: Option<String>,
     items: Arc<Vec<(u32, String)>>,
     /// when set, the popup draws these columns instead of `items`: a head (may
@@ -403,7 +422,7 @@ struct RowCtx {
     set_state: Arc<dyn Fn(u64, &'static str) + Send + Sync>,
     /// finishing a brief: the row and every link it brought in, in one act
     brief_done: Arc<dyn Fn(u64) + Send + Sync>,
-    open_seg: Arc<dyn Fn(PageInfo, TagNode, usize, f64, f64) + Send + Sync>,
+    open_seg: Arc<dyn Fn(PageInfo, TagNode, usize, MenuAnchor) + Send + Sync>,
     add_tag: Arc<dyn Fn(u64, Vec<u32>, f64, f64) + Send + Sync>,
     hover: Arc<dyn Fn(u64, f64, f64) + Send + Sync>,
     /// The pointer left a title: cancel the shot it armed. Without this the
@@ -855,11 +874,12 @@ pub fn App() -> impl IntoView {
             });
         },
     );
-    // segment click: sibling-switch menu (JS openSegMenu's drill by the
-    // path); x/y come from the clicked segment's client rect
-    let open_seg: Arc<dyn Fn(PageInfo, TagNode, usize, f64, f64) + Send + Sync> = {
+    // segment click: sibling-switch menu (JS openSegMenu's drill by the path);
+    // the card is drawn from the clicked capsule and contains it, so the capsule
+    // never moves and the popup owns what opened it
+    let open_seg: Arc<dyn Fn(PageInfo, TagNode, usize, MenuAnchor) + Send + Sync> = {
         let (roots, set_menu, set_tags) = (roots, set_menu, Arc::clone(&set_tags));
-        Arc::new(move |p: PageInfo, node: TagNode, depth: usize, x: f64, y: f64| {
+        Arc::new(move |p: PageInfo, node: TagNode, depth: usize, at: MenuAnchor| {
             // clone the handle per call: this closure is `Fn`, the menu
             // callback below owns its own clone
             let set_tags = Arc::clone(&set_tags);
@@ -915,8 +935,9 @@ pub fn App() -> impl IntoView {
             let cur = p.tag_ids.clone();
             let page_id = p.id;
             set_menu.set(Some(Menu {
-                x,
-                y,
+                x: at.left,
+                y: at.top + at.h,
+                anchor: Some(at),
                 title: None,
                 items: Arc::new(siblings),
                 cols: None,
@@ -949,6 +970,7 @@ pub fn App() -> impl IntoView {
                         set_menu.set(Some(Menu {
                             x,
                             y,
+                            anchor: None,
                             title: Some("tags unavailable".into()),
                             items: Arc::new(vec![(0, e)]),
                             cols: None,
@@ -981,6 +1003,7 @@ pub fn App() -> impl IntoView {
                 set_menu.set(Some(Menu {
                     x,
                     y,
+                    anchor: None,
                     title: Some("Assign tag".into()),
                     items: Arc::new(Vec::new()),
                     cols: Some(Arc::new(cols)),
@@ -1481,82 +1504,111 @@ pub fn App() -> impl IntoView {
             fallback=|| ()
         >
             <div
-                class="menu"
+                class=move || {
+                    if menu.get().is_some_and(|m| m.anchor.is_some()) {
+                        "menu anchored"
+                    } else {
+                        "menu"
+                    }
+                }
                 style=move || {
                     menu.get()
                         // never open past the bottom edge: the popup scrolls
                         // inside 320px, and a menu whose last rows sit under the
                         // window cannot be used at all
-                        .map(|m| {
-                            format!(
+                        .map(|m| match m.anchor {
+                            // The card IS the capsule's neighbourhood: it starts at
+                            // the capsule's own corner and draws the capsule as its
+                            // head, so the popup contains what opened it and nothing
+                            // on the row moves.
+                            Some(a) => format!("left:{:.1}px;top:{:.1}px", a.left, a.top),
+                            None => format!(
                                 "left:{}px;top:{}px",
                                 m.x,
                                 m.y.min((window_height() - 336.0).max(8.0))
-                            )
+                            ),
                         })
                         .unwrap_or_default()
                 }
                 on:click=|e: leptos::ev::MouseEvent| e.stop_propagation()
             >
-                <Show
-                    when=move || menu.get().is_some_and(|m| m.title.is_some())
-                    fallback=|| ()
-                >
-                    <div class="menu-title">
-                        {move || menu.get().and_then(|m| m.title).unwrap_or_default()}
-                    </div>
-                </Show>
                 {move || {
-                    let Some(m) = menu.get() else { return ().into_any() };
-                    // Every item calls the menu's own callback: whether a pick
-                    // closes the popup is the caller's business, not the view's.
-                    match m.cols {
-                        Some(cols) => {
-                            let mut out: Vec<AnyView> = Vec::new();
-                            for (head, items) in cols.iter() {
+                    menu.get().and_then(|m| m.anchor).map(|a| {
+                        view! {
+                            <div class="menu-head">
+                                <span
+                                    class=if a.leaf { "seg leaf on" } else { "seg on" }
+                                    style=format!(
+                                        "width:{:.1}px;height:{:.1}px",
+                                        a.w,
+                                        a.h,
+                                    )
+                                >{a.label.clone()}</span>
+                            </div>
+                        }
+                    })
+                }}
+                <div class="menu-body">
+                    <Show
+                        when=move || menu.get().is_some_and(|m| m.title.is_some())
+                        fallback=|| ()
+                    >
+                        <div class="menu-title">
+                            {move || menu.get().and_then(|m| m.title).unwrap_or_default()}
+                        </div>
+                    </Show>
+                    {move || {
+                        let Some(m) = menu.get() else { return ().into_any() };
+                        // Every item calls the menu's own callback: whether a pick
+                        // closes the popup is the caller's business, not the view's.
+                        match m.cols {
+                            Some(cols) => {
+                                let mut out: Vec<AnyView> = Vec::new();
+                                for (head, items) in cols.iter() {
+                                    let mut btns: Vec<AnyView> = Vec::new();
+                                    for (id, label, path) in items {
+                                        let (id, label, path) = (*id, label.clone(), path.clone());
+                                        let cb = Arc::clone(&m.cb);
+                                        btns.push(
+                                            view! {
+                                                <button class="menu-item" title=path
+                                                    on:click=move |_| (cb)(id)>{label}</button>
+                                            }
+                                            .into_any(),
+                                        );
+                                    }
+                                    out.push(
+                                        view! {
+                                            <div class="mcol">
+                                                {(!head.is_empty()).then(|| view! {
+                                                    <div class="mcol-h">{head.clone()}</div>
+                                                })}
+                                                {btns}
+                                            </div>
+                                        }
+                                        .into_any(),
+                                    );
+                                }
+                                view! { <div class="mcols">{out}</div> }.into_any()
+                            }
+                            None => {
                                 let mut btns: Vec<AnyView> = Vec::new();
-                                for (id, label, path) in items {
-                                    let (id, label, path) = (*id, label.clone(), path.clone());
+                                for (id, label) in m.items.iter() {
+                                    let (id, label) = (*id, label.clone());
                                     let cb = Arc::clone(&m.cb);
                                     btns.push(
                                         view! {
-                                            <button class="menu-item" title=path
+                                            <button class="menu-item"
                                                 on:click=move |_| (cb)(id)>{label}</button>
                                         }
                                         .into_any(),
                                     );
                                 }
-                                out.push(
-                                    view! {
-                                        <div class="mcol">
-                                            {(!head.is_empty()).then(|| view! {
-                                                <div class="mcol-h">{head.clone()}</div>
-                                            })}
-                                            {btns}
-                                        </div>
-                                    }
-                                    .into_any(),
-                                );
+                                view! { <div>{btns}</div> }.into_any()
                             }
-                            view! { <div class="mcols">{out}</div> }.into_any()
                         }
-                        None => {
-                            let mut btns: Vec<AnyView> = Vec::new();
-                            for (id, label) in m.items.iter() {
-                                let (id, label) = (*id, label.clone());
-                                let cb = Arc::clone(&m.cb);
-                                btns.push(
-                                    view! {
-                                        <button class="menu-item"
-                                            on:click=move |_| (cb)(id)>{label}</button>
-                                    }
-                                    .into_any(),
-                                );
-                            }
-                            view! { <div>{btns}</div> }.into_any()
-                        }
-                    }
-                }}
+                    }}
+                </div>
             </div>
         </Show>
         <Show when=move || shot.get().is_some() fallback=|| ()>
@@ -2080,9 +2132,28 @@ fn page_node(nd: Node, cx: RowCtx, depth: usize) -> AnyView {
                         let ids = page.tag_ids.clone();
                         let on_seg: tf::SegCb = {
                             let tag2 = tag.clone();
+                            let segs: Vec<String> = path
+                                .split("::")
+                                .map(str::to_string)
+                                .collect();
                             Arc::new(move |depth: usize, el: &HtmlElement| {
                                 let r = el.get_bounding_client_rect();
-                                open_seg(page2.clone(), tag2.clone(), depth, r.left(), r.bottom());
+                                open_seg(
+                                    page2.clone(),
+                                    tag2.clone(),
+                                    depth,
+                                    MenuAnchor {
+                                        left: r.left(),
+                                        top: r.top(),
+                                        w: r.width(),
+                                        h: r.height(),
+                                        label: segs
+                                            .get(depth)
+                                            .cloned()
+                                            .unwrap_or_default(),
+                                        leaf: depth + 1 == segs.len(),
+                                    },
+                                );
                             })
                         };
                         let on_remove: tf::VoidCb = {

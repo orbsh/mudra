@@ -443,24 +443,31 @@ fn Row(row: http::SettingRow, post: Post) -> impl IntoView {
             };
             view! {
                 <div class="cfield">
-                    <button class="cswatch"
-                        style=move || swatch_style((l.get(), c.get(), h.get(), a.get()))
-                        on:click=move |_| set_pin.update(|p| *p = !*p)
-                        title="click to keep the panel open"
-                    ></button>
-                    <span class="clit">{move || text.get()}</span>
+                    // The card owns its trigger: the swatch and the literal ARE the card's head,
+                    // so they sit at the same pixels whether the body is shown or not, and the
+                    // popup's surface contains the thing that opened it (aggregation, wiki §6).
                     <div class="cpanel">
-                        <div class="crow">
-                            <span class="clabel">css</span>
-                            <input class="stext" type="text" spellcheck="false"
-                                prop:value=move || text.get()
-                                on:change=move |ev| typed(event_target_value(&ev))
-                            />
+                        <div class="chead">
+                            <button class="cswatch"
+                                style=move || swatch_style((l.get(), c.get(), h.get(), a.get()))
+                                on:click=move |_| set_pin.update(|p| *p = !*p)
+                                title="click to keep the panel open"
+                            ></button>
+                            <span class="clit">{move || text.get()}</span>
                         </div>
-                        <Crow label="L" max=1.0 step=0.005 value=val_l paint=paint_l on_set=set_l_cb on_put=put_cb />
-                        <Crow label="C" max=0.4 step=0.005 value=val_c paint=paint_c on_set=set_c_cb on_put=put_cb />
-                        <Crow label="H" max=360.0 step=1.0 value=val_h paint=paint_h on_set=set_h_cb on_put=put_cb />
-                        <Crow label="A" max=1.0 step=0.01 value=val_a paint=paint_a on_set=set_a_cb on_put=put_cb />
+                        <div class="cbody">
+                            <div class="crow">
+                                <span class="clabel">css</span>
+                                <input class="stext" type="text" spellcheck="false"
+                                    prop:value=move || text.get()
+                                    on:change=move |ev| typed(event_target_value(&ev))
+                                />
+                            </div>
+                            <Crow label="L" max=1.0 step=0.005 value=val_l paint=paint_l on_set=set_l_cb on_put=put_cb />
+                            <Crow label="C" max=0.4 step=0.005 value=val_c paint=paint_c on_set=set_c_cb on_put=put_cb />
+                            <Crow label="H" max=360.0 step=1.0 value=val_h paint=paint_h on_set=set_h_cb on_put=put_cb />
+                            <Crow label="A" max=1.0 step=0.01 value=val_a paint=paint_a on_set=set_a_cb on_put=put_cb />
+                        </div>
                     </div>
                 </div>
             }
