@@ -239,7 +239,7 @@ fn literal((l, c, h, a): Terms) -> String {
 fn swatch_style((l, c, h, a): Terms) -> String {
     format!(
         "width:18px;height:18px;border-radius:4px;flex:0 0 auto;\
-         border:1px solid var(--border,#444);background:{};cursor:pointer;",
+         border:1px solid var(--border,oklch(0.387 0 0));background:{};cursor:pointer;",
         literal((l, c, h, a))
     )
 }
@@ -295,7 +295,7 @@ fn lightness_ramp((_, c, h, a): Terms) -> String {
 /// than as whatever colour the page happens to have behind the panel.
 fn alpha_ramp((l, c, h, _): Terms) -> String {
     format!(
-        "repeating-conic-gradient(#b9b9b9 0% 25%, #f2f2f2 0% 50%) 0 0 / 8px 8px, \
+        "repeating-conic-gradient(oklch(0.786 0 0) 0% 25%, oklch(0.961 0 0) 0% 50%) 0 0 / 8px 8px, \
          linear-gradient(to right, oklch({} {} {} / 0), oklch({} {} {} / 1))",
         num(l, 3),
         num(c, 3),
@@ -392,8 +392,8 @@ fn Row(row: http::SettingRow, post: Post) -> impl IntoView {
             let (c, set_c) = signal(start.1);
             let (h, set_h) = signal(start.2);
             let (a, set_a) = signal(start.3);
-            // What the store holds, verbatim — the box may say `#336699` and the
-            // sliders say oklch(0.51 0.09 236) about the same colour. A derived
+            // What the store holds, verbatim — the box may say `oklch(0.499 0.1 250)`, rounded
+            // differently from what the sliders would write for the same colour. A derived
             // literal would rewrite the box the moment the sliders moved, which reads
             // as the page having changed the value on its own.
             let (text, set_text) = signal(raw.clone());
@@ -425,22 +425,10 @@ fn Row(row: http::SettingRow, post: Post) -> impl IntoView {
             let paint_c = Signal::derive(move || chroma_ramp((l.get(), c.get(), h.get(), a.get())));
             let paint_l = Signal::derive(move || lightness_ramp((l.get(), c.get(), h.get(), a.get())));
             let paint_a = Signal::derive(move || alpha_ramp((l.get(), c.get(), h.get(), a.get())));
-            // Typing a literal is the fast path for anyone who already knows the
-            // colour: it is saved as written (the browser understands more colour
-            // syntax than this field does) and the sliders follow when it parses.
-            let typed = {
-                let save = Arc::clone(&save);
-                move |typed: String| {
-                    if let Some(t) = parse(&typed) {
-                        set_l.set(t.0);
-                        set_c.set(t.1);
-                        set_h.set(t.2);
-                        set_a.set(t.3);
-                    }
-                    set_text.set(typed.clone());
-                    save(typed);
-                }
-            };
+            // Sliders are the whole write surface. A CSS text box used to sit here and it
+            // was a second way to say the same four numbers: it could disagree with them
+            // (a spelling the field cannot read), and it made the panel wider than the
+            // value it edits. The literal is still shown — as the head, where it is read.
             view! {
                 <div class="cfield">
                     // The card owns its trigger: the swatch and the literal ARE the card's head,
@@ -456,13 +444,6 @@ fn Row(row: http::SettingRow, post: Post) -> impl IntoView {
                             <span class="clit">{move || text.get()}</span>
                         </div>
                         <div class="cbody">
-                            <div class="crow">
-                                <span class="clabel">css</span>
-                                <input class="stext" type="text" spellcheck="false"
-                                    prop:value=move || text.get()
-                                    on:change=move |ev| typed(event_target_value(&ev))
-                                />
-                            </div>
                             <Crow label="L" max=1.0 step=0.005 value=val_l paint=paint_l on_set=set_l_cb on_put=put_cb />
                             <Crow label="C" max=0.4 step=0.005 value=val_c paint=paint_c on_set=set_c_cb on_put=put_cb />
                             <Crow label="H" max=360.0 step=1.0 value=val_h paint=paint_h on_set=set_h_cb on_put=put_cb />

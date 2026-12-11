@@ -5,14 +5,15 @@
    in sync. */
 * { box-sizing: border-box; margin: 0; padding: 0; }
 /* gruvbox light: bg0 = the light-yellow page, bg1 = card, fg1 = body text.
-   Accents are the light-theme variants — on bg0 the dark ones (aqua #427b58,
-   blue #076678, green #79740e) carry enough contrast on their own; the light
-   theme's bright variants (#8ec07c …) would wash out here. */
+   Accents are the light-theme variants — on bg0 the dark ones (aqua, blue,
+   green) carry enough contrast on their own; the light theme's bright variants
+   would wash out here. Every colour below is oklch: one notation for the
+   palette, and the one the console's colour field edits. */
 :root {
-  --bg: #fbf1c7; --panel: #f2e5bc; --fg: #3c3836;
-  --sel: #076678; --on: #d79921; --chip: #ebdbb2; --muted: #928374;
-  --line: #d5c4a1; --green: #79740e; --red: #9d0006;
-  --hover: #e6d8ab; --shadow: rgba(60, 56, 54, .22); --on-sel: #fbf1c7;
+  --bg: oklch(0.956 0.055 96.2); --panel: oklch(0.922 0.055 92.5); --fg: oklch(0.344 0.007 48.5);
+  --sel: oklch(0.471 0.082 215.8); --on: oklch(0.725 0.143 77.7); --chip: oklch(0.894 0.057 89.2); --muted: oklch(0.619 0.029 67.3);
+  --line: oklch(0.825 0.051 85.1); --green: oklch(0.546 0.112 106.5); --red: oklch(0.437 0.179 28.3);
+  --hover: oklch(0.882 0.061 92.8); --shadow: oklch(0.344 0.007 48.5 / 0.22); --on-sel: oklch(0.956 0.055 96.2);
   /* one height for every pill in a strip (page tag capsules, the rank axis,
      the filter groups): a shared knob so neighbours cannot drift apart */
   --cap-h: 18px;
@@ -87,7 +88,7 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
   position: fixed; z-index: 40; display: none;
   flex-direction: column; align-items: flex-start;
   background: var(--bg); border-radius: 6px; padding: 0 0 3px;
-  box-shadow: 0 0 0 1px var(--line), 0 6px 16px rgba(0, 0, 0, 0.2);
+  box-shadow: 0 0 0 1px var(--line), 0 6px 16px oklch(0 0 0 / 0.2);
 }
 /* top-aligned, never centred: the head has to sit on the chip's own row of pixels, and centring it
    against a taller ladder moves it down by the difference (2px was enough to see) */
@@ -154,7 +155,7 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 .fmenu {
   position: absolute; top: calc(var(--cap-h) + 4px); left: 0; z-index: 60;
   display: flex; align-items: stretch; background: var(--bg);
-  border: 1px solid var(--line); border-radius: 7px; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.22);
+  border: 1px solid var(--line); border-radius: 7px; box-shadow: 0 6px 16px oklch(0 0 0 / 0.22);
   padding: 4px;
 }
 /* The 4px gap above the menu is drawn, but it must not be a dead strip: the
@@ -172,12 +173,12 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
   padding: 3px 6px; border-radius: 4px; cursor: pointer; white-space: nowrap;
 }
 .fitem:hover { background: var(--panel); }
-.fitem.on { background: var(--on); color: #3c3836; }
+.fitem.on { background: var(--on); color: oklch(0.344 0.007 48.5); }
 .chip { display: inline-flex; align-items: center; height: var(--cap-h); background: var(--chip); border: 1px solid var(--line);
         color: var(--fg); border-radius: 12px; padding: 0 7px; cursor: pointer; font-size: 11px; line-height: 1;
         flex: 0 0 auto; white-space: nowrap; }
 .chip:hover { border-color: var(--sel); }
-.chip.on { background: var(--on); color: #3c3836; border-color: var(--on); font-weight: 600; }
+.chip.on { background: var(--on); color: oklch(0.344 0.007 48.5); border-color: var(--on); font-weight: 600; }
 
 /* ---- tree ---- */
 .tree { flex: 1; overflow: auto; padding: 0 0 6px; }
@@ -209,7 +210,7 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 .act svg { width: 16px; height: 16px; display: block; }
 /* a pinned row's slot is a state, not a verb: no pointer, because nothing happens */
 .act:disabled { cursor: default; }
-.act:hover { color: var(--fg, #3c3836); }
+.act:hover { color: var(--fg, oklch(0.344 0.007 48.5)); }
 .act.del:disabled { opacity: 0.25; cursor: default; }
 .act.del:disabled:hover { color: var(--muted); }
 /* the row's one state glyph sits 1em from the title: the `+` selector skips
@@ -263,7 +264,7 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 .times {
   position: fixed; z-index: 40; display: none;
   background: var(--bg); border: 1px solid var(--line); border-radius: 7px;
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.22);
+  box-shadow: 0 6px 16px oklch(0 0 0 / 0.22);
   padding: 5px 9px; pointer-events: none; color: var(--fg);
 }
 .times ol {
@@ -331,7 +332,7 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 .cp-x:hover { opacity: 1; }
 .seg { padding: 0 7px; cursor: pointer; border-right: 1px solid var(--line); }
 .seg:hover { background: var(--hover); }
-.seg.leaf { background: rgba(7, 102, 120, .12); }
+.seg.leaf { background: oklch(0.471 0.082 215.8 / 0.12); }
 .cp-close { background: none; border: none; color: var(--green); cursor: pointer; padding: 0 5px; font-size: 11px; }
 .cp-close:hover { background: var(--hover); }
 
@@ -354,13 +355,13 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 
 /* ---- window screenshot hover preview ---- */
 .shot { position: fixed; z-index: 30; border: 1px solid var(--sel); border-radius: 8px; overflow: hidden; box-shadow: 0 8px 30px var(--shadow); pointer-events: none; }
-.shot img { display: block; max-width: 320px; max-height: 200px; background: #fbf1c7; }
+.shot img { display: block; max-width: 320px; max-height: 200px; background: oklch(0.956 0.055 96.2); }
 
 /* ---- surface switch (pages / events / hooks) ----
    A tab, not a button: the active one wears the page's own colour and the rail
    has no colour of its own, so there is nothing to cross — the surface looks
    cut out of the paper. An inactive tab is the only thing standing off the page
-   (--chip #ebdbb2 on --bg #fbf1c7, 16 RGB units — the palette's neighbouring
+   (--chip on --bg, 16 RGB units — the palette's neighbouring
    tones are ~7 apart and read as one surface, measured). A darker rail was
    tried and rejected: a full-height strip of --line pulled the eye off the list
    it is a rail for. */
@@ -466,6 +467,18 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
   border-bottom: 1px solid var(--line); padding-bottom: 3px;
 }
 .set-row { position: relative; padding: 2px 0; }
+/* An open card hangs BELOW its row's box (it is absolute, so the rows below keep
+   their place). That means the rows underneath are still drawn — and painted
+   after this one, since every card used to sit at the same z-index. The card was
+   transparent there and the row below showed through, looking like the panel had
+   been pushed out by whatever was underneath. Raising the row itself fixes both
+   halves: the open card is above its neighbours, and the pointer belongs to it
+   over the area it covers.
+   A card kept open on purpose outranks one that is only being passed over —
+   otherwise the pinned card is the one that gets covered, which is the opposite of
+   what keeping it open asked for. */
+.set-row:hover, .set-row.typing { z-index: 20; }
+.set-row.pin { z-index: 30; }
 .set-main { display: flex; align-items: center; gap: 10px; min-height: 22px; }
 .set-name {
   flex: 0 0 132px; font-size: 12px; color: var(--fg);
@@ -522,10 +535,6 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 .set-row.swap.pin .set-val,
 .set-row.typing .set-val { visibility: hidden; }
 
-.stext {
-  flex: 1; min-width: 0; background: var(--chip); color: var(--fg); border: 1px solid var(--line);
-  border-radius: 6px; padding: 4px 8px; font-family: var(--mono, ui-monospace, monospace); font-size: 12px;
-}
 
 /* Colour: one card, always on the same pixel. Its head is the swatch and the
    literal (the read state); its body is the channels (the write state). The head does
@@ -564,11 +573,11 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 .crange {
   -webkit-appearance: none; appearance: none;
   flex: 0 1 160px; min-width: 110px; height: 14px; border-radius: 3px;
-  border: 1px solid var(--line); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .06);
+  border: 1px solid var(--line); box-shadow: inset 0 0 0 1px oklch(0 0 0 / 0.06);
 }
 .crange::-webkit-slider-thumb {
   -webkit-appearance: none; width: 9px; height: 18px; border-radius: 2px;
-  background: #fff; border: 1px solid #2b2b2b; box-shadow: 0 1px 2px rgba(0, 0, 0, .45);
+  background: oklch(1 0 0); border: 1px solid oklch(0.289 0 0); box-shadow: 0 1px 2px oklch(0 0 0 / 0.45);
   cursor: ew-resize;
 }
 .cnum {
