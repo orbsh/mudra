@@ -253,7 +253,7 @@ pub fn write_page(
     title: &str,
     markdown: &str,
 ) -> Result<(PathBuf, String), String> {
-    write_with(cfg, data_dir, url, title, markdown, &Value::Null, &defaults())
+    write_with(cfg, data_dir, url, title, markdown, &Value::Null, &defaults(), 0)
 }
 
 /// The same export, shaped by a rule set: the file name comes from the template's
@@ -268,9 +268,17 @@ pub fn write_with(
     markdown: &str,
     meta: &Value,
     rules: &Value,
+    id: u64,
 ) -> Result<(PathBuf, String), String> {
     let dir = dir_of(cfg, data_dir);
-    let base = file_base(rules, title, url);
+    // One page, one file: if an export of this page already exists, that path is
+    // the page's copy and a re-export overwrites it (even if the title has moved
+    // on — a renamed file would leave the old copy looking like a second page).
+    let existing = find_for(&dir, id);
+    let base = existing
+        .as_ref()
+        .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| page_base(id, rules, title, url));
     let mut body = String::new();
     if frontmatter(cfg) {
         body.push_str("---\n");
@@ -298,54 +306,27 @@ pub fn write_with(
     }
     body.push_str(markdown.trim_end());
     body.push('\n');
-    let (path, _) = write_at(&dir, &base, &body)?;
-    // The store says the page exists; this says a copy of it exists on disk, and
-    // where. Nothing about the path is derivable — the export directory is
-    // free-form and the file names number themselves on collision — so the one
-    // moment the answer is known is right here.
-    if !url.trim().is_empty() {
-        index_put(data_dir, url.trim(), &path)?;
-    }
+    // An existing copy is overwritten in place: the page's file is the page's, and
+    // a second file numbered `-2` would read as a second page.
+    let (path, _) = match existing {
+        Some(path) => {
+            put_file(&path, &body)?;
+            (path.clone(), String::new())
+        }
+        None => write_at(&dir, &base, &body)?,
+    };
     Ok((path.clone(), crate::interchange::display_path(&path)))
 }
 
-/// The record of exported copies: `<data>/md/index.tsv`, one line per page,
-/// `url<TAB>absolute path`. Deliberately not in the store: an export is a file on
-/// this machine, and a page row that has to be migrated to learn about it would
-/// be a schema change for a fact the filesystem already holds.
-pub fn index_get(data_dir: &Path, url: &str) -> Option<PathBuf> {
-    let text = std::fs::read_to_string(index_file(data_dir)).ok()?;
-    let want = url.trim();
-    text.lines()
-        .filter_map(|l| l.split_once('\t'))
-        .find(|(u, _)| *u == want)
-        .map(|(_, p)| PathBuf::from(p.trim()))
-        .filter(|p| p.is_file())
-}
-
-/// Replace this url's line (one page, one copy: a re-export overwrites the file
-/// and must not leave the old path behind as a second claim).
-pub fn index_put(data_dir: &Path, url: &str, path: &Path) -> Result<(), String> {
-    let file = index_file(data_dir);
-    if let Some(parent) = file.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
-    }
-    let want = url.trim();
-    let mut rows: Vec<String> = std::fs::read_to_string(&file)
-        .unwrap_or_default()
-        .lines()
-        .filter(|l| !l.starts_with(&format!("{want}\t")))
-        .map(str::to_string)
-        .collect();
-    rows.push(format!("{want}\t{}", path.display()));
-    let body = format!("{}\n", rows.join("\n"));
-    let tmp = file.with_file_name(".index.tsv.tmp");
+/// Write beside the target and rename over it: a reader never sees half a file.
+fn put_file(path: &Path, body: &str) -> Result<(), String> {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "export.md".into());
+    let tmp = path.with_file_name(format!(".{name}.tmp"));
     std::fs::write(&tmp, body).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, &file).map_err(|e| format!("{}: {e}", file.display()))
-}
-
-fn index_file(data_dir: &Path) -> PathBuf {
-    data_dir.join(SUBDIR).join("index.tsv")
+    std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// A document the caller wrote: no frontmatter of ours is added, because its head
@@ -375,6 +356,41 @@ pub fn write_document(
     }
     let dir = dir_of(cfg, data_dir);
     write_at(&dir, &slug(title, ""), &body)
+}
+
+/// `<id>-<what the template said>`. The id leads because it is the one part that
+/// cannot drift: a page is one file for its whole life, and finding that file again
+/// is reading a prefix, not consulting a record that can fall out of step with the
+/// disk.
+fn page_base(id: u64, rules: &Value, title: &str, url: &str) -> String {
+    let rest = file_base(rules, title, url);
+    if id == 0 {
+        rest
+    } else {
+        format!("{id}-{rest}")
+    }
+}
+
+/// The file an export of this page would be, by looking rather than by remembering:
+/// `<id>.md` or `<id>-<anything>.md` in `dir` (the export directory, wherever the
+/// config put it).
+pub fn find_for(dir: &Path, id: u64) -> Option<PathBuf> {
+    if id == 0 {
+        return None;
+    }
+    let entries = std::fs::read_dir(dir).ok()?;
+    let head = format!("{id}-");
+    let exact = format!("{id}.md");
+    let mut found: Option<PathBuf> = None;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let hit = name == exact || (name.starts_with(&head) && name.ends_with(".md"));
+        if hit {
+            found = Some(entry.path());
+            break;
+        }
+    }
+    found
 }
 
 /// The file name from the template's pattern: `{title}` (slugged), `{date}`
@@ -653,43 +669,56 @@ fn yaml_title(title: &str) -> String {
 }
 
 #[cfg(test)]
-mod index_tests {
+mod copy_tests {
     use super::*;
 
     #[test]
-    fn a_page_is_recorded_once_and_a_re_export_replaces_the_line() {
+    fn a_page_is_one_file_and_a_re_export_overwrites_it() {
         let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
-        let dir = tmp.path();
-        let cfg = json!({"export": {"frontmatter": false}});
-        let (first, _) =
-            write_page(&cfg, &dir, "https://a.test/x", "A", "# one\n\ntext").unwrap();
-        let got = index_get(&dir, "https://a.test/x").expect("recorded");
-        assert_eq!(got, first);
-
-        // the same page again, now with a title that lands on a new file name
-        let (second, _) =
-            write_page(&cfg, &dir, "https://a.test/x", "A", "# two\n\nmore").unwrap();
-        assert_ne!(first, second, "collision naming gives a new file");
+        let dir = tmp.path().join("notes");
+        let cfg = json!({"export": {"dir": dir.to_string_lossy(), "frontmatter": false}});
+        let rules = json!({"filename": "{title}"});
+        let (first, _) = write_with(
+            &cfg, tmp.path(), "https://a.test/x", "A", "one body long enough here for the test",
+            &Value::Null, &rules, 42,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
-            index_get(&dir, "https://a.test/x").unwrap(),
-            second,
-            "one page, one copy: the old path is not a second claim"
+            first.file_name().unwrap().to_string_lossy(),
+            "42-A.md",
+            "the id leads: this is how the copy is found again"
         );
-        let rows = std::fs::read_to_string(index_file(&dir)).unwrap();
-        assert_eq!(rows.lines().count(), 1, "{rows}");
+
+        // same page, a different title: the copy keeps its first name rather than
+        // leaving a second file that looks like a second page
+        let (again, _) = write_with(
+            &cfg, tmp.path(), "https://a.test/x", "A renamed", "two body long enough here for it",
+            &Value::Null, &rules, 42,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(again, first);
+        assert_eq!(find_for(&dir, 42), Some(first.clone()));
+        let files = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "md"))
+            .count();
+        assert_eq!(files, 1, "one page, one file");
     }
 
     #[test]
-    fn a_deleted_file_is_no_longer_an_export() {
+    fn a_deleted_file_is_no_longer_a_copy() {
         let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
-        let dir = tmp.path();
-        let cfg = json!({"export": {"frontmatter": false}});
-        let (path, _) = write_page(&cfg, &dir, "https://b.test/y", "B", "x").unwrap();
+        let dir = tmp.path().join("notes");
+        let cfg = json!({"export": {"dir": dir.to_string_lossy(), "frontmatter": false}});
+        let (path, _) = write_with(
+            &cfg, tmp.path(), "https://b.test/y", "B", "body long enough here for the test",
+            &Value::Null, &json!({}), 7,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
         std::fs::remove_file(&path).unwrap();
-        assert!(
-            index_get(&dir, "https://b.test/y").is_none(),
-            "the record points at a file; a missing file is not a copy"
-        );
+        assert!(find_for(&dir, 7).is_none(), "found by looking, so a missing file is a miss");
+        assert!(find_for(&dir, 99).is_none());
     }
 }
 
@@ -899,11 +928,11 @@ mod tests {
             "author": "张三", "published": "2026-12-10T08:00:00Z", "site": "example.com",
         });
         let (path, _) = write_with(
-            &cfg, &data, "https://example.com/a/b", "一篇 长文", "正文内容够长了不会被拒", &meta, &rules,
+            &cfg, &data, "https://example.com/a/b", "一篇 长文", "正文内容够长了不会被拒", &meta, &rules, 314,
         )
         .unwrap_or_else(|e| panic!("{e}"));
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        assert!(name.starts_with("20"), "{name}");
+        assert!(name.starts_with("314-20"), "{name}");
         assert!(name.contains("example-com"), "{name}");
         assert!(name.contains("一篇-长文"), "{name}");
         let text = std::fs::read_to_string(&path).unwrap_or_default();

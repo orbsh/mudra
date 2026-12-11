@@ -924,14 +924,24 @@ impl<'a, R: Runtime> Controller<'a, R> {
             return Err("url required".into());
         }
         let data_dir = crate::spawn::mudra_home()?;
-        Ok(match crate::export::index_get(&data_dir, url) {
+        // The copy is found, not remembered: the file is named after the page id,
+        // so a prefix under the export directory is the whole record.
+        let id = self
+            .store
+            .page_id_for_url(url)
+            .map_err(serr)?
+            .unwrap_or(0);
+        let cfg = self.export_config()?;
+        let dir = crate::export::dir_of(&cfg, &data_dir);
+        Ok(match crate::export::find_for(&dir, id) {
             Some(path) => json!({
                 "ok": true,
                 "url": url,
+                "page_id": id,
                 "path": crate::interchange::display_path(&path),
                 "absolute": path,
             }),
-            None => json!({"ok": true, "url": url, "path": Value::Null}),
+            None => json!({"ok": true, "url": url, "page_id": id, "path": Value::Null}),
         })
     }
 
@@ -976,8 +986,16 @@ impl<'a, R: Runtime> Controller<'a, R> {
             .collect();
         let rules = crate::export::rules_for(&cfg, url, &rows);
         let meta = body.get("meta").cloned().unwrap_or(Value::Null);
-        let (path, display) =
-            crate::export::write_with(&cfg, &data_dir, url, title, markdown, &meta, &rules)?;
+        // A page that was never opened has no row and no id: its export falls back
+        // to the title alone (an agent handing over a document).
+        let id = self
+            .store
+            .page_id_for_url(url)
+            .map_err(serr)?
+            .unwrap_or(0);
+        let (path, display) = crate::export::write_with(
+            &cfg, &data_dir, url, title, markdown, &meta, &rules, id,
+        )?;
         Ok(json!({ "path": path.display().to_string(), "display": display }))
     }
 

@@ -2405,6 +2405,23 @@ impl MudraStore {
     /// Last-known title for a URL from any live page row (the open verb
     /// uses it to refresh the history label). Full-table scan: acceptable
     /// at page scale, and this runs inside the verb's short lock anyway.
+    /// The row that IS this url (the newest live one). Used where the url is the
+    /// only handle the caller has — an export arrives with a url, and the file it
+    /// writes is named after the row.
+    pub fn page_id_for_url(&self, url: &str) -> StoreResult<Option<u64>> {
+        let mut best: Option<(u64, u64)> = None;
+        for k in all_keys(&self.pages)? {
+            if let Some(p) = self.pages.get_row(&k)?
+                && p.url == url
+                && p.deleted_at == 0
+                && best.is_none_or(|(_, opened)| p.opened_at > opened)
+            {
+                best = Some((k.id, p.opened_at));
+            }
+        }
+        Ok(best.map(|(id, _)| id))
+    }
+
     pub fn page_title_for_url(&self, url: &str) -> StoreResult<Option<String>> {
         let mut best: Option<Page> = None;
         for k in all_keys(&self.pages)? {
