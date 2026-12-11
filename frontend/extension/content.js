@@ -1462,18 +1462,18 @@
   // `hintBorderWidth`. Without the ring a translucent label on a similarly lit
   // page has no edge to read; with width 0 there is no ring at all, which is a
   // choice someone is allowed to make.
-  function hintGlass(c) {
-    const w = parseFloat(c.hintBorderWidth) || 0;
-    return [
-      `color:${MudraConfig.fgFor(c.hintBg, c.hintFg)}`,
-      `background:${MudraConfig.withAlpha(c.hintBg, c.hintOpacity)}`,
-      ...MudraConfig.frost(c.hintBlur),
-      // the ring is the chip's edge, the inset line is its thickness
-      w > 0
-        ? `box-shadow:0 0 0 ${w}px ${c.hintBorderColor}, inset 0 0 0 1px oklch(1 0 0 / 0.18)`
-        : "box-shadow:none",
-    ];
-  }
+  //
+  // Every value is a token, not a number read at draw time: `s` paints labels
+  // once, so a literal here meant a theme change only reached the labels after
+  // they were dismissed and drawn again. The token sheet is rewritten on every
+  // push, which repaints what is already on screen.
+  const HINT_GLASS = [
+    "color:var(--mudra-hint-fg)",
+    "background:var(--mudra-hint-bg)",
+    "-webkit-backdrop-filter:var(--mudra-hint-frost)",
+    "backdrop-filter:var(--mudra-hint-frost)",
+    "box-shadow:var(--mudra-hint-ring)",
+  ];
 
   // Letter sequences: hintChars pool + short codes first (initials bias toward the pool head, the one-hand zone)
   function hintStrings(n, chars) {
@@ -1511,10 +1511,10 @@
         "position:fixed",
         `left:${Math.max(0, r.left + r.width / 2)}px`, `top:${Math.max(0, r.top + r.height / 2)}px`,
         "transform:translate(-50%,-50%)",
-        `font:${c.hintFontSize}px monospace`,
+        "font:var(--mudra-hint-font) monospace",
         // Frosted glass, not a solid chip; the ring, the tint and the blur are
-        // `hintGlass` so the form-field labels get the same glass.
-        ...hintGlass(c),
+        // `HINT_GLASS` so the form-field labels get the same glass.
+        ...HINT_GLASS,
         "padding:0 2px", "border-radius:3px", "white-space:pre",
       ].join(";");
       overlay.appendChild(d);
@@ -1688,9 +1688,9 @@
         "position:fixed",
         `left:${Math.max(0, r.left + r.width / 2)}px`, `top:${Math.max(0, r.top + r.height / 2)}px`,
         "transform:translate(-50%,-50%)",
-        `font:${c.hintFontSize}px monospace`,
+        "font:var(--mudra-hint-font) monospace",
         // same glass as the link labels, ring and frost included
-        ...hintGlass(c),
+        ...HINT_GLASS,
         "padding:0 2px", "border-radius:2px", "white-space:pre",
       ].join(";");
       overlay.appendChild(d);

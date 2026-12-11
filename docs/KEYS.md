@@ -182,7 +182,7 @@ textarea + `execCommand("copy")`。成功与否都在状态条上落一行字（
 
 `export` 组不进 store：导出目录与规则由 mudrad 每次导出时直接读 `config.kdl`，`:set` 改不到它们；用法见 `docs/EXPORT.md`。
 
-**改一个键，所有窗口立刻生效**：写入先进 store，再由 daemon 广播。顺序是固定的——`/setting_set`、`/setting_unset`、`/setting_reset` 先落库，然后往 9300 的 WS 上发一帧 `{"config": {key: value|null}}`，**只带这次动的键**（重置带的是恢复后的文件值，交还则是 `null`）。每个窗口各持一条这条 socket：内容脚本收到帧就 patch 本地那份配置、重写 CSS 变量（`MudraStyle.apply`）、重画状态条与进度条；控制台页面收到同一帧，把 `console*` 那几个键写到 `:root` 上。所以改一条颜色，状态条、命令面板、已经开着的菜单、控制台自己的底色一起变，不刷新、不重读整份配置。新开的窗口走另一条路：打开时读一次 `/config`，读到的是当下 store 的值。
+**改一个键，所有窗口立刻生效**：写入先进 store，再由 daemon 广播。顺序是固定的——`/setting_set`、`/setting_unset`、`/setting_reset` 先落库，然后往 9300 的 WS 上发一帧 `{"config": {key: value|null}}`，**只带这次动的键**（重置带的是恢复后的文件值，交还则是 `null`）。每个窗口各持一条这条 socket：内容脚本收到帧就 patch 本地那份配置、重写 CSS 变量（`MudraStyle.apply`）、重画状态条与进度条；控制台页面收到同一帧，把 `console*` 那几个键写到 `:root` 上。所以改一条颜色，状态条、命令面板、已经开着的菜单、已经画出来的 hint 标签、控制台自己的底色一起变，不刷新、不重读整份配置。前提是这些面**都从 token 取值**：命令面板、菜单、hint 标签的底色 / 前景 / 环 / 毛玻璃全是 `var(--mudra-…)`，一处改写即全体重绘；反过来，把 `hintBg` 这类值在绘制时拼进 `style.cssText`，就等于把颜色钉死在那一笔上——它只随下一次绘制更新，于是「改完得关掉重开」。新开的窗口走另一条路：打开时读一次 `/config`，读到的是当下 store 的值。
 
 **分层**：`config.kdl` 的 `default { }` 是出厂默认（bar / hint / console / command / progress / sequence / scroll / ui），`~/.config/mudra/local.kdl` 是机器层，store 是这个人在控制台里改出来的值；三者逐键合并，后者覆盖前者。`default` 之外的块（`browser`、`extract`、`extensions`、`server`）决定启动与规则，运行中的浏览器听不到，所以它们不属于控制台、也不受重置影响。
 

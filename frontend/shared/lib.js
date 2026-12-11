@@ -124,16 +124,6 @@ const MudraConfig = {
     return `rgba(${rgb.join(",")},${Math.max(0, Math.min(1, n))})`;
   },
 
-  // Frosted-glass properties for one blur radius. One formula for every
-  // surface that blurs (strip, command panel, hint labels), so they cannot
-  // drift apart; 0/unset means translucent only.
-  frost(px) {
-    const n = parseFloat(px);
-    if (!n) return [];
-    const f = `blur(${n}px) saturate(1.4)`;
-    return [`-webkit-backdrop-filter:${f}`, `backdrop-filter:${f}`];
-  },
-
   // The config every surface paints from: `/config` read once per page, then kept
   // live by the push. A daemon that is down leaves the built-in defaults, which is
   // the same shape a page had before there was a config file at all.
@@ -292,12 +282,26 @@ const MudraStyle = {
       hintBg: MudraConfig.withAlpha(cfg.hintBg, cfg.hintOpacity),
       hintFg: MudraConfig.fgFor(cfg.hintBg, cfg.hintFg),
     };
+    // The hint ring and its blur are a decision made here, not per label: a
+    // token holds the whole box-shadow, so "no ring" is `none` and not a 0px
+    // shadow that still draws its inset hairline.
+    const hw = parseFloat(cfg.hintBorderWidth) || 0;
+    const hintRing = hw > 0
+      ? `0 0 0 ${hw}px ${cfg.hintBorderColor}, inset 0 0 0 1px oklch(1 0 0 / 0.18)`
+      : "none";
     st.textContent = [
       ":root{",
       `--mudra-bar-bg:${v.barBg};--mudra-bar-fg:${v.barFg};`,
       `--mudra-insert-bg:${v.insertBg};--mudra-insert-fg:${v.insertFg};`,
       `--mudra-cmd-bg:${v.cmdBg};--mudra-cmd-fg:${v.cmdFg};`,
+      `--mudra-cmd-dim:${MudraConfig.withAlpha(v.cmdFg, 0.72)};`,
+      `--mudra-cmd-thumb:${MudraConfig.withAlpha(v.cmdFg, 0.15)};`,
       `--mudra-hint-bg:${v.hintBg};--mudra-hint-fg:${v.hintFg};`,
+      `--mudra-hint-font:${cfg.hintFontSize}px;`,
+      // `none` at 0, not `blur(0px)`: a zero radius would still leave saturate(1.4)
+      // tinting the page behind the label
+      `--mudra-hint-frost:${parseFloat(cfg.hintBlur) ? `blur(${cfg.hintBlur}px) saturate(1.4)` : "none"};`,
+      `--mudra-hint-ring:${hintRing};`,
       `--mudra-font:${cfg.statusFont};--mudra-h:${cfg.statusHeight}px;`,
       `--mudra-blur:${cfg.statusBlur}px;--mudra-cmd-scrollbar:${cfg.cmdScrollbar}px;`,
       "}",
@@ -313,6 +317,13 @@ const MudraStyle = {
     ].join("");
   },
 };
+
+// Frost rides the token sheet, not a number captured when a panel was built: an
+// open menu takes a new `blur` the same way it takes a new colour.
+const FROST = [
+  "-webkit-backdrop-filter:blur(var(--mudra-blur)) saturate(1.4)",
+  "backdrop-filter:blur(var(--mudra-blur)) saturate(1.4)",
+];
 
 const MudraBar = {
   el: null,
@@ -353,10 +364,6 @@ const MudraBar = {
 
   // Frosted glass on the bar's own surfaces (strip + the command panel it
   // hosts). One formula lives on MudraConfig so the hint labels get the same.
-  _frost() {
-    return MudraConfig.frost(this._cfg.statusBlur);
-  },
-
   // Rewrite the two slots from the stored state. Every dynamic value lives
   // here (the imperative sibling of the old Solid function children).
   _paint() {
@@ -415,19 +422,16 @@ const MudraBar = {
   async showMenu({ rows, maxVh = 66 }) {
     if (!this.el) await this.mount();
     this.hideMenu();
-    const cfg = await MudraConfig.all();
-    const tint = MudraConfig.withAlpha(cfg.cmdBg, cfg.cmdOpacity);
-    const fg = MudraConfig.fgFor(cfg.cmdBg, cfg.cmdFg);
 
     const wrap = document.createElement("div");
     wrap.id = "mudra-menu";
     wrap.style.cssText = [
-      "position:fixed", "right:8px", `bottom:${cfg.statusHeight + 6}px`,
+      "position:fixed", "right:8px", "bottom:calc(var(--mudra-h) + 6px)",
       "z-index:2147483647", `max-height:${maxVh}vh`,
-      `background:${tint}`, `color:${fg}`, ...this._frost(),
+      "background:var(--mudra-cmd-bg)", "color:var(--mudra-cmd-fg)", ...FROST,
       "border-radius:6px", "overflow:hidden", "box-sizing:border-box",
       "box-shadow:0 6px 24px oklch(0 0 0 / 0.18)",
-      `font:${cfg.statusFont}`, "padding:3px 0",
+      "font:var(--mudra-font)", "padding:3px 0",
       "min-width:150px", "max-width:46vw",
       "display:flex", "flex-direction:column",
     ].join(";");
@@ -438,7 +442,7 @@ const MudraBar = {
     // Key column padded to the widest key: descriptions line up in one column
     // instead of ragging a pixel or two with every row.
     const keyW = rows.reduce((w, r) => Math.max(w, r.header ? 0 : (r.key || "").length), 0);
-    const descColor = MudraConfig.withAlpha(fg, 0.72);
+    const descColor = "var(--mudra-cmd-dim)";
     for (const r of rows) {
       // A section title, not a row: no key column, dimmer, and set apart from
       // the rows above — the keymap reads as groups instead of one list.
@@ -454,7 +458,7 @@ const MudraBar = {
         continue;
       }
       const row = document.createElement("div");
-      row.style.cssText = `display:flex;gap:12px;padding:0 10px;white-space:pre;line-height:${cfg.statusHeight + 2}px`;
+      row.style.cssText = "display:flex;gap:12px;padding:0 10px;white-space:pre;line-height:calc(var(--mudra-h) + 2px)";
       const k = document.createElement("span");
       k.textContent = (r.key || "") + " ".repeat(Math.max(0, keyW - (r.key || "").length));
       k.style.fontWeight = "600";
@@ -471,9 +475,9 @@ const MudraBar = {
     const sb = document.createElement("style");
     sb.id = "mudra-menu-scrollbar-style";
     sb.textContent = [
-      `#mudra-menubox::-webkit-scrollbar{width:${cfg.cmdScrollbar}px;height:${cfg.cmdScrollbar}px;background:transparent}`,
+      "#mudra-menubox::-webkit-scrollbar{width:var(--mudra-cmd-scrollbar);height:var(--mudra-cmd-scrollbar);background:transparent}",
       "#mudra-menubox::-webkit-scrollbar-track{background:transparent;border:none}",
-      `#mudra-menubox::-webkit-scrollbar-thumb{background:${MudraConfig.withAlpha(fg, 0.15)};border:none;border-radius:0}`,
+      "#mudra-menubox::-webkit-scrollbar-thumb{background:var(--mudra-cmd-thumb);border:none;border-radius:0}",
       "#mudra-menubox::-webkit-scrollbar-corner{background:transparent}",
     ].join("");
     document.documentElement.appendChild(sb);
@@ -512,18 +516,19 @@ const MudraBar = {
   // line is what the user typed, the highlight is what Enter will take.
   async openCommand(onInput, onPick, onBackspace, onClose) {
     if (!this.el) await this.mount();
-    const cfg = await MudraConfig.all();
 
     // The panel is placed and sized by ratios, not pixels: centred
     // horizontally, top edge on the 1/3 line, at most one third of the
     // viewport tall (so the list ends by the 2/3 line), half the viewport wide.
-    const rowH = cfg.statusHeight + 2;
-    // The panel has its own colours (cmdBg/cmdFg): a frosted gruvbox light
-    // surface reads as a menu, where the chip's translucent dark tint reads as
-    // part of the page. The hue and the alpha are separate knobs (cmdBg +
-    // cmdOpacity) — at near-opaque alpha the frost is there but invisible.
-    const cmdTint = MudraConfig.withAlpha(cfg.cmdBg, cfg.cmdOpacity);
-    const cmdFg = MudraConfig.fgFor(cfg.cmdBg, cfg.cmdFg);
+    const rowH = "calc(var(--mudra-h) + 2px)";
+    // The panel has its own colours (cmdBg/cmdFg): a frosted light surface reads
+    // as a menu, where the chip's translucent tint reads as part of the page. The
+    // hue and the alpha are separate knobs (cmdBg + cmdOpacity) — at near-opaque
+    // alpha the frost is there but invisible. Every colour here is a TOKEN: a
+    // panel already on screen takes a theme change the moment the token sheet is
+    // rewritten, where a literal captured at build time waited for the next open
+    // (that is exactly what made "change the theme, then close and reopen" the
+    // only way to see it).
     const panel = document.createElement("div");
     panel.id = "mudra-cmdpanel";
     panel.style.cssText = [
@@ -531,7 +536,7 @@ const MudraBar = {
       "top:calc(100vh / 3)", "max-height:calc(100vh / 3)",
       "width:50vw", "z-index:2147483647",
       "display:flex", "flex-direction:column",
-      `background:${cmdTint}`, `color:${cmdFg}`, ...this._frost(),
+      "background:var(--mudra-cmd-bg)", "color:var(--mudra-cmd-fg)", ...FROST,
       "border-radius:6px", "overflow:hidden", "box-sizing:border-box",
       "box-shadow:0 6px 24px oklch(0 0 0 / 0.18)",
     ].join(";");
@@ -541,13 +546,13 @@ const MudraBar = {
     const line = document.createElement("div");
     line.id = "mudra-cmdline";
     line.style.cssText = [
-      `height:${cfg.statusHeight}px`, `font:${cfg.statusFont}`,
-      `color:${cmdFg}`, "flex:0 0 auto",
+      "height:var(--mudra-h)", "font:var(--mudra-font)",
+      "color:var(--mudra-cmd-fg)", "flex:0 0 auto",
       "display:flex", "align-items:center", "padding:0 8px", "box-sizing:border-box",
     ].join(";");
     // The line is a contenteditable (MudraLine), not an <input>: Chrome's own
     // completion dropdown would otherwise open right above our candidate list.
-    const field = MudraLine.create({ id: "mudra-cmdinput", color: cmdFg, font: cfg.statusFont });
+    const field = MudraLine.create({ id: "mudra-cmdinput", color: "var(--mudra-cmd-fg)", font: "var(--mudra-font)" });
     line.appendChild(field.el);
 
     const box = document.createElement("div");
@@ -568,9 +573,9 @@ const MudraBar = {
     const sbStyle = document.createElement("style");
     sbStyle.id = "mudra-cmd-scrollbar-style";
     sbStyle.textContent = [
-      `#mudra-cmdbox::-webkit-scrollbar{width:${cfg.cmdScrollbar}px;height:${cfg.cmdScrollbar}px;background:transparent}`,
+      "#mudra-cmdbox::-webkit-scrollbar{width:var(--mudra-cmd-scrollbar);height:var(--mudra-cmd-scrollbar);background:transparent}",
       "#mudra-cmdbox::-webkit-scrollbar-track{background:transparent;border:none}",
-      `#mudra-cmdbox::-webkit-scrollbar-thumb{background:${MudraConfig.withAlpha(cmdFg, 0.15)};border:none;border-radius:0}`,
+      "#mudra-cmdbox::-webkit-scrollbar-thumb{background:var(--mudra-cmd-thumb);border:none;border-radius:0}",
       "#mudra-cmdbox::-webkit-scrollbar-corner{background:transparent}",
     ].join("");
     document.documentElement.appendChild(sbStyle);
@@ -602,14 +607,14 @@ const MudraBar = {
         if (descW) {
           const desc = document.createElement("span");
           desc.textContent = it.desc || "";
-          desc.style.color = "oklch(0.686 0 0)";
+          desc.style.color = "var(--mudra-cmd-dim)";
           row.appendChild(desc);
         }
         row.style.cssText = [
-          `font:${cfg.statusFont}`, `height:${rowH}px`, "line-height:" + rowH + "px",
+          "font:var(--mudra-font)", `height:${rowH}`, `line-height:${rowH}`,
           "padding:0 6px", "white-space:pre", "box-sizing:border-box",
           "background:" + (i === sel ? "oklch(0 0 0 / 0.18)" : "transparent"),
-          "color:" + cmdFg,
+          "color:var(--mudra-cmd-fg)",
         ].join(";");
         list.appendChild(row);
       });
