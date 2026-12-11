@@ -487,11 +487,23 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
   border-radius: 0; padding: 0 0 1px; font-family: var(--mono, ui-monospace, monospace);
   font-size: 12px; line-height: 1.4;
 }
-.inplace.num { width: 74px; }
+/* The box hugs its digits — `field-sizing: content` makes the input as wide as its
+   value, so a two-digit number gets a two-digit box instead of an empty 74px frame
+   lying across the row. The spinners go: a number typed here is committed on blur,
+   and the up/down arrows are a second, unlabelled edit path. */
+.inplace.num {
+  width: auto; min-width: 2ch; field-sizing: content;
+  appearance: textfield; -moz-appearance: textfield;
+}
+.inplace.num::-webkit-inner-spin-button,
+.inplace.num::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .inplace.text { right: 0; }
 .inplace.check { top: 2px; transform: none; left: 0; }
-.set-row:hover .inplace,
-.set-row.pin .inplace,
+/* Hover opens the in-place editor only where the editor REPLACES the value. A
+   slider row's number box belongs to a double-click, otherwise it lies on top of
+   the track it is supposed to sit beside. */
+.set-row.swap:hover .inplace,
+.set-row.swap.pin .inplace,
 .set-row.typing .inplace { display: block; }
 /* the value gives up only its VISIBILITY, so the box keeps its space and the rows
    below keep their place; and only rows whose editor replaces the value do it */
