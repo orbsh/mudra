@@ -147,6 +147,20 @@ enum Cmd {
         #[arg(long)]
         no_thumb: bool,
     },
+    /// file a brief: a markdown document whose links become rows under it
+    Brief {
+        /// the markdown file; omit it to read stdin
+        file: Option<String>,
+        /// the title (default: the document's first `# ` heading, else its name)
+        #[arg(long)]
+        title: Option<String>,
+        /// situation leaf (default: current context)
+        #[arg(long)]
+        ctx: Option<String>,
+        /// write the document here rather than `<data>/md`
+        #[arg(long)]
+        path: Option<String>,
+    },
     /// open the vault extension's own window (its action popup, which an --app
     /// window has no toolbar to open)
     #[command(alias = "bw")]
@@ -313,6 +327,7 @@ fn main() {
         Cmd::Move { ctx, workspace } => mv(&ctx, &workspace),
         Cmd::Ctx { ctx } => show_set_ctx(ctx),
         Cmd::Dev { on } => dev(on),
+        Cmd::Brief { file, title, ctx, path } => brief(file, title, ctx, path),
         Cmd::Add { url, ctx } => add(&url, ctx),
         Cmd::Close { query, ctx } => close(query, ctx),
         Cmd::Conf { ctx, ext } => conf(&ctx, ext),
@@ -434,6 +449,66 @@ fn collect(url: &str, ctx: Option<String>, title: Option<String>, no_thumb: bool
         repr(url),
         repr(r["ctx"].as_str().unwrap_or_default()),
         r["page_id"].as_u64().unwrap_or(0)
+    );
+    0
+}
+
+/// A brief is written by something that already has the text — an agent, a
+/// script — so the CLI takes a file (or stdin) rather than arguments: markdown
+/// with links is a document, and a shell-quoted document is nobody's idea of a
+/// command line.
+fn brief(file: Option<String>, title: Option<String>, ctx: Option<String>, path: Option<String>) -> i32 {
+    let markdown = match &file {
+        Some(f) => match std::fs::read_to_string(f) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("brief: {f}: {e}");
+                return 1;
+            }
+        },
+        None => match std::io::read_to_string(std::io::stdin()) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("brief: stdin: {e}");
+                return 1;
+            }
+        },
+    };
+    if markdown.trim().is_empty() {
+        eprintln!("brief: nothing to file (empty document)");
+        return 1;
+    }
+    // The title names the row AND the file under `<data>/md`, so it is taken in
+    // this order: what the caller said, the document's own `# ` heading, the
+    // file's stem. A brief with no name at all would be a row called "".
+    let title = title.unwrap_or_else(|| {
+        markdown
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("# "))
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .or_else(|| {
+                file.as_deref().map(|f| {
+                    std::path::Path::new(f)
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "brief".into())
+                })
+            })
+            .unwrap_or_else(|| "brief".into())
+    });
+    let mut body = json!({"title": title, "markdown": markdown});
+    if let Some(p) = path {
+        body["path"] = json!(p);
+    }
+    let r = ctl("/brief", with_ctx(body, ctx));
+    println!(
+        "filed {}: page {} in ctx {}, {} link(s), {}",
+        repr(&title),
+        r["page_id"].as_u64().unwrap_or(0),
+        repr(r["ctx"].as_str().unwrap_or_default()),
+        r["children"].as_u64().unwrap_or(0),
+        repr(r["display"].as_str().unwrap_or_default()),
     );
     0
 }
