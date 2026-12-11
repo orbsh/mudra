@@ -157,6 +157,13 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
   border: 1px solid var(--line); border-radius: 7px; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.22);
   padding: 4px;
 }
+/* The 4px gap above the menu is drawn, but it must not be a dead strip: the
+   pointer travels from the pill through it, and a strip that belongs to neither
+   side fires `mouseleave` and unmounts the menu before the hand arrives. The
+   bridge is part of the menu's own hit area (wiki §6). */
+.fmenu::before {
+  content: ""; position: absolute; left: 0; right: 0; top: -5px; height: 5px;
+}
 .fcol { display: flex; flex-direction: column; min-width: 88px; max-height: 320px; overflow-y: auto; padding: 0 4px; }
 .fcol + .fcol { border-left: 1px solid var(--line); }
 .fcol-h { font-size: 9px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); padding: 3px 6px 2px; }
@@ -506,11 +513,16 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 }
 .cpanel {
   display: none; position: absolute; left: 142px; top: 100%; z-index: 8;
-  flex-direction: column; gap: 4px; padding: 7px 9px; margin-top: 2px;
+  flex-direction: column; gap: 4px; padding: 7px 9px;
   width: max-content; min-width: 300px;
   background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
   box-shadow: 0 8px 22px var(--shadow);
 }
+/* No gap between the row and its panel. `margin-top` used to separate them
+   visually and it cost a 2px strip that belonged to the NEXT row: moving the
+   pointer down to the panel crossed out of the trigger first, and the panel closed
+   on the way in. The trigger and the expansion are one target (wiki §6); the
+   separation is drawn by the border and the shadow, which take no room. */
 .set-row:hover .cpanel, .set-row.pin .cpanel { display: flex; }
 .crow { display: flex; align-items: center; gap: 8px; }
 .clabel { width: 26px; font-size: 10px; color: var(--muted); text-align: right; }
