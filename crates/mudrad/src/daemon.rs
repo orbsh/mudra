@@ -528,6 +528,16 @@ async fn http_response(
     body: &[u8],
     ctype: &str,
 ) -> std::io::Result<()> {
+    http_response_extra(sock, status, body, ctype, "").await
+}
+
+async fn http_response_extra(
+    sock: &mut TcpStream,
+    status: u16,
+    body: &[u8],
+    ctype: &str,
+    extra: &str,
+) -> std::io::Result<()> {
     let reason = match status {
         200 => "OK",
         400 => "Bad Request",
@@ -536,7 +546,7 @@ async fn http_response(
         _ => "Error",
     };
     let head = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {ctype}\r\n{extra}Content-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
         body.len()
     );
     sock.write_all(head.as_bytes()).await?;
@@ -681,7 +691,10 @@ async fn handle_static_conn(
                 Some("svg") => "image/svg+xml",
                 _ => "application/octet-stream",
             };
-            http_response(sock, 200, &bytes, ctype).await
+            // The bundle's file names carry no hash, so a browser that caches
+            // `mudra-panel_bg.wasm` keeps running the panel it saw first, long after the
+            // daemon was rebuilt. `no-cache` costs one revalidation per file.
+            http_response_extra(sock, 200, &bytes, ctype, "Cache-Control: no-cache\r\n").await
         }
         Err(_) => http_response(sock, 404, b"not found", "text/plain").await,
     }
