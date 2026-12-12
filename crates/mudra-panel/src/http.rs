@@ -31,6 +31,8 @@ pub struct Ui {
     pub indent: f64,
     /// the side rail's labels in capitals (config.kdl `hint.upper`)
     pub upper: bool,
+    /// the rail on the right edge instead of the left (config.kdl `hint.right`)
+    pub right: bool,
     /// the console's own colours (config.kdl `console { }`)
     pub theme: Theme,
 }
@@ -98,6 +100,9 @@ pub fn apply_theme_push(patch: &serde_json::Map<String, serde_json::Value>) {
     if let Some(v) = patch.get("hintUpper") {
         apply_side_case(v.as_bool().unwrap_or(false));
     }
+    if let Some(v) = patch.get("hintRight") {
+        apply_rail_side(v.as_bool().unwrap_or(false));
+    }
     let Some(root) = web_sys::window()
         .and_then(|w| w.document())
         .and_then(|d| d.document_element())
@@ -118,10 +123,9 @@ pub fn apply_theme_push(patch: &serde_json::Map<String, serde_json::Value>) {
     }
 }
 
-/// The side rail in capitals (`hintUpper`). Written as one keyword on the root, so
-/// the stylesheet keeps owning the shape: `.side .b.v` reads `var(--side-tt, none)`
-/// and a page that never hears about this key draws exactly what it drew before.
-pub fn apply_side_case(on: bool) {
+/// Write (or clear) one custom property on the document root. `None` clears it, so the
+/// stylesheet's own default answers — the rule every theme property already follows.
+fn root_prop(name: &str, value: Option<&str>) {
     let Some(root) = web_sys::window()
         .and_then(|w| w.document())
         .and_then(|d| d.document_element())
@@ -129,16 +133,34 @@ pub fn apply_side_case(on: bool) {
         return;
     };
     let el: web_sys::HtmlElement = leptos::wasm_bindgen::JsCast::unchecked_into(root);
-    if on {
-        let _ = el.style().set_property("--side-tt", "uppercase");
-    } else {
-        let _ = el.style().remove_property("--side-tt");
+    match value {
+        Some(v) => {
+            let _ = el.style().set_property(name, v);
+        }
+        None => {
+            let _ = el.style().remove_property(name);
+        }
     }
+}
+
+/// The side rail in capitals (`hint.upper`). One keyword on the root; the stylesheet
+/// owns the shape — `.side .b.v` reads `var(--side-tt, none)`.
+pub fn apply_side_case(on: bool) {
+    root_prop("--side-tt", on.then_some("uppercase"));
+}
+
+/// The rail's edge (`hint.right`). Two things move with it, and neither is taste: the
+/// flex order puts the strip after the column, and the glyph rotation follows the side
+/// — a right rail reads downward (clockwise), a left one upward (counter-clockwise).
+pub fn apply_rail_side(right: bool) {
+    root_prop("--side-order", right.then_some("1"));
+    root_prop("--side-wm", right.then_some("vertical-rl"));
+    root_prop("--side-rot", right.then_some("none"));
 }
 
 impl Default for Ui {
     fn default() -> Self {
-        Ui { thumbnails: false, indent: 1.4, upper: false, theme: Theme::default() }
+        Ui { thumbnails: false, indent: 1.4, upper: true, right: false, theme: Theme::default() }
     }
 }
 
@@ -151,6 +173,8 @@ pub async fn ui() -> Ui {
         indent: f64,
         #[serde(default)]
         hintUpper: bool,
+        #[serde(default)]
+        hintRight: bool,
         #[serde(default)]
         consoleBg: String,
         #[serde(default)]
@@ -199,6 +223,7 @@ pub async fn ui() -> Ui {
             thumbnails: w.config.thumbnails,
             indent: w.config.indent,
             upper: w.config.hintUpper,
+            right: w.config.hintRight,
             theme: Theme {
                 bg: w.config.consoleBg,
                 fg: w.config.consoleFg,
