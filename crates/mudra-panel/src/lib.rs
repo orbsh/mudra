@@ -85,19 +85,20 @@ struct Node {
 type ForestIndex = (HashMap<u32, Arc<TagNode>>, Vec<(u32, String)>);
 
 
-/// Urgency's glyph: a flame, eight curve commands in a 256-unit box.
+/// Urgency's glyph: a flame, eight curve commands, drawn on 256 units.
 ///
-/// The path is the one the reader picked, used verbatim: a tall body, the tip
-/// leaning left, and a second lobe on the right separated by a notch. Earlier
-/// drafts here were built from the emoji and read as an onion and an apple, then
-/// from `bi-fire` (MIT) at 0.83 — round enough to be fruit — and then at 0.61,
-/// narrow enough to stop being fire. This one measures w/h 0.86, and what makes
-/// it read is the notch, not the proportion: at 13px the notch merges but the
-/// asymmetry survives, which is the part that has to.
+/// The path is the one the reader picked, verbatim. Only its box is ours: the
+/// drawing sits in 0..239 with uneven margins, and in a 256 box its ink stood
+/// 11.58px tall at 13px against the star's 10.33 — a head taller, which is what
+/// "looks bigger" means for a mark that has to share a row with another. Padding
+/// the box to 288 and centring it on the ink (`-6.5 -19`) puts the flame at
+/// 8.89 x 10.29: the star's height exactly, 11% lighter overall.
 ///
-/// Measured in this slot at 13px: ink 10.00 x 11.58, against the star's
-/// 10.83 x 10.33 — a hair taller, a hair narrower. The number stays centred.
-const FLAME_VIEWBOX: &str = "0 0 256 256";
+/// Earlier drafts here were built from the emoji (reading as an onion, then an
+/// apple), from `bi-fire` at 0.83 (round enough to be fruit) and at 0.61 (narrow
+/// enough to stop being fire). What this one has going for it is the notch
+/// between its two lobes, and the asymmetry that survives when the notch merges.
+const FLAME_VIEWBOX: &str = "-6.5 -19 288 288";
 const FLAME: &str = "M128 239C76 239 39 205 39 158c0-38 23-64 48-91 17-19 27-39 29-56 27 22 42 48 44 76 16-11 27-25 34-43 25 29 42 64 42 106 0 53-40 89-108 89Z";
 
 /// The three marks as inline SVG, not characters: a text glyph's ink size is the
