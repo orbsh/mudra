@@ -155,19 +155,17 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
    capsules and the `＋`. `overflow` must stay visible — an `overflow-x: auto` here
    hid the whole cascade behind the header. */
 .filts {
-  display: flex; align-items: center; gap: 3px; flex: 0 1 auto; min-width: 0;
-  /* One small margin, the same on all four sides and between the children. The frame
-     edge to the capsule is border(1) + padding(2) = 3, so the gap is 3 too: the `＋` is
-     equally far from the capsule and from the right edge. */
+  display: flex; align-items: center; gap: 2px; flex: 0 1 auto; min-width: 0;
+  /* The gap is the padding: 2px of air on every side and 2px between the children. Three
+     counted the hairline frame as well, which made the distance between the capsules
+     larger than the distance to the frame — and two round ends facing each other already
+     read as wider than a straight edge, so 2 is the number, not 3. */
   height: auto; box-sizing: border-box; padding: 2px;
   border: 1px solid var(--line); border-radius: 9px; overflow: visible;
 }
-/* Nothing to enclose yet: the ＋ alone is the control, so it is the whole pill — 20px, the
-   height the pill has when it holds a tag. Left as a 14px dot in a transparent box, the
-   strip was small and then grew when a tag arrived; the control should not change size
-   with its contents. */
-.filts.only, .tags.only { padding: 0; border: 0; }
-.filts.only .b.add, .tags.only .b.add { width: 20px; height: 20px; }
+/* Empty, the pill keeps its frame and the same 2px of padding: the control is 20px tall
+   whether or not it holds a tag, and the mark inside it is 14 either way. The one thing
+   that must not happen is the control shrinking to a dot and growing again. */
 /* inside the pill a capsule is not a second pill: the strip is the frame */
 /* The wrapper carries the filter's tooltip, and an inline span would add its line-height
    above and below the capsule — the pill grew to 24px with the capsule sitting low in it.
@@ -295,17 +293,15 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 /* tags stay on the link's line; more capsules than fit scroll sideways */
 /* ONE pill for the whole row, not a pill per tag: this strip is a single control
    (read, remove, add), so it reads as one box and the ＋ closes it on the right. */
-.tags { display: flex; align-items: center; gap: 3px; flex: 0 1 auto; min-width: 0;
+.tags { display: flex; align-items: center; gap: 2px; flex: 0 1 auto; min-width: 0;
         overflow-x: auto; scrollbar-width: none;
-        /* the same 3px frame as the filter strip: padding + border on four sides, gap between */
+        /* the same frame as the filter strip: 2px of padding, 2px between the children */
         height: auto; box-sizing: border-box; padding: 2px;
         border: 1px solid var(--line); border-radius: 9px; }
 
-/* Inside the pill the ＋ is a glyph, not a second capsule: no ring of its own. */
-.tags:not(.only) .b.add { border: none; background: none; }
-/* the row's rule, one grammar: inside a pill the ＋ is a glyph, not a second capsule.
-   With nothing to enclose the pill is transparent and the ＋ carries the ring itself. */
-.filts:not(.only) .b.add { border: none; background: none; }
+/* The `＋` wears the capsule's own edge. Bare, the 2px beside it read as if it were 4:
+   nothing marks where the mark begins. With the edge, an empty strip shows two frames
+   (the pill's and the mark's) — which is the honest picture of what is there. */
 /* the row's capsules and its ＋ are one notch smaller than the filter bar's: they sit on a line of
    title text, and at `--cap-h` they were taller than the chip they imitate, with padding to match */
 /* the segments inside that pill carry no frame of their own — a box inside a box
