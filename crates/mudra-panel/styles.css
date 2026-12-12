@@ -38,7 +38,10 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
    the rotated text still has room to breathe, and 16px of rail width goes back
    to the list it is a rail for (measured: 45px -> 29px). */
 .side .b { padding: 3px 2px; border: none; border-radius: 0; background: var(--chip); text-align: center; }
-.side .b.v { writing-mode: vertical-lr; transform: rotate(180deg); }
+/* The rail's case is configuration, not a decision: `hint.upper` writes one keyword
+   onto the root and the labels follow (a vertical run of capitals needs the 12px
+   band of the rail, which is why they are small and loose). */
+.side .b.v { writing-mode: vertical-lr; transform: rotate(180deg); text-transform: var(--side-tt, none); }
 .col { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
 
 /* ---- the header bar: one shape for every surface ----

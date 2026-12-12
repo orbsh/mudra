@@ -29,6 +29,8 @@ pub struct Ui {
     pub thumbnails: bool,
     /// one nesting level of the page tree, in em
     pub indent: f64,
+    /// the side rail's labels in capitals (config.kdl `hint.upper`)
+    pub upper: bool,
     /// the console's own colours (config.kdl `console { }`)
     pub theme: Theme,
 }
@@ -91,6 +93,11 @@ const THEME_VARS: &[(&str, &str)] = &[
 /// back to the file — the property is removed, so the stylesheet's own palette
 /// answers again instead of a stale inline value.
 pub fn apply_theme_push(patch: &serde_json::Map<String, serde_json::Value>) {
+    // One key in this push is not a colour. The rail's case sets a keyword on the
+    // root, and `false`/`null` both mean the file's answer — the stylesheet's `none`.
+    if let Some(v) = patch.get("hintUpper") {
+        apply_side_case(v.as_bool().unwrap_or(false));
+    }
     let Some(root) = web_sys::window()
         .and_then(|w| w.document())
         .and_then(|d| d.document_element())
@@ -111,9 +118,27 @@ pub fn apply_theme_push(patch: &serde_json::Map<String, serde_json::Value>) {
     }
 }
 
+/// The side rail in capitals (`hintUpper`). Written as one keyword on the root, so
+/// the stylesheet keeps owning the shape: `.side .b.v` reads `var(--side-tt, none)`
+/// and a page that never hears about this key draws exactly what it drew before.
+pub fn apply_side_case(on: bool) {
+    let Some(root) = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.document_element())
+    else {
+        return;
+    };
+    let el: web_sys::HtmlElement = leptos::wasm_bindgen::JsCast::unchecked_into(root);
+    if on {
+        let _ = el.style().set_property("--side-tt", "uppercase");
+    } else {
+        let _ = el.style().remove_property("--side-tt");
+    }
+}
+
 impl Default for Ui {
     fn default() -> Self {
-        Ui { thumbnails: false, indent: 1.4, theme: Theme::default() }
+        Ui { thumbnails: false, indent: 1.4, upper: false, theme: Theme::default() }
     }
 }
 
@@ -124,6 +149,8 @@ pub async fn ui() -> Ui {
         thumbnails: bool,
         #[serde(default = "default_indent")]
         indent: f64,
+        #[serde(default)]
+        hintUpper: bool,
         #[serde(default)]
         consoleBg: String,
         #[serde(default)]
@@ -171,6 +198,7 @@ pub async fn ui() -> Ui {
         .map(|w| Ui {
             thumbnails: w.config.thumbnails,
             indent: w.config.indent,
+            upper: w.config.hintUpper,
             theme: Theme {
                 bg: w.config.consoleBg,
                 fg: w.config.consoleFg,

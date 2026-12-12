@@ -51,6 +51,9 @@ const GROUP_TABLES: &[(&str, &[(&str, &str)])] = &[
             ("chars", "hintChars"),
             ("fontSize", "hintFontSize"),
             ("opacity", "hintOpacity"),
+            // the rail's case rides with the hints because that is where a reader
+            // tunes labels; it is a switch, so `control_of` draws a toggle
+            ("upper", "hintUpper"),
         ],
     ),
     (
@@ -148,7 +151,7 @@ const FLOAT_KEYS: &[&str] = &[
 ];
 
 /// Flat keys that are switches.
-const BOOL_KEYS: &[&str] = &["thumbnails"];
+const BOOL_KEYS: &[&str] = &["thumbnails", "hintUpper"];
 
 /// Flat keys whose value is a CSS colour literal (`auto` allowed: it means "pick
 /// black or white from the background's luminance").
@@ -212,6 +215,7 @@ const HELP: &[(&str, &str)] = &[
     ("thumbWidth", "the capture is scaled to this; the page never is"),
     ("indent", "page-tree indent per nesting level, in em"),
     ("thumbnails", "one webp per page, captured on open"),
+    ("hintUpper", "the console's side rail in capitals"),
 ];
 
 /// What control the console should draw for a key. The key decides the control,

@@ -108,6 +108,7 @@ default {
         chars "asdfghjkl;qwertyuiopzxcv" // character pool; assignment follows this order
         fontSize 14                      // hint label font size px — read at a glance over page text
         opacity 0.42                     // hint label alpha: the page shows through the frost (0.3 glassier, 0.55 more body)
+        upper false                      // the console's side rail in capitals (page / tag / hook …)
     }
 
     console {

@@ -739,6 +739,8 @@ pub fn App() -> impl IntoView {
         // as CSS variables — the stylesheet already reads them, so this is the whole
         // theme application.
         ui.theme.apply();
+        // config.kdl `hint.upper`: one keyword on the root, the stylesheet reads it
+        http::apply_side_case(ui.upper);
     });
 
     // ---- derived page tree ----
