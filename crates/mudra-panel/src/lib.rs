@@ -85,23 +85,18 @@ struct Node {
 type ForestIndex = (HashMap<u32, Arc<TagNode>>, Vec<(u32, String)>);
 
 
-/// Urgency's glyph: a flame, drawn here rather than taken from a set. The flag it
-/// replaced said "act on this" the way a marker on a map does — a pole with a
-/// cloth, most of its ink off to one side — while fire IS the word this axis uses
-/// (`🔥` in the docs), and a flame's body is wide enough to carry the score.
+/// Urgency's glyph: a flame taken from an icon set, not drawn here. The flag it
+/// replaced said "act on this" the way a marker says it on a map — a pole with a
+/// cloth, most of its ink off to one side — while fire is the word this axis uses
+/// (`🔥` in the docs) and a flame's body is wide enough to carry the score.
 ///
-/// Traced off the emoji and then simplified until it survived 13px (see
-/// `ui-glyph-iteration`): the tallest tongue sits LEFT of centre and its tip
-/// curves further left; a valley deep enough to reach mid-height separates it
-/// from a rounded right lobe; a shorter left bump closes the row. Two reference
-/// points, in viewBox units: the tongues take the top half (apex y≈1.4, valley
-/// y≈11) and the base is a wide round belly (y≈23). Drop the valley and it reads
-/// as an onion; round the belly into a circle and it reads as a teardrop.
-const FLAME: &str = "M10.7 1.4C10.2 1.0 9.6 1.2 9.3 1.8C9.5 3.6 10.0 5.4 10.1 6.9\
-C10.2 7.6 10.0 8.2 9.7 8.6C9.1 7.6 8.3 6.4 7.5 5.4C6.5 6.6 5.5 8.4 4.9 10.4\
-C4.1 13.0 4.1 16.0 5.1 18.4C6.7 21.6 9.3 23.0 12.3 23.0C15.3 23.0 17.9 21.6 19.5 18.4\
-C20.5 16.2 20.6 13.0 19.8 10.6C19.0 8.9 17.7 7.7 16.4 7.3C15.6 7.1 14.9 7.6 14.4 8.6\
-C14.0 9.5 13.8 10.4 13.8 11.0C13.4 8.0 12.7 4.4 11.9 2.4C11.6 1.9 11.2 1.6 10.7 1.4Z";
+/// Source: Bootstrap Icons' `bi-fire` outer contour (MIT), verbatim and only
+/// scaled: 16-unit box, twelve curves, no polyline. Its inner highlight is
+/// dropped on purpose — that subpath is a hole, and the score sits at the centre
+/// of this glyph, so a hole there is a digit drawn in `--bg` on `--bg`.
+const FLAME_VIEWBOX: &str = "0 0 16 16";
+const FLAME: &str = "M8 16c3.314 0 6-2 6-5.5 0-1.5-.5-4-2.5-6 .25 1.5-1.25 2-1.25 2\
+C11 4 9 .5 6 0c.357 2 .5 4-2 6-1.25 1-2 2.729-2 4.5C2 14 4.686 16 8 16";
 
 /// The three marks as inline SVG, not characters: a text glyph's ink size is the
 /// font's business (the heart drew small, the emoji drew wide), and an emoji's
@@ -122,7 +117,7 @@ fn rank_svg(kind: &'static str) -> impl IntoView {
         }
         .into_any(),
         _ => view! {
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d=FLAME fill="currentColor"/></svg>
+            <svg viewBox=FLAME_VIEWBOX aria-hidden="true"><path d=FLAME fill="currentColor"/></svg>
         }
         .into_any(),
     }
@@ -2255,7 +2250,7 @@ fn sort_svg(kind: &'static str) -> AnyView {
         }
         .into_any(),
         "urgency" => view! {
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d=FLAME fill="currentColor"/></svg>
+            <svg viewBox=FLAME_VIEWBOX aria-hidden="true"><path d=FLAME fill="currentColor"/></svg>
         }
         .into_any(),
         _ => view! {
