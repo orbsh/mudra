@@ -775,10 +775,10 @@ pub fn App() -> impl IntoView {
     link.on_config(move |patch| {
         http::apply_theme_push(&patch);
         if let Some(v) = patch.get("consoleTagPath") {
-            chip_leaf.set(!http::wants_full_path(v.as_str()));
+            chip_leaf.set(!http::wants_full_path(Some(v)));
         }
         if let Some(v) = patch.get("consoleRowTagPath") {
-            row_leaf.set(!http::wants_full_path(v.as_str()));
+            row_leaf.set(!http::wants_full_path(Some(v)));
         }
     });
     let (resync_f, resync_p) = (do_forest, do_pages);

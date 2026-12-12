@@ -125,8 +125,10 @@ default {
         chip "oklch(0.894 0.057 89.2)" // resting pills and buttons
         line "oklch(0.825 0.051 85.1)" // hairlines and borders
         muted "oklch(0.619 0.029 67.3)" // second-rank text, counts
-        tagPath "leaf" // the filter chips' name: "leaf" (last segment) or "full"
-        rowTagPath "leaf" // the same for a page row's capsules, set on its own
+    }
+
+    actions {
+        tagPath false // the filter strip's chips show the whole path, not just the name
     }
 
     command {
@@ -151,7 +153,8 @@ default {
         markColor "oklch(0.725 0.143 77.7)" // the page-break marker's hue (amber: a pale tint disappears on warm pages); alpha is fixed
     }
 
-    ui {
+    title {
+        rowTagPath false // a page's tag capsules show the whole path, not just the name
         thumbnails true    // hover preview in the console: the daemon keeps one webp per page
         thumbWidth 420     // preview width px — the capture is scaled, the page never is
         thumbQuality 72    // webp quality (0-100)

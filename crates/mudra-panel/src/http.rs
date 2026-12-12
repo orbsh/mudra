@@ -35,10 +35,10 @@ pub struct Ui {
     pub right: bool,
     /// the console's own colours (config.kdl `console { }`)
     pub theme: Theme,
-    /// a tag names itself by its whole path (config.kdl `console.tagPath "full"`);
+    /// a tag names itself by its whole path (config.kdl `actions.tagPath`);
     /// the short answer is its last segment
     pub tag_path_full: bool,
-    /// the same for a page row's capsules (`console.rowTagPath`)
+    /// the same for a page row's capsules (`title.rowTagPath`)
     pub row_tag_path_full: bool,
 }
 
@@ -128,10 +128,18 @@ pub fn apply_theme_push(patch: &serde_json::Map<String, serde_json::Value>) {
     }
 }
 
-/// Does this setting ask a capsule to name itself by its whole path? Only `full`
-/// does; anything else (including nothing) means the leaf, the short name.
-pub fn wants_full_path(value: Option<&str>) -> bool {
-    matches!(value, Some(v) if v.eq_ignore_ascii_case("full"))
+/// Does this setting ask a capsule to name itself by its whole path?
+///
+/// The key is a switch (`title.rowTagPath`, `actions.tagPath`). The old spelling was
+/// the text `"full"`, and a config.kdl or a store row written before the switch can
+/// still hold it, so a string that says `full` is read the same way. Anything else —
+/// `false`, a missing key, `"leaf"` — means the short name.
+pub fn wants_full_path(value: Option<&serde_json::Value>) -> bool {
+    match value {
+        Some(serde_json::Value::Bool(on)) => *on,
+        Some(serde_json::Value::String(s)) => s.eq_ignore_ascii_case("full"),
+        _ => false,
+    }
 }
 
 /// Write (or clear) one custom property on the document root. `None` clears it, so the
@@ -208,9 +216,9 @@ pub async fn ui() -> Ui {
         #[serde(default)]
         consoleMuted: String,
         #[serde(default)]
-        consoleTagPath: String,
+        consoleTagPath: serde_json::Value,
         #[serde(default)]
-        consoleRowTagPath: String,
+        consoleRowTagPath: serde_json::Value,
     }
     fn default_indent() -> f64 {
         Ui::default().indent
@@ -248,8 +256,8 @@ pub async fn ui() -> Ui {
             indent: w.config.indent,
             upper: w.config.railUpper,
             right: w.config.railRight,
-            tag_path_full: w.config.consoleTagPath.eq_ignore_ascii_case("full"),
-            row_tag_path_full: w.config.consoleRowTagPath.eq_ignore_ascii_case("full"),
+            tag_path_full: wants_full_path(Some(&w.config.consoleTagPath)),
+            row_tag_path_full: wants_full_path(Some(&w.config.consoleRowTagPath)),
             theme: Theme {
                 bg: w.config.consoleBg,
                 fg: w.config.consoleFg,

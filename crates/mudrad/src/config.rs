@@ -76,14 +76,6 @@ const GROUP_TABLES: &[(&str, &[(&str, &str)])] = &[
             ("chip", "consoleChip"),
             ("line", "consoleLine"),
             ("muted", "consoleMuted"),
-            // How a tag names itself in the console's strips: the whole path
-            // (`situation::work`) or just its last segment (`work`). "full" or
-            // "leaf"; anything else reads as leaf, the short one.
-            // the same choice for the capsules on a page's title line, one key
-            // apart: a filter strip and a title line are read differently, so they
-            // are set differently.
-            ("tagPath", "consoleTagPath"),
-            ("rowTagPath", "consoleRowTagPath"),
         ],
     ),
     (
@@ -111,7 +103,9 @@ const GROUP_TABLES: &[(&str, &[(&str, &str)])] = &[
     ),
     ("sequence", &[("timeout", "seqTimeout")]),
     (
-        "ui",
+        // Everything about how a page presents itself: its thumbnail, its indent,
+        // and how a tag names itself on its title line.
+        "title",
         &[
             ("thumbnails", "thumbnails"),
             ("indent", "indent"),
@@ -119,7 +113,17 @@ const GROUP_TABLES: &[(&str, &[(&str, &str)])] = &[
             // webp quality. Daemon-side numbers, not bar settings.
             ("thumbWidth", "thumbWidth"),
             ("thumbQuality", "thumbQuality"),
+            // the capsules on a page's title line: the whole path
+            // (`situation::work`) or just the last segment (`work`)
+            ("rowTagPath", "consoleRowTagPath"),
         ],
+    ),
+    (
+        // The console's action bar: the strip of filters over the list. One switch,
+        // and it is the strip's own — a filter strip and a title line are read at
+        // different sizes, so they are set one at a time.
+        "actions",
+        &[("tagPath", "consoleTagPath")],
     ),
     // Launch-only, never extension config: which proxy every window is started
     // with. It is a file setting because a store row is the wrong home for it —
@@ -167,7 +171,15 @@ const FLOAT_KEYS: &[&str] = &[
 ];
 
 /// Flat keys that are switches.
-const BOOL_KEYS: &[&str] = &["thumbnails", "hintTextUpper", "railUpper", "railRight"];
+const BOOL_KEYS: &[&str] = &[
+    "thumbnails",
+    "hintTextUpper",
+    "railUpper",
+    "railRight",
+    // "does a tag show its whole path" — one switch per surface
+    "consoleTagPath",
+    "consoleRowTagPath",
+];
 
 /// Flat keys whose value is a CSS colour literal (`auto` allowed: it means "pick
 /// black or white from the background's luminance").
@@ -231,6 +243,14 @@ const HELP: &[(&str, &str)] = &[
     ("thumbWidth", "the capture is scaled to this; the page never is"),
     ("indent", "page-tree indent per nesting level, in em"),
     ("thumbnails", "one webp per page, captured on open"),
+    (
+        "consoleTagPath",
+        "a tag in the filter strip shows its whole path, not just its own name",
+    ),
+    (
+        "consoleRowTagPath",
+        "a tag on a page's title line shows its whole path, not just its own name",
+    ),
     ("hintTextUpper", "hint labels in capitals"),
     ("railUpper", "the console's rail in capitals"),
     ("railRight", "the rail on the right edge, reading downward"),
@@ -805,7 +825,7 @@ mod tests {
     fn a_default_block_can_carry_several_groups_and_leave_the_rest_alone() {
         let cfg = parse(
             "browser {\n    search \"https://s.test/?q={q}\"\n}\n\
-             default {\n    hint {\n        opacity 0.5\n    }\n    ui {\n        indent 2\n    }\n}\n",
+             default {\n    hint {\n        opacity 0.5\n    }\n    title {\n        indent 2\n    }\n}\n",
         )
         .unwrap();
         assert_eq!(cfg["hintOpacity"], json!(0.5));
@@ -1023,7 +1043,7 @@ scroll { stepLines 4 }
         // bare bool is v1-only, bare-identifier values are v2-only, and
         // v1-fallback retries the WHOLE document.
         let dir = tempfile::tempdir().unwrap();
-        let default = write(dir.path(), "default.kdl", "ui {\n    thumbnails true\n}\n");
+        let default = write(dir.path(), "default.kdl", "title {\n    thumbnails true\n}\n");
         let user = write(dir.path(), "user.kdl", "");
         let cfg = load(&default, &user, &no_local()).unwrap();
         assert_eq!(cfg["thumbnails"], json!(true));
