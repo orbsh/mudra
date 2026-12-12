@@ -85,24 +85,20 @@ struct Node {
 type ForestIndex = (HashMap<u32, Arc<TagNode>>, Vec<(u32, String)>);
 
 
-/// Urgency's glyph: a flame, seven curves, normal proportions.
+/// Urgency's glyph: a flame, eight curve commands in a 256-unit box.
 ///
-/// What it replaced, in order: hand-built silhouettes that came back as an onion
-/// and an apple; `bi-fire` (MIT), which read correctly but filled its 16-unit box,
-/// so at 13px its ink was 13 tall against the star's 10.3; and a narrow 0.61
-/// redraw that stopped looking like fruit by stopping looking like fire. Width
-/// over height is what separates the two readings — the emoji is ~0.80, `bi-fire`
-/// ~0.75, a round red blob is ~0.85 — but proportion alone does not make a flame:
-/// what carries it at 13px is the notch.
+/// The path is the one the reader picked, used verbatim: a tall body, the tip
+/// leaning left, and a second lobe on the right separated by a notch. Earlier
+/// drafts here were built from the emoji and read as an onion and an apple, then
+/// from `bi-fire` (MIT) at 0.83 — round enough to be fruit — and then at 0.61,
+/// narrow enough to stop being fire. This one measures w/h 0.86, and what makes
+/// it read is the notch, not the proportion: at 13px the notch merges but the
+/// asymmetry survives, which is the part that has to.
 ///
-/// So this keeps `bi-fire`'s gesture (tongue leaning left, shorter rounded right
-/// lobe, widest point low) at 0.77, with the notch cut down to y=13 of 24 — deeper
-/// than the source's small wisp, which vanished when scaled — and one cubic per
-/// curvature change. The number stays centred over it, like the star's and the
-/// heart's: the flame's belly is wide enough at that height to hold it.
-const FLAME: &str = "M12 22C15 22 19.6 20 19.6 15.1C19.6 12.9 19.2 9.4 16.6 7.2\
-C17.2 8.8 15.4 10.2 13.8 13C12.6 10.2 11.4 5.4 9.4 1.8C8.9 4.6 8 7 6.3 9.4\
-C4.5 12.2 4 13.7 4 15.1C4 19.4 8.8 22 12 22Z";
+/// Measured in this slot at 13px: ink 10.00 x 11.58, against the star's
+/// 10.83 x 10.33 — a hair taller, a hair narrower. The number stays centred.
+const FLAME_VIEWBOX: &str = "0 0 256 256";
+const FLAME: &str = "M128 239C76 239 39 205 39 158c0-38 23-64 48-91 17-19 27-39 29-56 27 22 42 48 44 76 16-11 27-25 34-43 25 29 42 64 42 106 0 53-40 89-108 89Z";
 
 /// The three marks as inline SVG, not characters: a text glyph's ink size is the
 /// font's business (the heart drew small, the emoji drew wide), and an emoji's
@@ -123,7 +119,7 @@ fn rank_svg(kind: &'static str) -> impl IntoView {
         }
         .into_any(),
         _ => view! {
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d=FLAME fill="currentColor"/></svg>
+            <svg viewBox=FLAME_VIEWBOX aria-hidden="true"><path d=FLAME fill="currentColor"/></svg>
         }
         .into_any(),
     }
@@ -2256,7 +2252,7 @@ fn sort_svg(kind: &'static str) -> AnyView {
         }
         .into_any(),
         "urgency" => view! {
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d=FLAME fill="currentColor"/></svg>
+            <svg viewBox=FLAME_VIEWBOX aria-hidden="true"><path d=FLAME fill="currentColor"/></svg>
         }
         .into_any(),
         _ => view! {
