@@ -395,9 +395,13 @@ struct PickCtx {
     /// What the rows highlight. A signal, not a snapshot: picking a tag has to move the
     /// mark on the row that was picked, and the popup is not rebuilt by the pick.
     chosen: ReadSignal<Arc<Vec<u32>>>,
-    /// The level being listed — a tag path, or "" for the forest's shallowest level.
-    /// `..` and a row's `›` move it; that is the whole of "multi-level".
+    /// The level the leftmost column lists — a tag path, or "" for the forest's roots.
+    /// `..` (a click) replaces it with its parent.
     level: RwSignal<String>,
+    /// The levels opened to the right by hovering: one column each, in order. Hovering a
+    /// tag with children appends its path; hovering a leaf drops everything deeper, so the
+    /// columns always read as one path into the forest.
+    trail: RwSignal<Vec<String>>,
 }
 
 /// One popup: a list of picks, a column picker, or the tag picker, drawn either at the
@@ -449,6 +453,9 @@ struct RowCtx {
     brief_done: Arc<dyn Fn(u64) + Send + Sync>,
     open_seg: Arc<dyn Fn(PageInfo, TagNode, usize, MenuAnchor) + Send + Sync>,
     add_tag: Arc<dyn Fn(u64, Vec<u32>, f64, f64) + Send + Sync>,
+    /// Both sides of the tag picker's hover: the row's `＋` keeps it open while the
+    /// pointer is on it and only arms the close, so the hand can cross into the list.
+    tag_hover: Arc<dyn Fn(bool) + Send + Sync>,
     hover: Arc<dyn Fn(u64, f64, f64) + Send + Sync>,
     /// The pointer left a title: cancel the shot it armed. Without this the
     /// 250 ms timer fires after the pointer has gone and the preview appears
@@ -505,6 +512,15 @@ pub fn App() -> impl IntoView {
     let (filters, set_filters) = signal(Arc::new(ui.filters()));
     let (collapsed, set_collapsed) = signal(Arc::new(ui.collapsed()));
     let (menu, set_menu) = signal(None::<Menu>);
+    // The picker's hover, both sides: `true` = the pointer is on it, `false` = it left.
+    // One verb, because the header's `＋`, a row's `＋` and the list itself must agree.
+    let tag_hover: Arc<dyn Fn(bool) + Send + Sync> = Arc::new(move |keep: bool| {
+        if keep {
+            hover_keep();
+        } else {
+            hover_close_soon(move || set_menu.set(None));
+        }
+    });
     // The tag picker when it serves the FILTER: one toggle per tag (several tags all have
     // to match), and the popup anchored at the pointer. The same popup serves a page row's
     // own tags; only the callback differs.
@@ -535,6 +551,7 @@ pub fn App() -> impl IntoView {
                 pick: Some(Arc::new(PickCtx {
                     chosen: filters,
                     level: RwSignal::new(String::new()),
+                    trail: RwSignal::new(Vec::new()),
                 })),
                 cb: toggle.with_value(Arc::clone),
             }));
@@ -1028,6 +1045,7 @@ pub fn App() -> impl IntoView {
                 pick: Some(Arc::new(PickCtx {
                     chosen,
                     level: RwSignal::new(String::new()),
+                    trail: RwSignal::new(Vec::new()),
                 })),
                 cb,
             }));
@@ -1108,6 +1126,7 @@ pub fn App() -> impl IntoView {
         brief_done: Arc::clone(&brief_done),
         open_seg: Arc::clone(&open_seg),
         add_tag: Arc::clone(&add_tag),
+        tag_hover: Arc::clone(&tag_hover),
         hover,
         hover_end,
     };
@@ -1288,6 +1307,25 @@ pub fn App() -> impl IntoView {
                             />
                             <button class="b add"
                                 title="filter by tags — every tag you pick has to match"
+                                on:mouseenter={
+                                    let open = open_filter_picker;
+                                    move |e: leptos::ev::MouseEvent| {
+                                        hover_keep();
+                                        let (x, y) = e
+                                            .target()
+                                            .and_then(|t| t.dyn_ref::<web_sys::HtmlElement>().cloned())
+                                            .map(|el| {
+                                                let r = el.get_bounding_client_rect();
+                                                (r.left(), r.bottom() + 2.0)
+                                            })
+                                            .unwrap_or((e.client_x() as f64, e.client_y() as f64));
+                                        open.with_value(|f| f(x, y));
+                                    }
+                                }
+                                on:mouseleave={
+                                    let hover = tag_hover.clone();
+                                    move |_| (hover)(false)
+                                }
                                 on:click=move |e: leptos::ev::MouseEvent| {
                                     e.stop_propagation();
                                     let (x, y) = e
@@ -1510,12 +1548,14 @@ pub fn App() -> impl IntoView {
             fallback=|| ()
         >
             <div
-                class=move || {
-                    if menu.get().is_some_and(|m| m.anchor.is_some()) {
-                        "menu anchored"
-                    } else {
-                        "menu"
-                    }
+                class=move || match menu.get() {
+                    // The tag picker is a plain menu: no frame, a shadow and nothing
+                    // else, the way a menu that grows columns has to look — a border
+                    // around a box that changes size reads as an outline looking for
+                    // something to contain.
+                    Some(m) if m.pick.is_some() => "menu plain",
+                    Some(m) if m.anchor.is_some() => "menu anchored",
+                    _ => "menu",
                 }
                 style=move || {
                     menu.get()
@@ -1537,6 +1577,18 @@ pub fn App() -> impl IntoView {
                         .unwrap_or_default()
                 }
                 on:click=|e: leptos::ev::MouseEvent| e.stop_propagation()
+                on:mouseenter=move |_| {
+                    if menu.get_untracked().is_some_and(|m| m.pick.is_some()) {
+                        hover_keep();
+                    }
+                }
+                on:mouseleave=move |_| {
+                    // Only the tag picker closes by leaving: the other popups are opened
+                    // by a click and closed by one (or by Escape).
+                    if menu.get_untracked().is_some_and(|m| m.pick.is_some()) {
+                        hover_close_soon(move || set_menu.set(None));
+                    }
+                }
             >
                 {move || {
                     menu.get().and_then(|m| m.anchor).map(|a| {
@@ -1571,46 +1623,164 @@ pub fn App() -> impl IntoView {
                         // cycles. Whether a pick closes is the caller's choice (`cb`);
                         // this shape never does.
                         if let Some(p) = m.pick.clone() {
-                            let levels = tag_levels(&roots.get());
-                            let chosen = p.chosen.get();
-                            let level = p.level.get();
-                            // the signal is Copy; the Arc around the ctx is not, and the
-                            // rows' handlers outlive this branch
-                            let lvl = p.level;
-                            let mut out: Vec<AnyView> = Vec::new();
-                            // `..` is the way out of a level: one step up, never a pick.
-                            if !level.is_empty() {
-                                let up = parent_of(&level).to_string();
-                                out.push(
-                                    view! {
-                                        <button class="fitem up" title=up.clone()
-                                            on:click=move |_| lvl.set(up.clone())
-                                        >".."</button>
-                                    }
-                                    .into_any(),
-                                );
-                            }
-                            for (id, label, kids, path) in level_rows(&levels, &level) {
-                                let on = chosen.contains(&id);
+                            // Three reactive scopes, deliberately independent: the base
+                            // column, the list of hovered levels, and each hovered column.
+                            // Hovering a row must not re-render the rows above it — the
+                            // element under the pointer would be replaced between
+                            // `mousedown` and `mouseup`, and the click would land on
+                            // nothing (a column you can hover but not click).
+                            let base_col = {
+                                let p = Arc::clone(&p);
                                 let cb = Arc::clone(&m.cb);
-                                let go = path.clone();
-                                out.push(
-                                    view! {
-                                        <div class="frow">
-                                            <button class="fitem" class:on=on title=path
-                                                on:click=move |_| (cb)(id)
-                                            >{label}</button>
-                                            {kids.then(|| view! {
-                                                <button class="fgo" title="open this level"
-                                                    on:click=move |_| lvl.set(go.clone())
-                                                >"›"</button>
-                                            })}
-                                        </div>
+                                move || {
+                                    let forest = roots.get();
+                                    let levels = tag_levels(&forest);
+                                    let chosen = p.chosen.get();
+                                    let level = p.level.get();
+                                    let lvl = p.level;
+                                    let tr = p.trail;
+                                    let mut col: Vec<AnyView> = Vec::new();
+                                    // `..` belongs to this column only: it replaces the
+                                    // level with its parent, which the right-hand columns
+                                    // do not have (each of them IS a child level).
+                                    if !level.is_empty() {
+                                        let up = parent_of(&level).to_string();
+                                        col.push(
+                                            view! {
+                                                <button class="fitem up" title=up.clone()
+                                                    on:click=move |_| {
+                                                        lvl.set(up.clone());
+                                                        tr.set(Vec::new());
+                                                    }
+                                                >".."</button>
+                                            }
+                                            .into_any(),
+                                        );
                                     }
-                                    .into_any(),
-                                );
+                                    if level.is_empty() {
+                                        // The forest's top is its roots: a path prefix, not a
+                                        // tag, so its row opens a column instead of picking.
+                                        for (label, kids) in root_rows(&forest) {
+                                            let (go, hov1, hov2, hov3) = (
+                                                label.clone(),
+                                                label.clone(),
+                                                label.clone(),
+                                                label.clone(),
+                                            );
+                                            col.push(
+                                                view! {
+                                                    <div class="frow"
+                                                        on:mouseenter=move |_| {
+                                                            tr.set(if kids { vec![hov1.clone()] } else { Vec::new() });
+                                                        }
+                                                    >
+                                                        <button class="fitem" title=hov2
+                                                            class:cur=move || {
+                                                                tr.get().first().is_some_and(|f| f == &hov3)
+                                                            }
+                                                            on:click=move |_| {
+                                                                lvl.set(go.clone());
+                                                                tr.set(Vec::new());
+                                                            }
+                                                        >{label.clone()}</button>
+                                                        {kids.then(|| view! { <span class="fgo">"›"</span> })}
+                                                    </div>
+                                                }
+                                                .into_any(),
+                                            );
+                                        }
+                                    } else {
+                                        for (id, label, kids, path) in level_rows(&levels, &level) {
+                                            let on = chosen.contains(&id);
+                                            let cb = Arc::clone(&cb);
+                                            let (hov1, hov2, hov3) =
+                                                (path.clone(), path.clone(), path.clone());
+                                            col.push(
+                                                view! {
+                                                    <div class="frow"
+                                                        on:mouseenter=move |_| {
+                                                            tr.set(if kids { vec![hov1.clone()] } else { Vec::new() });
+                                                        }
+                                                    >
+                                                        <button class="fitem" class:on=on title=hov2
+                                                            class:cur=move || {
+                                                                tr.get().first().is_some_and(|f| f == &hov3)
+                                                            }
+                                                            on:click=move |_| (cb)(id)
+                                                        >{label}</button>
+                                                        {kids.then(|| view! { <span class="fgo">"›"</span> })}
+                                                    </div>
+                                                }
+                                                .into_any(),
+                                            );
+                                        }
+                                    }
+                                    view! { <div class="lcol">{col}</div> }.into_any()
+                                }
+                            };
+
+                            let trail_list = {
+                                let p = Arc::clone(&p);
+                                move || {
+                                    p.trail
+                                        .get()
+                                        .into_iter()
+                                        .enumerate()
+                                        .collect::<Vec<(usize, String)>>()
+                                }
+                            };
+                            let trail_col = {
+                                let p = Arc::clone(&p);
+                                let cb = Arc::clone(&m.cb);
+                                move |(i, path): (usize, String)| {
+                                    let forest = roots.get();
+                                    let levels = tag_levels(&forest);
+                                    let chosen = p.chosen.get();
+                                    let tr = p.trail;
+                                    let prefix: Vec<String> =
+                                        p.trail.get().into_iter().take(i + 1).collect();
+                                    let mut col: Vec<AnyView> = Vec::new();
+                                    for (id, label, kids, sub) in level_rows(&levels, &path) {
+                                        let on = chosen.contains(&id);
+                                        let cb = Arc::clone(&cb);
+                                        let (sub2, sub3, sub4) =
+                                            (sub.clone(), sub.clone(), sub.clone());
+                                        let sub_col = i + 1;
+                                        let leaf_cut = prefix.clone();
+                                        let mut deeper = prefix.clone();
+                                        deeper.push(sub.clone());
+                                        col.push(
+                                            view! {
+                                                <div class="frow"
+                                                    on:mouseenter=move |_| {
+                                                        tr.set(if kids { deeper.clone() } else { leaf_cut.clone() });
+                                                    }
+                                                >
+                                                    <button class="fitem" class:on=on title=sub2
+                                                        class:cur=move || {
+                                                            tr.get().get(sub_col).is_some_and(|f| f == &sub4)
+                                                        }
+                                                        on:click=move |_| (cb)(id)
+                                                    >{label}</button>
+                                                    {kids.then(|| view! { <span class="fgo">"›"</span> })}
+                                                </div>
+                                            }
+                                            .into_any(),
+                                        );
+                                        let _ = sub3;
+                                    }
+                                    view! { <div class="lcol">{col}</div> }.into_any()
+                                }
+                            };
+
+                            return view! {
+                                <div class="lcols">
+                                    {base_col}
+                                    <For each=trail_list key=|(_, s): &(usize, String)| s.clone()
+                                        children=trail_col />
+                                </div>
                             }
-                            return view! { <div class="lmenu">{out}</div> }.into_any();
+                            .into_any();
                         }
                         // Every item calls the menu's own callback: whether a pick
                         // closes the popup is the caller's business, not the view's.
@@ -2224,21 +2394,46 @@ fn page_node(nd: Node, cx: RowCtx, depth: usize) -> AnyView {
                     }
                 }
             />
-            <button class="b add" on:click={
-                let add_tag = Arc::clone(&cx.add_tag);
-                let cur_tags = Arc::clone(&cur_tags);
-                move |e: leptos::ev::MouseEvent| {
-                    e.stop_propagation();
-                    // the picker opens at the pointer, not at the page's
-                    // top-left corner (0,0 was the old fixed spot)
-                    (add_tag)(
-                        page_id,
-                        (*cur_tags).clone(),
-                        e.client_x() as f64,
-                        e.client_y() as f64,
-                    );
+            <button class="b add"
+                title="tags — hover to open the list, click to keep it"
+                on:mouseenter={
+                    // Hover is the way in (the header's `＋` behaves the same), so the
+                    // pointer never has to aim twice: enter the `＋`, the list opens.
+                    let add_tag = Arc::clone(&cx.add_tag);
+                    let hover = Arc::clone(&cx.tag_hover);
+                    let cur_tags = Arc::clone(&cur_tags);
+                    move |e: leptos::ev::MouseEvent| {
+                        (hover)(true);
+                        let (x, y) = e
+                            .target()
+                            .and_then(|t| t.dyn_ref::<web_sys::HtmlElement>().cloned())
+                            .map(|el| {
+                                let r = el.get_bounding_client_rect();
+                                (r.left(), r.bottom() + 2.0)
+                            })
+                            .unwrap_or((e.client_x() as f64, e.client_y() as f64));
+                        (add_tag)(page_id, (*cur_tags).clone(), x, y);
+                    }
                 }
-            }>"＋"</button>
+                on:mouseleave={
+                    let hover = Arc::clone(&cx.tag_hover);
+                    move |_| (hover)(false)
+                }
+                on:click={
+                    let add_tag = Arc::clone(&cx.add_tag);
+                    let cur_tags = Arc::clone(&cur_tags);
+                    move |e: leptos::ev::MouseEvent| {
+                        e.stop_propagation();
+                        // the picker opens at the pointer, not at the page's
+                        // top-left corner (0,0 was the old fixed spot)
+                        (add_tag)(
+                            page_id,
+                            (*cur_tags).clone(),
+                            e.client_x() as f64,
+                            e.client_y() as f64,
+                        );
+                    }
+                }>"＋"</button>
         </div>
     };
 
@@ -2337,28 +2532,72 @@ fn tag_levels(roots: &[TagNode]) -> Vec<(usize, u32, String)> {
     out
 }
 
+/// The forest's top: its roots, as `(name, has_children)`. Roots are the containers a
+/// tag's path is built from (`situation::inbox` hangs off `situation`), and they are not
+/// tags anyone can assign, so the picker only opens them.
+fn root_rows(roots: &[TagNode]) -> Vec<(String, bool)> {
+    roots
+        .iter()
+        .filter(|r| plain_tag(r))
+        .map(|r| (r.name.clone(), !r.children.is_empty()))
+        .collect()
+}
+
 fn parent_of(path: &str) -> &str {
     path.rsplit_once("::").map(|(p, _)| p).unwrap_or("")
 }
 
-/// One level of the forest as the tag picker draws it: `(id, label, has_children, path)`.
-/// Labels are the level's own names — the path is what the tooltip says — and a tag with
-/// children carries the flag that gives its row a `›`.
-///
-/// The empty level is the forest's shallowest one, not `parent == ""`: a forest whose
-/// tags all live one segment down (`situation::inbox`) has no depth-1 entries at all, and
-/// a `＋` that opens onto nothing is worse than no `＋`.
+/// The tags directly under `level` as the picker draws them: `(id, label, has_children,
+/// path)`. Labels are the level's own names — the path is what the tooltip says — and a
+/// tag with children carries the flag that gives its row a `›`. The empty level is the
+/// roots and is drawn by `root_rows` instead, because a root is a path prefix, not a tag.
 fn level_rows(levels: &[(usize, u32, String)], level: &str) -> Vec<(u32, String, bool, String)> {
-    let top = levels.iter().map(|(d, _, _)| *d).min().unwrap_or(1);
     levels
         .iter()
-        .filter(|(d, _, p)| if level.is_empty() { *d == top } else { parent_of(p) == level })
+        .filter(|(_, _, p)| parent_of(p) == level)
         .map(|(_, id, p)| {
             let label = p.rsplit("::").next().unwrap_or(p).to_string();
             let kids = levels.iter().any(|(_, _, q)| parent_of(q) == p.as_str());
             (*id, label, kids, p.clone())
         })
         .collect()
+}
+
+thread_local! {
+    /// One timer for the tag picker: whichever `＋` or list is hovered, there is one
+    /// menu, so there is one deadline to cancel.
+    static HOVER_TIMER: std::cell::Cell<i32> = const { std::cell::Cell::new(0) };
+}
+
+/// Close the hovered menu a moment from now.
+///
+/// The `＋` and the list are two layers, not two siblings: the gap the pointer crosses
+/// between them fires `mouseleave` on the button, and without this delay the menu would
+/// vanish under the hand that is reaching for it. Entering the list cancels the deadline
+/// (`hover_keep`), so the delay only ever covers the crossing.
+fn hover_close_soon(close: impl Fn() + 'static) {
+    let Some(win) = web_sys::window() else { return };
+    let prev = HOVER_TIMER.with(|c| c.replace(0));
+    if prev != 0 {
+        win.clear_timeout_with_handle(prev);
+    }
+    let cb = wasm_bindgen::prelude::Closure::<dyn FnMut()>::once_into_js(move || close());
+    if let Ok(id) = win.set_timeout_with_callback_and_timeout_and_arguments_0(
+        cb.unchecked_ref::<js_sys::Function>(),
+        180,
+    ) {
+        HOVER_TIMER.with(|c| c.set(id));
+    }
+}
+
+/// The pointer is on the menu (or the `＋`): drop any pending close.
+fn hover_keep() {
+    let prev = HOVER_TIMER.with(|c| c.replace(0));
+    if prev != 0
+        && let Some(win) = web_sys::window()
+    {
+        win.clear_timeout_with_handle(prev);
+    }
 }
 
 /// Run `f` once, `ms` from now, cancelling whatever the same slot armed before.

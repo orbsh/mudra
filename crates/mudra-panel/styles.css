@@ -159,7 +159,14 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
   font-size: 10px; line-height: 1; padding: 0 0 0 4px;
 }
 .chip .x:hover { opacity: 1; }
-.lmenu { display: flex; flex-direction: column; min-width: 88px; }
+/* The picker is a cascade: the level you are at, then one column per level you hovered
+   into. Columns are separated by a hairline, the same way the tree separates depth. */
+.lcols { display: flex; align-items: stretch; }
+.lcol {
+  display: flex; flex-direction: column; min-width: 88px; max-height: 320px;
+  overflow-y: auto; padding: 4px;
+}
+.lcol + .lcol { border-left: 1px solid var(--line); }
 /* A row is the tag's own name (a pick) plus, when the tag has children, the `›` that
    opens its level: two verbs, two hit areas, so picking a parent stays possible. */
 .frow { display: flex; align-items: stretch; }
@@ -167,14 +174,20 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
   flex: 1; text-align: left; background: none; border: none; color: var(--fg); font-size: 11px;
   padding: 3px 6px; border-radius: 4px; cursor: pointer; white-space: nowrap;
 }
-.fitem:hover { background: var(--panel); }
+.frow:hover > .fitem, .fitem:hover { background: var(--panel); }
+.frow:hover > .fgo { color: var(--fg); }
+/* The row whose submenu is open keeps its mark while the pointer walks the columns —
+   without it a second column has no parent to belong to. */
+.fitem.cur { background: var(--panel); }
+.fitem.cur + .fgo { color: var(--fg); }
 .fitem.on { background: var(--on); color: oklch(0.344 0.007 48.5); }
 .fitem.up { color: var(--muted); }
+/* The mark that says "this row has a level under it" — a hint, not a hit area: the
+   submenu opens on hover, so nothing here has to be aimed at. */
 .fgo {
-  flex: 0 0 auto; width: 14px; padding: 0; border: none; border-radius: 4px;
-  background: none; color: var(--muted); font-size: 11px; line-height: 1; cursor: pointer;
+  flex: 0 0 auto; align-self: center; width: 14px; text-align: center;
+  color: var(--muted); font-size: 11px; line-height: 1;
 }
-.fgo:hover { color: var(--fg); background: var(--panel); }
 .chip { display: inline-flex; align-items: center; height: var(--cap-h); background: var(--chip); border: 1px solid var(--line);
         color: var(--fg); border-radius: 12px; padding: 0 7px; cursor: pointer; font-size: 11px; line-height: 1;
         flex: 0 0 auto; white-space: nowrap; }
@@ -347,6 +360,9 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
    moves (wiki §6). The edge is a shadow, not a border: a border would push the head
    off its pixel (and at a non-integer zoom it pushes it by a fraction of one). */
 .menu.anchored { padding: 0; border: 0; box-shadow: 0 0 0 1px var(--sel), 0 8px 24px var(--shadow); }
+/* The tag picker: framed by its shadow, not by a border — no padding either, so the
+   columns' own padding is the whole inset and the highlight reaches the menu's edge. */
+.menu.plain { padding: 0; border: 0; border-radius: 8px; box-shadow: 0 8px 24px var(--shadow); }
 .menu-head { display: flex; align-items: center; }
 .menu-head .seg {
   box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center;
