@@ -295,7 +295,7 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 .rd:hover { color: var(--fg); }
 
 /* ---- the page's own numbers: one mark each, the score on it ---- */
-/* star importance, flag urgency (inline SVG, see `rank_svg`). The mark carries its value inside it
+/* star importance, flame urgency (inline SVG, see `rank_svg`). The mark carries its value inside it
    and a hover card opens from it — down in the header, right in a row. One component, `rank_fuse`:
    the card lists five FIXED candidates and the one you hold is the one that clears it. */
 /* The colour of a mark is `--tint`, set by `rank_fuse` from the call site: the stylesheet knows how

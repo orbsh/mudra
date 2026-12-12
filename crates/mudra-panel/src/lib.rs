@@ -85,17 +85,30 @@ struct Node {
 type ForestIndex = (HashMap<u32, Arc<TagNode>>, Vec<(u32, String)>);
 
 
+/// Urgency's glyph: a flame, drawn here rather than taken from a set. The flag it
+/// replaced said "act on this" the way a marker on a map does — a pole with a
+/// cloth, most of its ink off to one side — while fire IS the word this axis uses
+/// (`🔥` in the docs), and a flame's body is wide enough to carry the score.
+///
+/// Traced off the emoji and then simplified until it survived 13px (see
+/// `ui-glyph-iteration`): the tallest tongue sits LEFT of centre and its tip
+/// curves further left; a valley deep enough to reach mid-height separates it
+/// from a rounded right lobe; a shorter left bump closes the row. Two reference
+/// points, in viewBox units: the tongues take the top half (apex y≈1.4, valley
+/// y≈11) and the base is a wide round belly (y≈23). Drop the valley and it reads
+/// as an onion; round the belly into a circle and it reads as a teardrop.
+const FLAME: &str = "M10.7 1.4C10.2 1.0 9.6 1.2 9.3 1.8C9.5 3.6 10.0 5.4 10.1 6.9\
+C10.2 7.6 10.0 8.2 9.7 8.6C9.1 7.6 8.3 6.4 7.5 5.4C6.5 6.6 5.5 8.4 4.9 10.4\
+C4.1 13.0 4.1 16.0 5.1 18.4C6.7 21.6 9.3 23.0 12.3 23.0C15.3 23.0 17.9 21.6 19.5 18.4\
+C20.5 16.2 20.6 13.0 19.8 10.6C19.0 8.9 17.7 7.7 16.4 7.3C15.6 7.1 14.9 7.6 14.4 8.6\
+C14.0 9.5 13.8 10.4 13.8 11.0C13.4 8.0 12.7 4.4 11.9 2.4C11.6 1.9 11.2 1.6 10.7 1.4Z";
+
 /// The three marks as inline SVG, not characters: a text glyph's ink size is the
 /// font's business (the heart drew small, the emoji drew wide), and an emoji's
 /// colour cannot be set from CSS at all. `currentColor` everywhere, so one
 /// `color` rule drives both the icon and the ladder. Star and heart are Lucide
-/// paths (ISC), filled; the flag is two of our own shapes.
+/// paths (ISC), filled; the flame is `FLAME` above.
 fn rank_svg(kind: &'static str) -> impl IntoView {
-    // a flag on a pole: urgency is "act on this now", and the pole hangs off
-    // the left edge while the cloth covers the centre — the score has to land
-    // on ink, not beside it. Two shapes, no library.
-    let pole = "M3.4 2.6h1.7v18.8H3.4z";
-    let cloth = "M5.1 3.6c4.6-1.1 9.4 1 14.1.2v11.4c-4.7.8-9.5-1.3-14.1-.2z";
     // a solid five-point star: importance. Lucide's outline, filled.
     let star = "M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.12 2.12 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.12 2.12 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.12 2.12 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.12 2.12 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.12 2.12 0 0 0 1.597-1.16z";
     let heart = "M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5z";
@@ -109,10 +122,7 @@ fn rank_svg(kind: &'static str) -> impl IntoView {
         }
         .into_any(),
         _ => view! {
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d=pole fill="currentColor"/>
-                <path d=cloth fill="currentColor"/>
-            </svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d=FLAME fill="currentColor"/></svg>
         }
         .into_any(),
     }
@@ -1145,7 +1155,7 @@ pub fn App() -> impl IntoView {
                     // one row of pixels to spare, and the card hangs from the mark.
                     // The sort control is a button group, not a page grouping: three keys as the
                     // glyphs the rows already use for the same things (a stopwatch for time, the
-                    // star and the flag for the two numbers), and the direction as one arrow on the
+                    // star and the flame for the two numbers), and the direction as one arrow on the
                     // right. Same object, same picture.
                     let sort_btns = [
                         (SortKey::Recent, "time", "var(--sel)", sort_svg("time")),
@@ -2076,7 +2086,7 @@ fn page_node(nd: Node, cx: RowCtx, depth: usize) -> AnyView {
 
     // row-2: the page's three numbers + one capsule per plain tag + ＋
     let by_id_row = cx.by_id;
-    // the two numbers as one mark each: a star for importance, a flag for
+    // the two numbers as one mark each: a star for importance, a flame for
     // urgency. The score rides the mark, and the
     // ladder you pick from appears on hover — five copies of the same glyph,
     // so "how much" reads as "how many of these" instead of abstract dots.
@@ -2232,7 +2242,7 @@ fn page_node(nd: Node, cx: RowCtx, depth: usize) -> AnyView {
 }
 
 /// The three sort keys as glyphs — the same stops the rows use: a stopwatch for time, the star
-/// and the flag the marks already carry, so the bar and the list speak one language.
+/// and the flame the marks already carry, so the bar and the list speak one language.
 fn sort_svg(kind: &'static str) -> AnyView {
     match kind {
         "importance" => view! {
@@ -2245,11 +2255,7 @@ fn sort_svg(kind: &'static str) -> AnyView {
         }
         .into_any(),
         "urgency" => view! {
-            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor"
-                stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
-                <path d="M6 21V3.4"/>
-                <path d="M6 4.2h11.6l-2.9 3.7 2.9 3.7H6z" fill="currentColor" stroke="none"/>
-            </svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d=FLAME fill="currentColor"/></svg>
         }
         .into_any(),
         _ => view! {
