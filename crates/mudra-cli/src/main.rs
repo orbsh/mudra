@@ -132,6 +132,10 @@ enum Cmd {
         /// situation leaf (default: current context)
         #[arg(long)]
         ctx: Option<String>,
+        /// do not open a window: file the link as a closed row and take its
+        /// title and picture in the background (exactly `collect`)
+        #[arg(long)]
+        background: bool,
     },
     /// add url to the list without opening a window (title + picture are taken
     /// in the background, in the context's browser or a headless one)
@@ -314,7 +318,17 @@ fn main() {
     let opts = Opts::parse_from(argv);
     let code = match opts.cmd {
         Cmd::Ls { ctx, filter } => ls(ctx, filter),
-        Cmd::Open { url, ctx } => open(&url, ctx),
+        Cmd::Open {
+            url,
+            ctx,
+            background,
+        } => {
+            if background {
+                collect(&url, ctx, None, false)
+            } else {
+                open(&url, ctx)
+            }
+        }
         Cmd::Collect { url, ctx, title, no_thumb } => collect(&url, ctx, title, no_thumb),
         Cmd::Vault { ctx } => vault(ctx),
         Cmd::Targets { ctx } => targets(&ctx),

@@ -549,14 +549,14 @@ impl<'a, R: Runtime> Controller<'a, R> {
         }
         let url = spawn::normalize_url(raw);
         let ctx = self.ctx_of_body(body)?;
-        // A page row belongs to an instance: the context must have a browser
-        // record already. A context that never opened anything has nowhere to
-        // put the row, and saying so beats inventing a process-less instance.
-        let Some((ik, _)) = self.store.instance_for_context(&ctx).map_err(serr)? else {
-            return Err(format!(
-                "context {ctx:?} has no browser yet: open a page in it first"
-            ));
-        };
+        // A page row belongs to an instance, and the instance row is the
+        // context's identity in the store — not a claim that a process exists.
+        // Collecting into a context that never opened a window pre-creates the
+        // row (running=0), which is what makes "open this in the background"
+        // mean something on a cold profile: a closed row now, and the capture
+        // walk starts a headless browser on the profile to fill in the title
+        // and the picture.
+        let ik = self.store.config_row(&ctx).map_err(serr)?;
         let id = self
             .store
             .collect_page(ik.id, &url, crate::watch::now_ms())

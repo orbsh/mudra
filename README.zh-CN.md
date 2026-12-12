@@ -92,7 +92,8 @@ mudra ui                          # web 控制台
 
 | 命令 | 作用 |
 |---|---|
-| `mudra open <url> [--ctx LEAF]` | 在某个上下文打开页面（实例不在则拉起） |
+| `mudra open <url> [--ctx LEAF] [--background]` | 在某个上下文打开页面（实例不在则拉起）。`--background` 是动词另一半的含义：不开窗口，把链接作为关闭态的行收进来，标题与图片在后台取 —— 与 `collect` 同一件事，只是写在调用方本来就说"打开"的地方（`scripts/mudra-open.py` 调的就是它） |
+| `mudra collect <url> [--ctx LEAF]` | 收进列表、不开窗口：行立刻出现，标题与图片由一个无头浏览器在该上下文的 profile 上取；若窗口正占着这个 profile，则用它的 reflink 副本（profile 单属一个浏览器，而副本只花元数据）。绝不在读者正看着的浏览器里开标签页：app 模式下 Chromium 会给新 target 一个自己的窗口（实测 `/json/new` 让窗口数 5→6），那正是后台打开必须不唤起的窗口 |
 | `mudra add <url> [--ctx LEAF]` | 往该上下文运行中的实例再加一页 |
 | `mudra close [query] [--ctx LEAF]` | 关掉整个上下文实例，或按 url 过滤关单页 |
 | `mudra ctx [LEAF]` | 显示 / 切换当前上下文（situation 叶） |

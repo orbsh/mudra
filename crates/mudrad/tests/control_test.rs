@@ -2958,14 +2958,33 @@ fn brief_done_finishes_the_whole_digest() {
     );
 }
 
-/// A context that has never run has no instance to hang a row on, and the verb
-/// says so instead of inventing a process-less instance.
+/// A context that has never run still has a place for the row: the instance
+/// record is the context's identity in the store, not a claim that a process
+/// exists. Collecting pre-creates it (running=0) so that an external "open this
+/// in the background" works on a cold profile — the row is the only thing it
+/// owes the caller, and the capture walk fills in the title and picture.
 #[test]
-fn collect_refuses_a_context_that_has_no_browser_yet() {
+fn collect_pre_creates_the_instance_row_of_a_context_that_never_ran() {
     let mut h = Harness::new();
     seeded(&mut h);
-    let err = h
+    let answer = h
         .verb("/collect", json!({"url": "https://c.test", "ctx": "personal"}))
-        .unwrap_err();
-    assert!(err.contains("no browser"), "{err}");
+        .expect("a cold context takes a row");
+    let id = answer["page_id"].as_u64().expect("page id");
+    let inst = h
+        .store
+        .instance_for_context("personal")
+        .unwrap()
+        .expect("the instance row was created");
+    assert_eq!(inst.1.running, 0, "no process is claimed");
+    let row = h
+        .store
+        .pages_of_instance(inst.0.id, false)
+        .unwrap()
+        .into_iter()
+        .find(|(k, _)| k.id == id)
+        .map(|(_, p)| p)
+        .expect("the row exists");
+    assert_eq!(row.url, "https://c.test");
+    assert!(row.closed_at != 0, "a collected row is closed");
 }
