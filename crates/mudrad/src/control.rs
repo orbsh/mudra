@@ -2800,7 +2800,7 @@ impl<'a, R: Runtime> Controller<'a, R> {
             self.rt.notify(self.store.bump_epoch().map_err(serr)?);
         }
         let label = if page.title.is_empty() {
-            page.url.clone()
+            host_of(&page.url)
         } else {
             page.title.clone()
         };
@@ -2999,7 +2999,7 @@ pub(crate) fn page_row(
     json!({
         "id": pk.id,
         "url": p.url,
-        "title": if p.title.is_empty() { p.url.clone() } else { p.title.clone() },
+        "title": if p.title.is_empty() { host_of(&p.url) } else { p.title.clone() },
         "position": p.position,
         "tag_ids": tag_ids,
         "target_id": p.target_id,
@@ -3081,6 +3081,17 @@ fn same_page(a: &str, b: &str) -> bool {
     a.trim_end_matches('/') == b.trim_end_matches('/')
 }
 
+/// The name a row wears before it has a title. A full url is a paragraph where a
+/// name belongs (`https://www.iana.org/domains/reserved`); the host is a word
+/// (`iana.org`), and it is the only part of an address a reader recognises
+/// without reading it.
+fn host_of(url: &str) -> String {
+    let rest = url.split_once("://").map(|(_, r)| r).unwrap_or(url);
+    let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let host = host.rsplit('@').next().unwrap_or(host);
+    host.strip_prefix("www.").unwrap_or(host).to_string()
+}
+
 fn serr(e: mudra_store::StoreError) -> String {
     e.to_string()
 }
@@ -3102,6 +3113,16 @@ fn tab_text(v: Option<&Value>) -> String {
 mod tests {
     use super::*;
     use crate::wm::{Capability, Wm, WmId, WmSnapshot, WmWindow};
+
+    #[test]
+    fn a_row_before_its_title_is_named_by_its_host() {
+        // the scheme, the path, the port and the login are all noise in a list
+        assert_eq!(host_of("https://www.iana.org/domains/reserved"), "iana.org");
+        assert_eq!(host_of("http://example.com:8080/a?b#c"), "example.com:8080");
+        assert_eq!(host_of("https://user:pw@news.site/x"), "news.site");
+        assert_eq!(host_of("example.net"), "example.net");
+        assert_eq!(host_of("https://www2.gov/"), "www2.gov");
+    }
     use std::time::Duration;
 
     /// A compositor that lists the window before it will focus it: the first

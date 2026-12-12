@@ -1266,8 +1266,8 @@ fn ctx_pages_includes_closed_rows_with_tags() {
     let p2 = pages.iter().find(|p| p["id"] == pk2.id).unwrap();
     assert_eq!(p2["closed"], true);
     assert_eq!(
-        p2["title"], "https://b.test",
-        "empty title falls back to url"
+        p2["title"], "b.test",
+        "a row before its title is named by its host, not by its whole address"
     );
     assert_eq!(p2["parent_id"], pk.id, "openerId backfill rode along");
 }
