@@ -333,25 +333,6 @@ pub struct Pages {
     pub hidden: Option<u32>,
 }
 
-/// GET /tag_layers — the tree's first three levels, each a list of `(id, path)`.
-/// A row's picker has no "current level" to centre a neighbourhood on, so it
-/// asks the daemon for the levels themselves.
-pub async fn tag_layers() -> Result<Vec<Vec<(u32, String)>>, String> {
-    #[derive(serde::Deserialize)]
-    struct Entry {
-        id: u32,
-        path: String,
-    }
-    #[derive(serde::Deserialize)]
-    struct Layers {
-        levels: Vec<Vec<Entry>>,
-    }
-    let l = call_json::<Layers>("/tag_layers", Value::Null).await?;
-    Ok(l.levels
-        .into_iter()
-        .map(|c| c.into_iter().map(|e| (e.id, e.path)).collect())
-        .collect())
-}
 
 pub async fn forest() -> Result<Forest, String> {
     call_json("/forest", Value::Null).await

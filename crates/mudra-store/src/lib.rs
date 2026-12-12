@@ -1778,56 +1778,6 @@ impl MudraStore {
         Ok(out)
     }
 
-    /// The tag tree's first `depth` levels, one list per level, each entry
-    /// `(id, path)`. A level is the path's segment count — what a reader sees —
-    /// not the row's nesting: a root tag's parent is the synthetic root, so the
-    /// rows alone never say how deep a tag is.
-    ///
-    /// This exists because a picker over the whole tree has no "current level" to
-    /// centre a neighbourhood on: it asks for the levels themselves and gets the
-    /// three columns it draws, in one scan, without the caller re-deriving
-    /// parents.
-    pub fn tag_layers(&self, depth: usize) -> StoreResult<Vec<Vec<(u32, String)>>> {
-        let mut rows: Vec<(u32, i32, String)> = Vec::new();
-        for k in all_keys(&self.tags)? {
-            if let Some(t) = self.tags.get_row(&k)?
-                && t.deleted == 0
-                // rank axes are not tags: they order pages, they are not chosen
-                && t.rank == 0
-            {
-                rows.push((k.id, t.parent_id, t.name.clone()));
-            }
-        }
-        rows.sort_by_key(|(id, _, _)| *id);
-        let by_id: std::collections::HashMap<u32, (i32, String)> = rows
-            .iter()
-            .map(|(id, p, n)| (*id, (*p, n.clone())))
-            .collect();
-        let mut out: Vec<Vec<(u32, String)>> = vec![Vec::new(); depth.max(1)];
-        for (id, parent, name) in rows {
-            let mut segs = vec![name];
-            let mut up = parent;
-            // a chain that does not end (a cycle written by hand) stops at the
-            // depth we would not show anyway, instead of hanging the daemon
-            for _ in 0..depth {
-                if up < 0 {
-                    break;
-                }
-                let Some((p, n)) = by_id.get(&(up as u32)) else {
-                    break;
-                };
-                segs.push(n.clone());
-                up = *p;
-            }
-            segs.reverse();
-            let path = segs.join("::");
-            let level = path.split("::").count();
-            if level <= depth {
-                out[level - 1].push((id, path));
-            }
-        }
-        Ok(out)
-    }
 
     /// Mark a page row as moved by a write that did not touch it
     /// (`/focus_page` records the click in `history`, which is not a page row)

@@ -870,27 +870,3 @@ fn every_page_and_tag_write_records_the_ids_it_touched() {
     assert!(s.take_touched().is_empty());
 }
 
-#[test]
-fn tag_layers_lists_the_first_three_levels_with_their_paths() {
-    let (_d, mut s) = open_tmp();
-    let (topic, _) = s.create_tag(-1, "topic").unwrap();
-    let (ai, _) = s.create_tag(topic.id as i32, "AI").unwrap();
-    let (ml, _) = s.create_tag(ai.id as i32, "ml").unwrap();
-    // beyond the third level: the picker never draws it, so it is not listed
-    let (_deep, _) = s.create_tag(ml.id as i32, "deep").unwrap();
-    let (_situation, _) = s.create_tag(-1, "situation").unwrap();
-
-    let layers = s.tag_layers(3).unwrap();
-    assert_eq!(layers.len(), 3, "one list per level asked for");
-    let paths =
-        |level: usize| -> Vec<String> { layers[level].iter().map(|(_, p)| p.clone()).collect() };
-    assert_eq!(paths(0), vec!["topic", "situation"], "roots are level one");
-    assert_eq!(
-        paths(1),
-        vec!["topic::AI"],
-        "a child carries its parent's name"
-    );
-    assert_eq!(paths(2), vec!["topic::AI::ml"]);
-    // the id is the row's, so a picker can assign without re-deriving paths
-    assert_eq!(layers[1][0].0, ai.id);
-}

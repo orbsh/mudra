@@ -150,7 +150,6 @@ impl<'a, R: Runtime> Controller<'a, R> {
             // read-only data plane; a frame PUT would bypass the
             // Collection's index/epoch maintenance (方案 A).
             "/forest" => self.forest(),
-            "/tag_layers" => self.tag_layers(),
             "/ctx_pages" => self.ctx_pages(body),
             "/set_tags" => self.set_tags(body),
             "/create_tag" => self.create_tag(body),
@@ -1599,24 +1598,6 @@ impl<'a, R: Runtime> Controller<'a, R> {
     }
 
     // ============ R2 slice 2: panel control-plane verbs ============
-
-    /// GET /tag_layers — the tag tree's first three levels as three lists of
-    /// `{id, path}`. A row's tag picker has no "current level" to centre a
-    /// neighbourhood on, so it asks for the levels themselves; the shaping lives
-    /// in the store, next to the rows it reads.
-    pub fn tag_layers(&self) -> Result<Value, String> {
-        let layers = self.store.tag_layers(3).map_err(serr)?;
-        let out: Vec<Value> = layers
-            .into_iter()
-            .map(|l| {
-                json!(l
-                    .into_iter()
-                    .map(|(id, path)| json!({ "id": id, "path": path }))
-                    .collect::<Vec<_>>())
-            })
-            .collect();
-        Ok(json!({ "levels": out }))
-    }
 
     /// POST /forest — the whole tag forest, recursive, plus the context
     /// switcher data (port of ui.py `_forest` + `_contexts`). Shapes are
