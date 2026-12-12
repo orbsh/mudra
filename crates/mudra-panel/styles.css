@@ -154,10 +154,20 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
    then a circled `＋`, and at rest nothing but the `＋`. The `＋` opens one level of the
    forest in the shared popup (it cannot live in the row: the tree scrolls and would clip
    an absolutely positioned menu). */
+/* A tag's name: its last segment, or the whole path when config.kdl's
+   `console.tagPath` says "full". Both are in the chip and the root's
+   `data-tagpath` keeps one — no re-render, the setting lands as an attribute. */
+.chip .tp-full { display: none; }
+html[data-tagpath="full"] .chip .tp-full { display: inline; }
+html[data-tagpath="full"] .chip .tp-leaf { display: none; }
+/* The drop mark belongs to the chip, not to the strip: at rest a chip reads as a
+   name, and the ✕ appears when the pointer says you mean to change it. Keyboard
+   focus shows it too — a control reachable only by mouse is not reachable. */
 .chip .x {
-  background: none; border: 0; color: inherit; opacity: .55; cursor: pointer;
+  background: none; border: 0; color: inherit; opacity: 0; cursor: pointer;
   font-size: 10px; line-height: 1; padding: 0 0 0 4px;
 }
+.chip:hover .x, .chip:focus-within .x { opacity: .55; }
 .chip .x:hover { opacity: 1; }
 /* The picker is a cascade: the level you are at, then one column per level you hovered
    into. Columns are separated by a hairline, the same way the tree separates depth. */
@@ -174,11 +184,17 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
   flex: 1; text-align: left; background: none; border: none; color: var(--fg); font-size: 11px;
   padding: 3px 6px; border-radius: 4px; cursor: pointer; white-space: nowrap;
 }
-.frow:hover > .fitem, .fitem:hover { background: var(--panel); }
+/* A hovered row has to read as a row: `--panel` is what the popup itself is
+   painted with, so the old value was a highlight in the colour of the thing
+   behind it. `--hover` is the palette's own "under the pointer" tone. */
+.frow:hover > .fitem, .fitem:hover { background: var(--hover); }
 .frow:hover > .fgo { color: var(--fg); }
+/* `..` is a click, not a hover: it is the one row whose meaning is "go back", and a
+   highlight on the way past makes it look like a choice being offered. */
+.fitem.up, .fitem.up:hover { background: none; color: var(--muted); }
 /* The row whose submenu is open keeps its mark while the pointer walks the columns —
    without it a second column has no parent to belong to. */
-.fitem.cur { background: var(--panel); }
+.fitem.cur, .fitem.cur:hover { background: var(--hover); }
 .fitem.cur + .fgo { color: var(--fg); }
 .fitem.on { background: var(--on); color: oklch(0.344 0.007 48.5); }
 .fitem.up { color: var(--muted); }

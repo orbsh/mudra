@@ -125,6 +125,7 @@ default {
         chip "oklch(0.894 0.057 89.2)" // resting pills and buttons
         line "oklch(0.825 0.051 85.1)" // hairlines and borders
         muted "oklch(0.619 0.029 67.3)" // second-rank text, counts
+        tagPath "leaf" // a tag's name in the strips: "leaf" (last segment) or "full"
     }
 
     command {

@@ -780,6 +780,7 @@ pub fn App() -> impl IntoView {
         // as CSS variables — the stylesheet already reads them, so this is the whole
         // theme application.
         ui.theme.apply();
+        http::apply_tag_path(if ui.tag_path_full { Some("full") } else { Some("leaf") });
         // config.kdl `rail.upper` / `rail.right`: keywords on the root, the stylesheet reads them
         http::apply_side_case(ui.upper);
         http::apply_rail_side(ui.right);
@@ -1293,7 +1294,8 @@ pub fn App() -> impl IntoView {
                                         let title = t.path.clone().unwrap_or_default();
                                         view! {
                                             <span class="chip on" title=title>
-                                                {t.name.clone()}
+                                                <span class="tp-full">{t.path.clone().unwrap_or_default()}</span>
+                                                <span class="tp-leaf">{t.name.clone()}</span>
                                                 <button class="x" title="drop this filter"
                                                     on:click=move |e: leptos::ev::MouseEvent| {
                                                         e.stop_propagation();
@@ -1670,8 +1672,14 @@ pub fn App() -> impl IntoView {
                                             col.push(
                                                 view! {
                                                     <div class="frow"
-                                                        on:mouseenter=move |_| {
-                                                            tr.set(if kids { vec![hov1.clone()] } else { Vec::new() });
+                                                        on:mousemove=move |_| {
+                                                            // `mousemove`, not `mouseenter`: the popup opens
+                                                            // under a pointer that has not moved, so a row that
+                                                            // lands there would unfold a column nobody asked for.
+                                                            let want = if kids { vec![hov1.clone()] } else { Vec::new() };
+                                                            if tr.with(|c| *c != want) {
+                                                                tr.set(want);
+                                                            }
                                                         }
                                                     >
                                                         <button class="fitem" title=hov2
@@ -1698,8 +1706,14 @@ pub fn App() -> impl IntoView {
                                             col.push(
                                                 view! {
                                                     <div class="frow"
-                                                        on:mouseenter=move |_| {
-                                                            tr.set(if kids { vec![hov1.clone()] } else { Vec::new() });
+                                                        on:mousemove=move |_| {
+                                                            // `mousemove`, not `mouseenter`: the popup opens
+                                                            // under a pointer that has not moved, so a row that
+                                                            // lands there would unfold a column nobody asked for.
+                                                            let want = if kids { vec![hov1.clone()] } else { Vec::new() };
+                                                            if tr.with(|c| *c != want) {
+                                                                tr.set(want);
+                                                            }
                                                         }
                                                     >
                                                         <button class="fitem" class:on=on title=hov2
@@ -1752,8 +1766,11 @@ pub fn App() -> impl IntoView {
                                         col.push(
                                             view! {
                                                 <div class="frow"
-                                                    on:mouseenter=move |_| {
-                                                        tr.set(if kids { deeper.clone() } else { leaf_cut.clone() });
+                                                    on:mousemove=move |_| {
+                                                        let want = if kids { deeper.clone() } else { leaf_cut.clone() };
+                                                        if tr.with(|c| *c != want) {
+                                                            tr.set(want);
+                                                        }
                                                     }
                                                 >
                                                     <button class="fitem" class:on=on title=sub2

@@ -76,6 +76,10 @@ const GROUP_TABLES: &[(&str, &[(&str, &str)])] = &[
             ("chip", "consoleChip"),
             ("line", "consoleLine"),
             ("muted", "consoleMuted"),
+            // How a tag names itself in the console's strips: the whole path
+            // (`situation::work`) or just its last segment (`work`). "full" or
+            // "leaf"; anything else reads as leaf, the short one.
+            ("tagPath", "consoleTagPath"),
         ],
     ),
     (

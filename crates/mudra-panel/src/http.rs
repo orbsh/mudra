@@ -35,6 +35,9 @@ pub struct Ui {
     pub right: bool,
     /// the console's own colours (config.kdl `console { }`)
     pub theme: Theme,
+    /// a tag names itself by its whole path (config.kdl `console.tagPath "full"`);
+    /// the short answer is its last segment
+    pub tag_path_full: bool,
 }
 
 /// The surface the console draws itself on. Empty means "not configured": the
@@ -103,6 +106,9 @@ pub fn apply_theme_push(patch: &serde_json::Map<String, serde_json::Value>) {
     if let Some(v) = patch.get("railRight") {
         apply_rail_side(v.as_bool().unwrap_or(false));
     }
+    if let Some(v) = patch.get("consoleTagPath") {
+        apply_tag_path(v.as_str());
+    }
     let Some(root) = web_sys::window()
         .and_then(|w| w.document())
         .and_then(|d| d.document_element())
@@ -121,6 +127,20 @@ pub fn apply_theme_push(patch: &serde_json::Map<String, serde_json::Value>) {
             _ => {}
         }
     }
+}
+
+/// `full` or `leaf`, one attribute on the root: the chip draws both labels and the
+/// stylesheet keeps the one this says, so the setting lands without rebuilding the view.
+pub fn apply_tag_path(value: Option<&str>) {
+    let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
+        return;
+    };
+    let Some(root) = doc.document_element() else { return };
+    let mode = match value {
+        Some(v) if v.eq_ignore_ascii_case("full") => "full",
+        _ => "leaf",
+    };
+    let _ = root.set_attribute("data-tagpath", mode);
 }
 
 /// Write (or clear) one custom property on the document root. `None` clears it, so the
@@ -160,7 +180,15 @@ pub fn apply_rail_side(right: bool) {
 
 impl Default for Ui {
     fn default() -> Self {
-        Ui { thumbnails: false, indent: 1.4, upper: true, right: false, theme: Theme::default() }
+        Ui {
+            thumbnails: false,
+            indent: 1.4,
+            upper: true,
+            right: false,
+            theme: Theme::default(),
+            // the short name: a strip of `situation::work` chips is a paragraph
+            tag_path_full: false,
+        }
     }
 }
 
@@ -187,6 +215,8 @@ pub async fn ui() -> Ui {
         consoleLine: String,
         #[serde(default)]
         consoleMuted: String,
+        #[serde(default)]
+        consoleTagPath: String,
     }
     fn default_indent() -> f64 {
         Ui::default().indent
@@ -224,6 +254,7 @@ pub async fn ui() -> Ui {
             indent: w.config.indent,
             upper: w.config.railUpper,
             right: w.config.railRight,
+            tag_path_full: w.config.consoleTagPath.eq_ignore_ascii_case("full"),
             theme: Theme {
                 bg: w.config.consoleBg,
                 fg: w.config.consoleFg,
