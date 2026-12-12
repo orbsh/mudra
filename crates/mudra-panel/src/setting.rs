@@ -1,6 +1,6 @@
 //! Settings — the half of `config.kdl` a running extension can be told about.
 //!
-//! The page is the file's shape: one section per KDL group (`bar`, `hint`,
+//! The page is the file's shape: one section per KDL group (`status`, `hint`,
 //! `command`, `progress`, `sequence`, `scroll`, `ui`), each row named the way the
 //! file names it. Nothing here invents a taxonomy; a key added to the file's table
 //! appears here, under the section it was added to.

@@ -18,6 +18,7 @@ const MudraConfig = {
     hintBorderWidth: 1,              // ring px; 0 = no ring at all
     hintBlur: 12,                    // frost radius for the labels; the bar has its own
     hintOpacity: 0.42,               // hint label alpha: the page reads through the frost; a white label still clears 3:1 on a light page (radius is `statusBlur`)
+    hintTextUpper: false,            // label text in capitals; the pool stays lowercase, only the painted glyph case changes
     statusBlur: 12,                  // px of frosted glass; 0 = translucency only
     cmdBg: "oklch(0.956 0.055 96.2)", // command panel hue: same gruvbox light yellow
     cmdOpacity: 0.62,                // command panel alpha; lower = more frost, higher = more colour
@@ -298,6 +299,9 @@ const MudraStyle = {
       `--mudra-cmd-thumb:${MudraConfig.withAlpha(v.cmdFg, 0.15)};`,
       `--mudra-hint-bg:${v.hintBg};--mudra-hint-fg:${v.hintFg};`,
       `--mudra-hint-font:${cfg.hintFontSize}px;`,
+      // Case is the label's own switch, not the rail's: the pool is lowercase and
+      // stays lowercase — this only changes which glyph the label paints.
+      `--mudra-hint-tt:${cfg.hintTextUpper ? "uppercase" : "none"};`,
       // `none` at 0, not `blur(0px)`: a zero radius would still leave saturate(1.4)
       // tinting the page behind the label
       `--mudra-hint-frost:${parseFloat(cfg.hintBlur) ? `blur(${cfg.hintBlur}px) saturate(1.4)` : "none"};`,

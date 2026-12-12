@@ -89,14 +89,14 @@ server {
 
 // ---- the console's half: the defaults a section is reset to ----
 default {
-    bar {
+    status {
         font "12px monospace"     // status bar font
         height 16                 // status bar height px
         fg "oklch(0.51 0 0)"      // dark gray by default; "auto" = black or white, picked from bg's luminance
         bg "oklch(0 0 0 / 0.1)"   // normal mode; the alpha is part of the colour (0.55 for a heavier strip)
         insertFg "auto"
         insertBg "oklch(0.931 0 0 / 0.1)"
-        blur 12                   // frosted-glass radius px (bar, command panel and hint labels); 0 = off
+        blur 12                   // frosted-glass radius px (the strip, command panel and hint labels); 0 = off
     }
 
     hint {
@@ -108,8 +108,14 @@ default {
         chars "asdfghjkl;qwertyuiopzxcv" // character pool; assignment follows this order
         fontSize 14                      // hint label font size px — read at a glance over page text
         opacity 0.42                     // hint label alpha: the page shows through the frost (0.3 glassier, 0.55 more body)
-        upper true                       // the console's side rail in capitals (page / tag / hook …)
-        right false                      // the rail on the right edge — its labels then read downward
+        textUpper false                  // hint label text in capitals (a / sd / jk → A / SD / JK)
+    }
+
+    // The console's own rail: the strip of surface names down one edge. Its two
+    // switches are its own group because they are the chrome, not the page.
+    rail {
+        upper true                       // labels in capitals (page / tag / hook …)
+        right false                      // on the right edge — its labels then read downward
     }
 
     console {

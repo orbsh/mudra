@@ -27,7 +27,9 @@ use serde_json::{Value, json};
 /// are ignored (forward compatibility, same as Python).
 const GROUP_TABLES: &[(&str, &[(&str, &str)])] = &[
     (
-        "bar",
+        // The strip's group is spelled the way its keys are: someone who knows
+        // `statusFg` reads `status { fg … }` and never has to learn a second name.
+        "status",
         &[
             ("font", "statusFont"),
             ("height", "statusHeight"),
@@ -41,8 +43,8 @@ const GROUP_TABLES: &[(&str, &[(&str, &str)])] = &[
     (
         "hint",
         &[
-            // the labels' own pair lives with the labels: `bar` is the status
-            // chip, and a reader tuning hints should not have to look there
+            // the labels' own pair lives with the labels: `status` is the chip,
+            // and a reader tuning hints should not have to look there
             ("fg", "hintFg"),
             ("bg", "hintBg"),
             ("borderColor", "hintBorderColor"),
@@ -51,11 +53,16 @@ const GROUP_TABLES: &[(&str, &[(&str, &str)])] = &[
             ("chars", "hintChars"),
             ("fontSize", "hintFontSize"),
             ("opacity", "hintOpacity"),
-            // the rail's case rides with the hints because that is where a reader
-            // tunes labels; it is a switch, so `control_of` draws a toggle
-            ("upper", "hintUpper"),
-            ("right", "hintRight"),
+            // the label's case is the label's: a hint is a keycap, and a keycap
+            // reads `A` or `a` by the reader's taste, not the rail's
+            ("textUpper", "hintTextUpper"),
         ],
+    ),
+    (
+        // The panel's rail: the strip of surface names down one edge. It is its own
+        // group — two switches about the chrome, nothing a page ever sees.
+        "rail",
+        &[("upper", "railUpper"), ("right", "railRight")],
     ),
     (
         // The console's own theme: the page it draws itself on. Colours only —
@@ -152,7 +159,7 @@ const FLOAT_KEYS: &[&str] = &[
 ];
 
 /// Flat keys that are switches.
-const BOOL_KEYS: &[&str] = &["thumbnails", "hintUpper", "hintRight"];
+const BOOL_KEYS: &[&str] = &["thumbnails", "hintTextUpper", "railUpper", "railRight"];
 
 /// Flat keys whose value is a CSS colour literal (`auto` allowed: it means "pick
 /// black or white from the background's luminance").
@@ -216,8 +223,9 @@ const HELP: &[(&str, &str)] = &[
     ("thumbWidth", "the capture is scaled to this; the page never is"),
     ("indent", "page-tree indent per nesting level, in em"),
     ("thumbnails", "one webp per page, captured on open"),
-    ("hintUpper", "the console's side rail in capitals"),
-    ("hintRight", "the rail on the right edge, reading downward"),
+    ("hintTextUpper", "hint labels in capitals"),
+    ("railUpper", "the console's rail in capitals"),
+    ("railRight", "the rail on the right edge, reading downward"),
 ];
 
 /// What control the console should draw for a key. The key decides the control,
@@ -779,8 +787,8 @@ mod tests {
         // `default { }` states which LAYER its children belong to — the numbers a
         // section is reset to — and nothing else. Parsing treats them as the same
         // groups, so a key cannot behave differently for having moved inside.
-        let wrapped = parse("default {\n    bar {\n        height 16\n    }\n}\n").unwrap();
-        let plain = parse("bar {\n    height 16\n}\n").unwrap();
+        let wrapped = parse("default {\n    status {\n        height 16\n    }\n}\n").unwrap();
+        let plain = parse("status {\n    height 16\n}\n").unwrap();
         assert_eq!(wrapped, plain);
         assert_eq!(wrapped["statusHeight"], json!(16));
     }
@@ -800,7 +808,7 @@ mod tests {
     #[test]
     fn machine_layer_overrides_the_user_layer() {
         let dir = tempfile::tempdir().unwrap();
-        let default = write(dir.path(), "default.kdl", "bar {\n    height 16\n}\n");
+        let default = write(dir.path(), "default.kdl", "status {\n    height 16\n}\n");
         let user = write(dir.path(), "user.kdl", "keys {\n    f \"hint\"\n}\n");
         let local = write(dir.path(), "local.kdl", "keys {\n    f \"pageDown\"\n}\n");
         let cfg = load(&default, &user, &local).unwrap();
@@ -813,7 +821,7 @@ mod tests {
         let default = write(
             dir.path(),
             "default.kdl",
-            r##"bar {
+            r##"status {
     font "12px monospace"
     height 16
     bg "#000000"
@@ -824,7 +832,7 @@ scroll { stepLines 3 }
         let user = write(
             dir.path(),
             "user.kdl",
-            r##"bar { bg "#ff0000" }
+            r##"status { bg "#ff0000" }
 "##,
         );
         let cfg = load(&default, &user, &no_local()).unwrap();
@@ -917,7 +925,7 @@ scroll { stepLines 3 }
             "default.kdl",
             r#"server { port 8899 }
 future-group { whatever 1 }
-bar { height 16 not-a-known-child "x" }
+status { height 16 not-a-known-child "x" }
 "#,
         );
         let user = write(dir.path(), "user.kdl", "");
@@ -938,7 +946,7 @@ bar { height 16 not-a-known-child "x" }
         let default = write(
             dir.path(),
             "default.kdl",
-            r#"bar { height 16 }
+            r#"status { height 16 }
 hint { fontSize 12.0 }
 scroll { stepLines 4 }
 "#,
@@ -953,11 +961,11 @@ scroll { stepLines 4 }
     }
 
     #[test]
-    fn bar_blur_maps_to_status_blur_as_an_integer() {
+    fn status_blur_maps_to_a_status_blur_integer() {
         // The bar's frosted-glass radius: `blur 12` in the file, an integer flat
         // key (the extension reads it as a px number; 0 = translucency only).
         let dir = tempfile::tempdir().unwrap();
-        let default = write(dir.path(), "default.kdl", "bar { blur 12 }\n");
+        let default = write(dir.path(), "default.kdl", "status { blur 12 }\n");
         let user = write(dir.path(), "user.kdl", "");
         let cfg = load(&default, &user, &no_local()).unwrap();
         assert_eq!(cfg["statusBlur"], json!(12));
@@ -965,11 +973,11 @@ scroll { stepLines 4 }
     }
 
     #[test]
-    fn bar_colour_keeps_the_alpha_it_was_written_with() {
+    fn status_colour_keeps_the_alpha_it_was_written_with() {
         // The alpha is part of the colour, not a second knob: 0.15 read as 0 would
         // erase the bar, and a separate opacity field used to overwrite this one.
         let dir = tempfile::tempdir().unwrap();
-        let default = write(dir.path(), "default.kdl", "bar { bg \"oklch(0 0 0 / 0.15)\" }\n");
+        let default = write(dir.path(), "default.kdl", "status { bg \"oklch(0 0 0 / 0.15)\" }\n");
         let user = write(dir.path(), "user.kdl", "");
         let cfg = load(&default, &user, &no_local()).unwrap();
         assert_eq!(cfg["statusBg"], json!("oklch(0 0 0 / 0.15)"));

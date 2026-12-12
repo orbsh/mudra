@@ -29,9 +29,9 @@ pub struct Ui {
     pub thumbnails: bool,
     /// one nesting level of the page tree, in em
     pub indent: f64,
-    /// the side rail's labels in capitals (config.kdl `hint.upper`)
+    /// the side rail's labels in capitals (config.kdl `rail.upper`)
     pub upper: bool,
-    /// the rail on the right edge instead of the left (config.kdl `hint.right`)
+    /// the rail on the right edge instead of the left (config.kdl `rail.right`)
     pub right: bool,
     /// the console's own colours (config.kdl `console { }`)
     pub theme: Theme,
@@ -97,10 +97,10 @@ const THEME_VARS: &[(&str, &str)] = &[
 pub fn apply_theme_push(patch: &serde_json::Map<String, serde_json::Value>) {
     // One key in this push is not a colour. The rail's case sets a keyword on the
     // root, and `false`/`null` both mean the file's answer — the stylesheet's `none`.
-    if let Some(v) = patch.get("hintUpper") {
+    if let Some(v) = patch.get("railUpper") {
         apply_side_case(v.as_bool().unwrap_or(false));
     }
-    if let Some(v) = patch.get("hintRight") {
+    if let Some(v) = patch.get("railRight") {
         apply_rail_side(v.as_bool().unwrap_or(false));
     }
     let Some(root) = web_sys::window()
@@ -172,9 +172,9 @@ pub async fn ui() -> Ui {
         #[serde(default = "default_indent")]
         indent: f64,
         #[serde(default)]
-        hintUpper: bool,
+        railUpper: bool,
         #[serde(default)]
-        hintRight: bool,
+        railRight: bool,
         #[serde(default)]
         consoleBg: String,
         #[serde(default)]
@@ -222,8 +222,8 @@ pub async fn ui() -> Ui {
         .map(|w| Ui {
             thumbnails: w.config.thumbnails,
             indent: w.config.indent,
-            upper: w.config.hintUpper,
-            right: w.config.hintRight,
+            upper: w.config.railUpper,
+            right: w.config.railRight,
             theme: Theme {
                 bg: w.config.consoleBg,
                 fg: w.config.consoleFg,

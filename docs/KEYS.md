@@ -174,7 +174,7 @@ textarea + `execCommand("copy")`。成功与否都在状态条上落一行字（
 
 `hintChars`（字符池，顺序即分配顺序；默认 `asdfghjkl;qwertyuiopzxcv`，含 `;`，池里每个
 字符都必须能敲进去）、`hintFontSize`、`statusHeight/Font/Fg/Bg`、
-`insertFg/Bg`、`hintFg/Bg`、`hintBorderColor`、`hintBorderWidth`、`hintBlur`（控制台里这几项都在 `hint` 段下：`fg`/`bg`/`borderColor`/`borderWidth`/`blur`——标签的边框与模糊是自己的，不再借 `bar { blur }`）、`hintOpacity`（默认 0.42——标签是毛玻璃，页面的字透过来但被模糊掉；1 退回不透明的小块，0.3 更透、白字开始吃力）、`hintUpper`（开关，默认 true——控制台侧栏那排竖排标签用大写字母显示）、`hintRight`（开关，默认 false——侧栏放在右边；左边的标签逆时针旋转、自下而上读，右边的顺时针旋转、自上而下读，旋转跟着边而不是另开一项）、`statusBlur`（默认 12，状态条、命令面板与 hint 标签共用）、
+`insertFg/Bg`、`hintFg/Bg`、`hintBorderColor`、`hintBorderWidth`、`hintBlur`（控制台里这几项都在 `hint` 段下：`fg`/`bg`/`borderColor`/`borderWidth`/`blur`——标签的边框与模糊是自己的，不再借 `status { blur }`）、`hintOpacity`（默认 0.42——标签是毛玻璃，页面的字透过来但被模糊掉；1 退回不透明的小块，0.3 更透、白字开始吃力）、`hintTextUpper`（开关，默认 false——hint 标签的文字用大写字母显示；字符池仍是小写，变的只是画出来的字形）、`railUpper`/`railRight`（控制台侧栏的开关，在文件里自成一节 `rail`：`upper` 默认 true 用大写，`right` 默认 false 放左缘——左边的标签逆时针旋转、自下而上读，右边的顺时针旋转、自上而下读，旋转跟着边而不是另开一项）、`statusBlur`（默认 12，状态条、命令面板与 hint 标签共用）、
 `cmdBg`/`cmdFg`/`cmdOpacity`/`cmdScrollbar`（命令面板的色相、文字色、alpha、候选列表滚动条宽度 px）、
 `progressHeight`（默认 2）/`progressColors`（纯色填充，颜色随进度从首色走到末色；默认 `oklch(0.832 0.159 83), oklch(0.765 0.158 110.8)`，黄→绿）、
 `seqTimeout`（序列等待毫秒数，默认 1200）、
@@ -196,9 +196,9 @@ textarea + `execCommand("copy")`。成功与否都在状态条上落一行字（
 四角 4px 圆角，**只显示右侧那段状态**——`title · url · 滚动百分比`（消息态改成一整行提示）。
 ctx、数字前缀、模式名、tag 胶囊都不再画：chip 让掉了左半边，模式只从底色色相看出来。
 **颜色**：chip 底色默认 `oklch(0 0 0 / 0.1)`（insert 模式 `oklch(0.931 0 0 / 0.1)`），
-**alpha 写在颜色里**，没有第二个透明度旋钮——`bar { opacity }` 已被删除：它接管 A 通道后，
+**alpha 写在颜色里**，没有第二个透明度旋钮——`status { opacity }` 已被删除：它接管 A 通道后，
 配置里写的 alpha 和控制台色卡的 A 滑块都失效了，一个数两个旋钮，颜色那个输。毛玻璃半径是
-`bar { blur }`（`0` = 只留半透明），hint 标签有自己的 `hint { blur }`。
+`status { blur }`（`0` = 只留半透明），hint 标签有自己的 `hint { blur }`。
 **命令模式是另一块面，颜色也是它自己的**：`:` 弹出居中浮动面板（`#mudra-cmdpanel`：上沿
 `100vh / 3`、最大高度同为 `100vh / 3`（到 2/3 处为止）、宽 `50vw`、6px 圆角 + 投影），输入行
 （`#mudra-cmdline`）在面板顶部，候选列表（`#mudra-cmdbox`）占满余下空间并在面板内滚动。
@@ -212,7 +212,7 @@ chip 隐去（`visibility:hidden`），免得两处读数。`insertBg`/`insertFg
 那个（alpha 不参与判色——半透明下真实底色是网页内容，静态算不出来，所以按配置的色相判）；
 写死别的颜色即锁死。**hint 标签（`s` 的小方块）也是毛玻璃**：底色 `hintBg`（默认 gruvbox
 暗灰 `oklch(0.277 0 0)`——亮色配低 alpha 只显得发白，暗色配模糊才读得出"玻璃"）、alpha 走
-`hint.opacity`（默认 0.42——页面上的字透过来、被 `bar { blur }` 糊掉，白字仍要一眼读到），
+`hint.opacity`（默认 0.42——页面上的字透过来、被 `status { blur }` 糊掉，白字仍要一眼读到），
 模糊半径与 chip、命令面板共用；边缘另有两道一像素线（暗灰 0.45 的外环 + 白 0.2 的内亮），
 否则这个 alpha 下看不出标签到哪里为止。文字色按 `hintFg`（`"auto"` 时按 `hintBg` 亮度取黑/白，
 暗底色即白字）。insert 模式的多输入框 picker 用同一套。

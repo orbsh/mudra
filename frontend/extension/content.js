@@ -1473,6 +1473,9 @@
     "-webkit-backdrop-filter:var(--mudra-hint-frost)",
     "backdrop-filter:var(--mudra-hint-frost)",
     "box-shadow:var(--mudra-hint-ring)",
+    // the label's case, from `hint.textUpper`; a token so a push repaints labels
+    // already on screen
+    "text-transform:var(--mudra-hint-tt,none)",
   ];
 
   // Letter sequences: hintChars pool + short codes first (initials bias toward the pool head, the one-hand zone)
