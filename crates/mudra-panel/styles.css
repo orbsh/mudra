@@ -160,12 +160,21 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 }
 .chip .x:hover { opacity: 1; }
 .lmenu { display: flex; flex-direction: column; min-width: 88px; }
+/* A row is the tag's own name (a pick) plus, when the tag has children, the `›` that
+   opens its level: two verbs, two hit areas, so picking a parent stays possible. */
+.frow { display: flex; align-items: stretch; }
 .fitem {
-  text-align: left; background: none; border: none; color: var(--fg); font-size: 11px;
+  flex: 1; text-align: left; background: none; border: none; color: var(--fg); font-size: 11px;
   padding: 3px 6px; border-radius: 4px; cursor: pointer; white-space: nowrap;
 }
 .fitem:hover { background: var(--panel); }
 .fitem.on { background: var(--on); color: oklch(0.344 0.007 48.5); }
+.fitem.up { color: var(--muted); }
+.fgo {
+  flex: 0 0 auto; width: 14px; padding: 0; border: none; border-radius: 4px;
+  background: none; color: var(--muted); font-size: 11px; line-height: 1; cursor: pointer;
+}
+.fgo:hover { color: var(--fg); background: var(--panel); }
 .chip { display: inline-flex; align-items: center; height: var(--cap-h); background: var(--chip); border: 1px solid var(--line);
         color: var(--fg); border-radius: 12px; padding: 0 7px; cursor: pointer; font-size: 11px; line-height: 1;
         flex: 0 0 auto; white-space: nowrap; }

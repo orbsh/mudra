@@ -395,6 +395,9 @@ struct PickCtx {
     /// What the rows highlight. A signal, not a snapshot: picking a tag has to move the
     /// mark on the row that was picked, and the popup is not rebuilt by the pick.
     chosen: ReadSignal<Arc<Vec<u32>>>,
+    /// The level being listed — a tag path, or "" for the forest's shallowest level.
+    /// `..` and a row's `›` move it; that is the whole of "multi-level".
+    level: RwSignal<String>,
 }
 
 /// One popup: a list of picks, a column picker, or the tag picker, drawn either at the
@@ -529,7 +532,10 @@ pub fn App() -> impl IntoView {
                 title: None,
                 items: Arc::new(Vec::new()),
                 cols: None,
-                pick: Some(Arc::new(PickCtx { chosen: filters })),
+                pick: Some(Arc::new(PickCtx {
+                    chosen: filters,
+                    level: RwSignal::new(String::new()),
+                })),
                 cb: toggle.with_value(Arc::clone),
             }));
         })
@@ -1019,7 +1025,10 @@ pub fn App() -> impl IntoView {
                 title: None,
                 items: Arc::new(Vec::new()),
                 cols: None,
-                pick: Some(Arc::new(PickCtx { chosen })),
+                pick: Some(Arc::new(PickCtx {
+                    chosen,
+                    level: RwSignal::new(String::new()),
+                })),
                 cb,
             }));
         })
@@ -1564,15 +1573,39 @@ pub fn App() -> impl IntoView {
                         if let Some(p) = m.pick.clone() {
                             let levels = tag_levels(&roots.get());
                             let chosen = p.chosen.get();
+                            let level = p.level.get();
+                            // the signal is Copy; the Arc around the ctx is not, and the
+                            // rows' handlers outlive this branch
+                            let lvl = p.level;
                             let mut out: Vec<AnyView> = Vec::new();
-                            for (id, label, path) in flat_rows(&levels) {
-                                let on = chosen.contains(&id);
-                                let cb = Arc::clone(&m.cb);
+                            // `..` is the way out of a level: one step up, never a pick.
+                            if !level.is_empty() {
+                                let up = parent_of(&level).to_string();
                                 out.push(
                                     view! {
-                                        <button class="fitem" class:on=on title=path
-                                            on:click=move |_| (cb)(id)
-                                        >{label}</button>
+                                        <button class="fitem up" title=up.clone()
+                                            on:click=move |_| lvl.set(up.clone())
+                                        >".."</button>
+                                    }
+                                    .into_any(),
+                                );
+                            }
+                            for (id, label, kids, path) in level_rows(&levels, &level) {
+                                let on = chosen.contains(&id);
+                                let cb = Arc::clone(&m.cb);
+                                let go = path.clone();
+                                out.push(
+                                    view! {
+                                        <div class="frow">
+                                            <button class="fitem" class:on=on title=path
+                                                on:click=move |_| (cb)(id)
+                                            >{label}</button>
+                                            {kids.then(|| view! {
+                                                <button class="fgo" title="open this level"
+                                                    on:click=move |_| lvl.set(go.clone())
+                                                >"›"</button>
+                                            })}
+                                        </div>
                                     }
                                     .into_any(),
                                 );
@@ -2304,15 +2337,27 @@ fn tag_levels(roots: &[TagNode]) -> Vec<(usize, u32, String)> {
     out
 }
 
-/// The level the tag picker lists: the forest's own shallowest one, which is what
-/// "one level" means before there is a level to drill from. Labels are their own names
-/// and the path is the tooltip; a tag with children is listed like any other.
-fn flat_rows(levels: &[(usize, u32, String)]) -> Vec<(u32, String, String)> {
+fn parent_of(path: &str) -> &str {
+    path.rsplit_once("::").map(|(p, _)| p).unwrap_or("")
+}
+
+/// One level of the forest as the tag picker draws it: `(id, label, has_children, path)`.
+/// Labels are the level's own names — the path is what the tooltip says — and a tag with
+/// children carries the flag that gives its row a `›`.
+///
+/// The empty level is the forest's shallowest one, not `parent == ""`: a forest whose
+/// tags all live one segment down (`situation::inbox`) has no depth-1 entries at all, and
+/// a `＋` that opens onto nothing is worse than no `＋`.
+fn level_rows(levels: &[(usize, u32, String)], level: &str) -> Vec<(u32, String, bool, String)> {
     let top = levels.iter().map(|(d, _, _)| *d).min().unwrap_or(1);
     levels
         .iter()
-        .filter(|(d, _, _)| *d == top)
-        .map(|(_, id, p)| (*id, p.rsplit("::").next().unwrap_or(p).to_string(), p.clone()))
+        .filter(|(d, _, p)| if level.is_empty() { *d == top } else { parent_of(p) == level })
+        .map(|(_, id, p)| {
+            let label = p.rsplit("::").next().unwrap_or(p).to_string();
+            let kids = levels.iter().any(|(_, _, q)| parent_of(q) == p.as_str());
+            (*id, label, kids, p.clone())
+        })
         .collect()
 }
 
