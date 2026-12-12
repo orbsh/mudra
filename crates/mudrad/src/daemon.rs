@@ -1612,7 +1612,15 @@ pub async fn thumbs(d: Arc<Daemon>) {
 /// background TAB in that browser, created and closed over CDP, so nothing is
 /// raised. When nothing holds it, a headless browser opens the page and is
 /// killed after the shot.
+/// One capture at a time. A headless browser announces its port in its
+/// `user-data-dir` (`DevToolsActivePort`), and two captures into the same context
+/// share that directory: the second overwrites the first's file, the loser then
+/// talks to the winner's page and writes its title on the wrong row (measured:
+/// three collects a second apart all came back titled `nope.invalid`).
+static CAPTURE_ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 async fn capture_collected(d: Arc<Daemon>, job: crate::control::CollectJob) {
+    let _one = CAPTURE_ONE_AT_A_TIME.lock().await;
     /// A headless browser needs a moment to boot and list its target.
     const WAIT_TARGET: std::time::Duration = std::time::Duration::from_secs(15);
     /// The load event, then whatever the page does next.
@@ -1660,13 +1668,48 @@ async fn capture_collected(d: Arc<Daemon>, job: crate::control::CollectJob) {
         profile.clone()
     };
     let proxy = crate::config::browser_proxy(&d.config_default);
-    let Ok(port) = crate::spawn::free_port(9200, 200) else {
-        return;
-    };
-    let mut cmd =
-        crate::spawn::build_headless_command(&job.url, &dir, Some(port), proxy.as_deref());
+    // A `DevToolsActivePort` left by an earlier browser points at a port nobody
+    // listens on any more; reading it is how a capture talks to the dead instead of
+    // the living. The browser we are about to start writes its own.
+    let _ = std::fs::remove_file(dir.join("DevToolsActivePort"));
+    // The port is the browser's to pick and to announce: `--remote-debugging-port=0`
+    // makes it write the real one into `DevToolsActivePort`. Choosing a number here
+    // is a race — two captures can pick the same free port before either browser
+    // binds it, and the loser then talks to the winner's page: it read the other
+    // url's title and wrote it on this row (measured: two collects a second apart
+    // both ended up called `nope.invalid`).
+    let mut cmd = crate::spawn::build_headless_command(&job.url, &dir, Some(0), proxy.as_deref());
     let Ok(pid) = crate::spawn::spawn_detached(&mut cmd) else {
         return;
+    };
+    let port = {
+        let file = dir.join("DevToolsActivePort");
+        let deadline = std::time::Instant::now() + WAIT_TARGET;
+        let mut found: Option<u16> = None;
+        while std::time::Instant::now() < deadline && found.is_none() {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            found = std::fs::read_to_string(&file).ok().and_then(|s| {
+                s.lines()
+                    .next()
+                    .and_then(|l| l.trim().parse::<u16>().ok())
+            });
+        }
+        match found {
+            Some(p) => p,
+            None => {
+                let mut rt = d.rt.lock().await;
+                let _ = rt.kill(pid);
+                drop(rt);
+                if let Some(s) = scratch {
+                    let _ = std::fs::remove_dir_all(s);
+                }
+                eprintln!(
+                    "[mudrad] collect {}: headless never announced a port",
+                    job.page
+                );
+                return;
+            }
+        }
     };
     let target = {
         let deadline = std::time::Instant::now() + WAIT_TARGET;
@@ -1678,9 +1721,17 @@ async fn capture_collected(d: Arc<Daemon>, job: crate::control::CollectJob) {
                 rt.list_targets(port).ok()
             };
             found = rows.and_then(|rows| {
-                rows.iter()
-                    .find(|t| t.get("type").and_then(|v| v.as_str()) == Some("page"))
-                    .and_then(|t| t.get("id").and_then(|v| v.as_str()))
+                let pages: Vec<&serde_json::Value> = rows
+                    .iter()
+                    .filter(|t| t.get("type").and_then(|v| v.as_str()) == Some("page"))
+                    .collect();
+                // the tab we asked for, not just the first one: a browser may open
+                // an about:blank or an error page beside it
+                let hit = pages
+                    .iter()
+                    .find(|t| t.get("url").and_then(|v| v.as_str()) == Some(job.url.as_str()))
+                    .or_else(|| if pages.len() == 1 { pages.first() } else { None });
+                hit.and_then(|t| t.get("id").and_then(|v| v.as_str()))
                     .map(str::to_string)
             });
         }
@@ -1830,7 +1881,12 @@ fn copy_profile(src: &std::path::Path, dst: &std::path::Path) -> Result<(), Stri
     if !status.success() {
         return Err(format!("cp {} exited {status}", src.display()));
     }
-    for lock in ["SingletonLock", "SingletonSocket", "SingletonCookie"] {
+    for lock in [
+        "SingletonLock",
+        "SingletonSocket",
+        "SingletonCookie",
+        "DevToolsActivePort",
+    ] {
         let _ = std::fs::remove_file(dst.join(lock));
     }
     Ok(())
