@@ -594,6 +594,11 @@ impl Runtime for Real {
                 "format": "webp",
                 "quality": quality,
                 "clip": {"x": 0, "y": 0, "width": vw, "height": vh, "scale": scale},
+                // The clip is exactly the viewport, so there is nothing beyond it
+                // worth capturing — and asking for it makes Chromium resize the
+                // view to render the page in one surface, which the reader sees as
+                // the window shivering every time a picture is taken.
+                "captureBeyondViewport": false,
             }),
         )?
         else {

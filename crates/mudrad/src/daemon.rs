@@ -1448,6 +1448,24 @@ async fn reap_thumbs(d: &Arc<Daemon>) {
         }
         keep
     };
+    // A capture that died mid-way leaves its profile copy behind, and nothing
+    // else in the daemon knows that directory exists. Anything in it older than
+    // this is debris: a capture lives minutes, not the better part of an hour.
+    if let Some(root) = d.thumbs_dir.parent().map(|p| p.join("capture-profile"))
+        && let Ok(entries) = std::fs::read_dir(&root)
+    {
+        for e in entries.flatten() {
+            let stale = e
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|m| m.elapsed().ok())
+                .is_some_and(|age| age > std::time::Duration::from_secs(600));
+            if stale {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+    }
     let Ok(dir) = std::fs::read_dir(&d.thumbs_dir) else {
         return;
     };
@@ -1605,77 +1623,78 @@ async fn capture_collected(d: Arc<Daemon>, job: crate::control::CollectJob) {
         let rt = d.rt.lock().await;
         rt.profile_dir(&job.ctx)
     };
-    // A browser that is still starting has not written its lock yet, and one that
-    // just died left the old lock behind: both read as "nobody holds this
-    // profile". While the profile IS held, the honest answer is to wait for its
-    // port rather than to start a second browser that would only be refused.
-    let mut live = crate::spawn::live_instance(&profile);
-    for _ in 0..12 {
-        if live.is_some() || !crate::spawn::profile_in_use(&profile) {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-        live = crate::spawn::live_instance(&profile);
-    }
-    let mut headless: Option<u32> = None;
-    let (port, target) = match live {
-        Some((_pid, port)) => match {
-            let mut rt = d.rt.lock().await;
-            rt.open_target(port, &job.url)
-        } {
-            Ok(t) => (port, t),
-            Err(e) => {
-                eprintln!("[mudrad] collect {}: tab: {e}", job.page);
-                return;
+    // The picture is taken in a browser nobody watches: headless, on the
+    // context's own profile, so its cookies make the picture the page the
+    // reader would see. A profile belongs to ONE browser, and the interesting
+    // case is the one where the reader has a window open — then the headless
+    // browser opens a reflinked COPY of the profile instead. The other way,
+    // a tab in the running browser, is not a background open at all: in app
+    // mode Chromium gives a new target a window of its own (measured,
+    // `/json/new`: five windows became six), which is the window this must
+    // never raise.
+    let held = crate::spawn::profile_in_use(&profile);
+    let mut scratch: Option<std::path::PathBuf> = None;
+    let dir = if held {
+        // A browser that is still starting has not written its files yet: wait
+        // for its port so the copy is of a profile rather than of a directory
+        // half formed.
+        for _ in 0..12 {
+            if crate::spawn::live_instance(&profile).is_some() {
+                break;
             }
-        },
-        None if crate::spawn::profile_in_use(&profile) => {
-            // Somebody holds this profile but serves no port we can read. Loading
-            // it anyway would fight the lock and produce a page nobody saw.
-            eprintln!(
-                "[mudrad] collect {}: profile held but no devtools port",
-                job.page
-            );
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
+        let root = d
+            .thumbs_dir
+            .parent()
+            .map(|p| p.join("capture-profile"))
+            .unwrap_or_else(|| d.thumbs_dir.join("capture-profile"));
+        let copy = root.join(job.page.to_string());
+        if let Err(e) = copy_profile(&profile, &copy) {
+            eprintln!("[mudrad] collect {}: {e}", job.page);
             return;
         }
-        None => {
-            let proxy = crate::config::browser_proxy(&d.config_default);
-            let Ok(port) = crate::spawn::free_port(9200, 200) else {
-                return;
-            };
-            let mut cmd = crate::spawn::build_headless_command(
-                &job.url,
-                &profile,
-                Some(port),
-                proxy.as_deref(),
-            );
-            let Ok(pid) = crate::spawn::spawn_detached(&mut cmd) else {
-                return;
-            };
-            let deadline = std::time::Instant::now() + WAIT_TARGET;
-            let mut found: Option<String> = None;
-            while std::time::Instant::now() < deadline && found.is_none() {
-                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-                let rows = {
-                    let mut rt = d.rt.lock().await;
-                    rt.list_targets(port).ok()
-                };
-                found = rows.and_then(|rows| {
-                    rows.iter()
-                        .find(|t| t.get("type").and_then(|v| v.as_str()) == Some("page"))
-                        .and_then(|t| t.get("id").and_then(|v| v.as_str()))
-                        .map(str::to_string)
-                });
-            }
-            let Some(t) = found else {
+        scratch = Some(copy.clone());
+        copy
+    } else {
+        profile.clone()
+    };
+    let proxy = crate::config::browser_proxy(&d.config_default);
+    let Ok(port) = crate::spawn::free_port(9200, 200) else {
+        return;
+    };
+    let mut cmd =
+        crate::spawn::build_headless_command(&job.url, &dir, Some(port), proxy.as_deref());
+    let Ok(pid) = crate::spawn::spawn_detached(&mut cmd) else {
+        return;
+    };
+    let target = {
+        let deadline = std::time::Instant::now() + WAIT_TARGET;
+        let mut found: Option<String> = None;
+        while std::time::Instant::now() < deadline && found.is_none() {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            let rows = {
                 let mut rt = d.rt.lock().await;
-                let _ = rt.kill(pid);
-                eprintln!("[mudrad] collect {}: headless never listed a page", job.page);
-                return;
+                rt.list_targets(port).ok()
             };
-            headless = Some(pid);
-            (port, t)
+            found = rows.and_then(|rows| {
+                rows.iter()
+                    .find(|t| t.get("type").and_then(|v| v.as_str()) == Some("page"))
+                    .and_then(|t| t.get("id").and_then(|v| v.as_str()))
+                    .map(str::to_string)
+            });
         }
+        let Some(t) = found else {
+            let mut rt = d.rt.lock().await;
+            let _ = rt.kill(pid);
+            drop(rt);
+            if let Some(s) = scratch {
+                let _ = std::fs::remove_dir_all(s);
+            }
+            eprintln!("[mudrad] collect {}: headless never listed a page", job.page);
+            return;
+        };
+        t
     };
 
     // The title the browser gave the page, and the shape of what is on it. The
@@ -1764,17 +1783,57 @@ async fn capture_collected(d: Arc<Daemon>, job: crate::control::CollectJob) {
         d.publish_store(&mut store);
     }
     let _ = shape;
-    // Put the browser away: the tab was ours, the headless process was ours.
-    match headless {
-        Some(pid) => {
-            let mut rt = d.rt.lock().await;
-            let _ = rt.kill(pid);
+    // Put the browser away — the process was ours, and so was the copy of the
+    // profile it opened.
+    {
+        let mut rt = d.rt.lock().await;
+        let _ = rt.kill(pid);
+    }
+    if let Some(s) = scratch {
+        // The browser we just killed may still be letting go of its files, and a
+        // directory that fills up again between rmdir's own retries would leave a
+        // profile copy per collected page. Try again; say so if it will not go.
+        for _ in 0..10 {
+            if !s.exists() || std::fs::remove_dir_all(&s).is_ok() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         }
-        None => {
-            let mut rt = d.rt.lock().await;
-            let _ = rt.close_target(port, &target);
+        if s.exists() {
+            eprintln!(
+                "[mudrad] collect {}: profile copy {} left behind",
+                job.page,
+                s.display()
+            );
         }
     }
+}
+
+/// Copy a profile the capture may open. The data blocks themselves are shared
+/// (reflink), so this is metadata until one side writes; the lock files are
+/// left behind because a copy that carried the live browser's `SingletonLock`
+/// would be refused by the browser that opens it.
+fn copy_profile(src: &std::path::Path, dst: &std::path::Path) -> Result<(), String> {
+    let _ = std::fs::remove_dir_all(dst);
+    if let Some(parent) = dst.parent()
+        && let Err(e) = std::fs::create_dir_all(parent)
+    {
+        return Err(format!("mkdir {}: {e}", parent.display()));
+    }
+    let status = std::process::Command::new("cp")
+        .arg("-a")
+        .arg("--reflink=auto")
+        .arg(src)
+        .arg(dst)
+        .status()
+        .map_err(|e| format!("cp {}: {e}", src.display()))?;
+    if !status.success() {
+        return Err(format!("cp {} exited {status}", src.display()));
+    }
+    for lock in ["SingletonLock", "SingletonSocket", "SingletonCookie"] {
+        let _ = std::fs::remove_file(dst.join(lock));
+    }
+    Ok(())
 }
 
 /// Record a picture just taken: the first one starts the watch window, and the
