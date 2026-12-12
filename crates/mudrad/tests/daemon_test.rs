@@ -119,7 +119,7 @@ fn config_endpoint_returns_loaded_layers_on_200() {
     // wiring would be invisible).
     let dir = tempfile::TempDir::new().unwrap();
     let default = dir.path().join("default.kdl");
-    std::fs::write(&default, "bar {\n    height 16\n}\n").unwrap();
+    std::fs::write(&default, "status {\n    height 16\n}\n").unwrap();
     let user = dir.path().join("user.kdl"); // does not exist: optional layer
     let (status, body): (u16, String) = mudrad::daemon::config_response(
         &default,
@@ -163,7 +163,7 @@ fn config_endpoint_folds_in_the_machine_layer() {
     // declaring, so an unread machine layer empties chrome.storage.
     let dir = tempfile::TempDir::new().unwrap();
     let default = dir.path().join("default.kdl");
-    std::fs::write(&default, "bar {\n    height 16\n}\n").unwrap();
+    std::fs::write(&default, "status {\n    height 16\n}\n").unwrap();
     let local = dir.path().join("local.kdl");
     std::fs::write(&local, "keys {\n    f \"hint\"\n    F \"hintNew\"\n}\n").unwrap();
     let (status, body) = mudrad::daemon::config_response(
@@ -187,7 +187,7 @@ fn config_endpoint_surfaces_broken_file_as_500() {
     // a 200 with an empty config the extension would silently ignore.
     let dir = tempfile::TempDir::new().unwrap();
     let default = dir.path().join("default.kdl");
-    std::fs::write(&default, "bar { font \"unterminated }\n").unwrap(); // string never closes
+    std::fs::write(&default, "status { font \"unterminated }\n").unwrap(); // string never closes
     let (status, body) = mudrad::daemon::config_response(
         &default,
         &dir.path().join("no-user.kdl"),

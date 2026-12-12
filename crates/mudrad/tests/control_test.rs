@@ -391,14 +391,14 @@ fn a_section_reset_hands_its_keys_back_to_the_file() {
     // the section's defaults are the FILE's: this harness config carries one
     std::fs::write(
         h._dir.path().join("config.kdl"),
-        "default {\n    bar {\n        height 20\n    }\n}\n",
+        "default {\n    status {\n        height 20\n    }\n}\n",
     )
     .unwrap();
     h.verb("/setting_set", json!({"key": "statusHeight", "value": "18"}))
         .unwrap();
     let _ = h.announced();
 
-    let r = h.verb("/setting_reset", json!({"group": "bar"})).unwrap();
+    let r = h.verb("/setting_reset", json!({"group": "status"})).unwrap();
     assert_eq!(r["cleared"], json!(["statusHeight"]), "{r}");
     let a = h.announced().expect("the reset says what came back");
     assert_eq!(
