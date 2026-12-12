@@ -55,7 +55,7 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
    scroll with their rows and need to hold the top edge. */
 .hdr { position: sticky; top: 0; z-index: 2; background: var(--bg);
        display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
-       min-height: var(--hdr-h); padding: 4px 12px; border-bottom: 1px solid var(--line); }
+       min-height: var(--hdr-h); padding: 4px; border-bottom: 1px solid var(--line); }
 .hdr-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
 /* a button in the bar is a pill of the shared height, like every other control
    in a strip: at its own padding it pushed the hooks bar to 37px while the tree
@@ -201,7 +201,7 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 .node { display: flex; flex-direction: column; padding-left: calc(var(--indent) * var(--depth, 0)); }
 /* Row height is the row's own padding, and the padding is a view setting (three steps, the
    `--rowpad` written on the tree by the header's ≡ button). */
-.ncard { padding: var(--rowpad, 2px) 10px; cursor: pointer; }
+.ncard { padding: var(--rowpad, 2px) 0; cursor: pointer; }
 .ncard:hover { background: var(--panel); }
 /* The page this console last activated. A click has to leave a mark: the row is
    what you pressed, and the browser window it raised may be on another
