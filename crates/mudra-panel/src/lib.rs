@@ -387,8 +387,18 @@ struct MenuAnchor {
     leaf: bool,
 }
 
-/// One popup: a list of picks, or a column picker, drawn either at the pointer or
-/// from the capsule that opened it.
+/// The tag picker's own state: what the rows highlight. The list itself is read from
+/// the forest when the popup draws, so a re-pull cannot leave the menu showing tags
+/// that no longer exist.
+#[derive(Clone)]
+struct PickCtx {
+    /// What the rows highlight. A signal, not a snapshot: picking a tag has to move the
+    /// mark on the row that was picked, and the popup is not rebuilt by the pick.
+    chosen: ReadSignal<Arc<Vec<u32>>>,
+}
+
+/// One popup: a list of picks, a column picker, or the tag picker, drawn either at the
+/// pointer or from the capsule that opened it.
 #[derive(Clone)]
 struct Menu {
     x: f64,
@@ -401,6 +411,9 @@ struct Menu {
     /// path the tooltip. A picker over the whole tree has no level to drill
     /// from, so it shows the levels themselves, side by side.
     cols: Option<Arc<Vec<(String, Vec<(u32, String, String)>)>>>,
+    /// when set, the popup lists ONE level of the forest and toggles membership:
+    /// the header's filter and a row's own tags open this same control.
+    pick: Option<Arc<PickCtx>>,
     cb: Arc<dyn Fn(u32) + Send + Sync>,
 }
 
@@ -471,8 +484,6 @@ pub fn App() -> impl IntoView {
         let (_c, _i, _u, d) = ui.tree_state();
         signal(d == 0)
     };
-    // The filter pill's menu: open while the pointer is on it. Local state, never persisted.
-    let (fmenu, set_fmenu) = signal(false);
     // row density: three steps of the row's own padding. A view setting, so it lives in the same
     // localStorage cache as the filters and survives a reload.
     let (row_pad, set_row_pad) = {
@@ -489,33 +500,40 @@ pub fn App() -> impl IntoView {
     let (hidden, set_hidden) = signal(None::<u32>);
 
     let (filters, set_filters) = signal(Arc::new(ui.filters()));
-    // The two verbs of that menu, built once: "pick" switches the whole filter to one tag (a second
-    // click on the one already alone clears it), "clear" drops it. As Arcs they can be cloned into
-    // per-item handlers without moving the UI cache out of the render closure.
-    // StoredValue, not Arc: it is Copy, so a render closure (which must be `Fn`) can capture it
-    // and still build a fresh handler per row without moving anything out.
-    let pick_filter: StoredValue<Arc<dyn Fn(u32) + Send + Sync>> = StoredValue::new({
-        let ui = ui.clone();
-        Arc::new(move |id: u32| {
-            let cur = filters.get_untracked();
-            let next: Vec<u32> = if cur.len() == 1 && cur[0] == id {
-                Vec::new()
-            } else {
-                vec![id]
-            };
-            set_filters.set(Arc::new(next.clone()));
-            ui.save_filters(&next);
-        })
-    });
-    let clear_filter: StoredValue<Arc<dyn Fn() + Send + Sync>> = StoredValue::new({
-        let ui = ui.clone();
-        Arc::new(move || {
-            set_filters.set(Arc::new(Vec::new()));
-            ui.save_filters(&[]);
-        })
-    });
     let (collapsed, set_collapsed) = signal(Arc::new(ui.collapsed()));
     let (menu, set_menu) = signal(None::<Menu>);
+    // The tag picker when it serves the FILTER: one toggle per tag (several tags all have
+    // to match), and the popup anchored at the pointer. The same popup serves a page row's
+    // own tags; only the callback differs.
+    let toggle_filter: StoredValue<Arc<dyn Fn(u32) + Send + Sync>> = StoredValue::new({
+        let ui = ui.clone();
+        Arc::new(move |id: u32| {
+            let mut cur: Vec<u32> = filters.get_untracked().as_ref().clone();
+            match cur.iter().position(|x| *x == id) {
+                Some(pos) => {
+                    cur.remove(pos);
+                }
+                None => cur.push(id),
+            }
+            set_filters.set(Arc::new(cur.clone()));
+            ui.save_filters(&cur);
+        })
+    });
+    let open_filter_picker: StoredValue<Arc<dyn Fn(f64, f64) + Send + Sync>> = StoredValue::new({
+        let toggle = toggle_filter;
+        Arc::new(move |x: f64, y: f64| {
+            set_menu.set(Some(Menu {
+                x,
+                y,
+                anchor: None,
+                title: None,
+                items: Arc::new(Vec::new()),
+                cols: None,
+                pick: Some(Arc::new(PickCtx { chosen: filters })),
+                cb: toggle.with_value(Arc::clone),
+            }));
+        })
+    });
     // Escape closes the popup. A click on the background already dismisses it
     // (the panel's root handler); the keyboard has no background to click, and
     // a menu you cannot cancel without moving the pointer is a trap.
@@ -959,6 +977,7 @@ pub fn App() -> impl IntoView {
                 y: at.top + at.h,
                 anchor: Some(at),
                 title: None,
+                pick: None,
                 items: Arc::new(siblings),
                 cols: None,
                 cb: Arc::new(move |id: u32| {
@@ -975,68 +994,34 @@ pub fn App() -> impl IntoView {
     // from the daemon's own scan. A page's tags are a set, not a place, so there
     // is no "current level" here to centre a neighbourhood on: the picker shows
     // the levels themselves and every entry is assignable in one click.
+    // The row's `＋` opens the same picker the header's filter does — one level, a toggle
+    // per tag — and only the callback differs: it writes the page's whole tag list.
     let add_tag: Arc<dyn Fn(u64, Vec<u32>, f64, f64) + Send + Sync> = {
         let (set_menu, set_tags) = (set_menu, Arc::clone(&set_tags));
         Arc::new(move |page_id: u64, cur: Vec<u32>, x: f64, y: f64| {
             let set_tags = Arc::clone(&set_tags);
-            spawn_local(async move {
-                let levels = match http::tag_layers().await {
-                    Ok(l) => l,
-                    Err(e) => {
-                        // The popup is the only surface this path has, and an
-                        // empty click reads as "nothing happened": the reason is
-                        // shown where the menu would have been. (An older daemon
-                        // answers "unknown endpoint /tag_layers".)
-                        set_menu.set(Some(Menu {
-                            x,
-                            y,
-                            anchor: None,
-                            title: Some("tags unavailable".into()),
-                            items: Arc::new(vec![(0, e)]),
-                            cols: None,
-                            cb: Arc::new(move |_| set_menu.set(None)),
-                        }));
-                        return;
+            let (chosen, set_chosen) = signal(Arc::new(cur));
+            let cb: Arc<dyn Fn(u32) + Send + Sync> = Arc::new(move |id: u32| {
+                let mut next: Vec<u32> = chosen.get_untracked().as_ref().clone();
+                match next.iter().position(|t| *t == id) {
+                    Some(pos) => {
+                        next.remove(pos);
                     }
-                };
-                let mut cols: Vec<(String, Vec<(u32, String, String)>)> = Vec::new();
-                for col in levels {
-                    if col.is_empty() {
-                        continue;
-                    }
-                    // the column shows the last segment; the full path is the
-                    // tooltip, so a name never has to spell its way home
-                    let items: Vec<(u32, String, String)> = col
-                        .into_iter()
-                        .map(|(id, path)| {
-                            let label = path.rsplit("::").next().unwrap_or(&path).to_string();
-                            (id, label, path)
-                        })
-                        .collect();
-                    cols.push((String::new(), items));
+                    None => next.push(id),
                 }
-                if cols.is_empty() {
-                    set_menu.set(None);
-                    return;
-                }
-                let cur = Arc::new(cur);
-                set_menu.set(Some(Menu {
-                    x,
-                    y,
-                    anchor: None,
-                    title: Some("Assign tag".into()),
-                    items: Arc::new(Vec::new()),
-                    cols: Some(Arc::new(cols)),
-                    cb: Arc::new(move |picked: u32| {
-                        let mut next: Vec<u32> = (*cur).clone();
-                        if !next.contains(&picked) {
-                            next.push(picked);
-                        }
-                        (set_tags)(page_id, next);
-                        set_menu.set(None);
-                    }),
-                }));
+                set_chosen.set(Arc::new(next.clone()));
+                set_tags(page_id, next);
             });
+            set_menu.set(Some(Menu {
+                x,
+                y,
+                anchor: None,
+                title: None,
+                items: Arc::new(Vec::new()),
+                cols: None,
+                pick: Some(Arc::new(PickCtx { chosen })),
+                cb,
+            }));
         })
     };
 
@@ -1254,70 +1239,59 @@ pub fn App() -> impl IntoView {
                                 }
                             }
                         />
+                        // The tag control is ONE control in both places: the header's filter and
+                        // a page row's tags draw the same chips and the same circled `＋`, and
+                        // the `＋` opens the same one-level list. Here the chips are the filter
+                        // (every chip has to match — AND), in the row they are the page's tags.
+                        // At rest there is nothing but the `＋`.
                         <div class="filts">
-                            // The pill names ONE level — the one being filtered — and hovering it
-                            // opens the three levels around that one: the parent's candidates, this
-                            // level's, and the child's. A column that does not exist is not drawn, so
-                            // a root selection shows two columns and a leaf shows two as well.
-                            <span
-                                class="fpath-wrap"
-                                on:mouseenter=move |_| set_fmenu.set(true)
-                                on:mouseleave=move |_| set_fmenu.set(false)
-                            >
-                                <button
-                                    class="fpath"
-                                    title="the level you filter at — hover for the levels around it; click to clear"
-                                    on:click=move |_| clear_filter.with_value(|f| f())
-                                >
-                                    {move || level_label(&roots.get(), &filters.get())}
-                                </button>
-                                <Show when=move || fmenu.get()>
-                                    {move || {
-                                        let levels = tag_levels(&roots.get());
-                                        let sel = selected_path(&levels, &filters.get());
-                                        let cols = level_cols(&levels, &sel);
-                                        let heads = ["parent", "this level", "child"];
-                                        let mut out: Vec<AnyView> = Vec::new();
-                                        for (i, col) in cols.iter().enumerate() {
-                                            if col.is_empty() {
-                                                continue;
-                                            }
-                                            let mut items: Vec<AnyView> = Vec::new();
-                                            for (id, path) in col {
-                                                let id = *id;
-                                                let on = filters.get().contains(&id);
-                                                let label =
-                                                    path.rsplit("::").next().unwrap_or(path).to_string();
-                                                let full = path.clone();
-
-                                                items.push(
-                                                    view! {
-                                                        <button
-                                                            class="fitem"
-                                                            class:on=on
-                                                            title=full
-                                                            on:click=move |_| {
-                                                                pick_filter.with_value(|f| f(id))
-                                                            }
-                                                        >{label}</button>
+                            <For
+                                each={
+                                    let by_id = by_id;
+                                    move || {
+                                        let m = by_id.get();
+                                        filters.get()
+                                            .iter()
+                                            .filter_map(|id| m.get(id).cloned())
+                                            .filter(|n| plain_tag(n))
+                                            .collect::<Vec<Arc<TagNode>>>()
+                                    }
+                                }
+                                key=|n| n.id
+                                children={
+                                    let toggle_filter = toggle_filter;
+                                    move |t: Arc<TagNode>| {
+                                        let id = t.id;
+                                        let title = t.path.clone().unwrap_or_default();
+                                        view! {
+                                            <span class="chip on" title=title>
+                                                {t.name.clone()}
+                                                <button class="x" title="drop this filter"
+                                                    on:click=move |e: leptos::ev::MouseEvent| {
+                                                        e.stop_propagation();
+                                                        toggle_filter.with_value(|f| f(id));
                                                     }
-                                                    .into_any(),
-                                                );
-                                            }
-                                            out.push(
-                                                view! {
-                                                    <div class="fcol">
-                                                        <div class="fcol-h">{heads[i]}</div>
-                                                        {items}
-                                                    </div>
-                                                }
-                                                .into_any(),
-                                            );
+                                                >"✕"</button>
+                                            </span>
                                         }
-                                        view! { <div class="fmenu">{out}</div> }
-                                    }}
-                                </Show>
-                            </span>
+                                    }
+                                }
+                            />
+                            <button class="b add"
+                                title="filter by tags — every tag you pick has to match"
+                                on:click=move |e: leptos::ev::MouseEvent| {
+                                    e.stop_propagation();
+                                    let (x, y) = e
+                                        .target()
+                                        .and_then(|t| t.dyn_ref::<web_sys::HtmlElement>().cloned())
+                                        .map(|el| {
+                                            let r = el.get_bounding_client_rect();
+                                            (r.left(), r.bottom() + 2.0)
+                                        })
+                                        .unwrap_or((e.client_x() as f64, e.client_y() as f64));
+                                    open_filter_picker.with_value(|f| f(x, y));
+                                }
+                            >"＋"</button>
                         </div>
                         // the two numbers as view controls: "at least n",
                         // and what the tree is ordered by. A page that fails a
@@ -1520,7 +1494,10 @@ pub fn App() -> impl IntoView {
         // An empty item list never renders: the popup used to show up as a
         // bare strip when the clicked level had no children to offer.
         <Show
-            when=move || menu.get().is_some_and(|m| !m.items.is_empty() || m.cols.is_some())
+            when=move || {
+                menu.get()
+                    .is_some_and(|m| !m.items.is_empty() || m.cols.is_some() || m.pick.is_some())
+            }
             fallback=|| ()
         >
             <div
@@ -1579,6 +1556,29 @@ pub fn App() -> impl IntoView {
                     </Show>
                     {move || {
                         let Some(m) = menu.get() else { return ().into_any() };
+                        // The tag picker: one level of the forest, one toggle per row.
+                        // The popup stays open — picking several tags is the point, and
+                        // a menu that closes on each pick makes that several open/pick
+                        // cycles. Whether a pick closes is the caller's choice (`cb`);
+                        // this shape never does.
+                        if let Some(p) = m.pick.clone() {
+                            let levels = tag_levels(&roots.get());
+                            let chosen = p.chosen.get();
+                            let mut out: Vec<AnyView> = Vec::new();
+                            for (id, label, path) in flat_rows(&levels) {
+                                let on = chosen.contains(&id);
+                                let cb = Arc::clone(&m.cb);
+                                out.push(
+                                    view! {
+                                        <button class="fitem" class:on=on title=path
+                                            on:click=move |_| (cb)(id)
+                                        >{label}</button>
+                                    }
+                                    .into_any(),
+                                );
+                            }
+                            return view! { <div class="lmenu">{out}</div> }.into_any();
+                        }
                         // Every item calls the menu's own callback: whether a pick
                         // closes the popup is the caller's business, not the view's.
                         match m.cols {
@@ -2277,20 +2277,6 @@ fn plain_tag(n: &TagNode) -> bool {
     n.rank.is_none() && n.rank_axis.is_none()
 }
 
-/// Depth-first lookup by id in a forest snapshot (the drill menus carry their
-/// own snapshot, so a re-pull cannot swap the tree under an open menu).
-fn find_tag(nodes: &[TagNode], id: u32) -> Option<&TagNode> {
-    for n in nodes {
-        if n.id == id {
-            return Some(n);
-        }
-        if let Some(hit) = find_tag(&n.children, id) {
-            return Some(hit);
-        }
-    }
-    None
-}
-
 /// The filter chips grouped by tag-tree prefix: `situation::inbox` and
 /// `situation::work` become one capsule whose head names the tree once,
 /// instead of the tree name being repeated in every chip. Order is first
@@ -2318,58 +2304,16 @@ fn tag_levels(roots: &[TagNode]) -> Vec<(usize, u32, String)> {
     out
 }
 
-fn parent_of(path: &str) -> &str {
-    path.rsplit_once("::").map(|(p, _)| p).unwrap_or("")
-}
-
-/// The selected tag's path, empty when nothing is filtered: the pill names THIS level.
-fn selected_path(levels: &[(usize, u32, String)], filters: &[u32]) -> String {
-    let Some(id) = filters.first() else {
-        return String::new();
-    };
+/// The level the tag picker lists: the forest's own shallowest one, which is what
+/// "one level" means before there is a level to drill from. Labels are their own names
+/// and the path is the tooltip; a tag with children is listed like any other.
+fn flat_rows(levels: &[(usize, u32, String)]) -> Vec<(u32, String, String)> {
+    let top = levels.iter().map(|(d, _, _)| *d).min().unwrap_or(1);
     levels
         .iter()
-        .find(|(_, i, _)| i == id)
-        .map(|(_, _, p)| p.clone())
-        .unwrap_or_default()
-}
-
-/// What the pill says: the filtered level, or `tags` at rest.
-fn level_label(roots: &[TagNode], filters: &[u32]) -> String {
-    let levels = tag_levels(roots);
-    let sel = selected_path(&levels, filters);
-    if sel.is_empty() { "tags".to_string() } else { sel }
-}
-
-/// The three columns around the selected level — `[parent, this level, child]`. Each column is the
-/// neighbourhood of the path at that depth (siblings of the parent, siblings of the selection, the
-/// selection's children), so moving one column left or right is moving one level in the same branch.
-fn level_cols(
-    levels: &[(usize, u32, String)],
-    sel: &str,
-) -> [Vec<(u32, String)>; 3] {
-    // The level with nothing selected is the shallowest one the forest actually has (a forest whose
-    // tags all live one segment down has no depth-1 entries at all).
-    let min_d = levels.iter().map(|(d, _, _)| *d).min().unwrap_or(1);
-    let d = levels
-        .iter()
-        .find(|(_, _, p)| p == sel)
-        .map(|(d, _, _)| *d)
-        .unwrap_or(min_d);
-    let sel_parent = parent_of(sel).to_string();
-    let mut cols: [Vec<(u32, String)>; 3] = [Vec::new(), Vec::new(), Vec::new()];
-    for (depth, id, path) in levels {
-        if d > 0 && *depth == d - 1 && parent_of(path) == parent_of(&sel_parent) {
-            cols[0].push((*id, path.clone()));
-        }
-        if *depth == d && (sel.is_empty() || parent_of(path) == sel_parent) {
-            cols[1].push((*id, path.clone()));
-        }
-        if !sel.is_empty() && *depth == d + 1 && parent_of(path) == sel {
-            cols[2].push((*id, path.clone()));
-        }
-    }
-    cols
+        .filter(|(d, _, _)| *d == top)
+        .map(|(_, id, p)| (*id, p.rsplit("::").next().unwrap_or(p).to_string(), p.clone()))
+        .collect()
 }
 
 /// Run `f` once, `ms` from now, cancelling whatever the same slot armed before.

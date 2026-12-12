@@ -150,32 +150,16 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 /* One pill, not a strip: nothing to scroll, and the menu that opens under it must NOT be clipped
    by its container (an `overflow-x: auto` here hid the whole cascade behind the header). */
 .filts { display: flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 0; }
-/* The filter is ONE pill naming the level you are at, not a strip of every tag: hovering it opens
-   the three levels around that one (parent / this level / child), each a column of candidates. A
-   column that does not exist is simply not drawn. */
-.fpath-wrap { position: relative; display: inline-flex; }
-.fpath {
-  height: var(--cap-h); background: var(--chip); border: 1px solid var(--line); border-radius: 12px;
-  padding: 0 10px; font-size: 11px; line-height: 1; color: var(--fg); cursor: pointer;
-  white-space: nowrap; max-width: 22em; overflow: hidden; text-overflow: ellipsis;
+/* The tag control: the header's filter and a page row's tags are the same shape — chips,
+   then a circled `＋`, and at rest nothing but the `＋`. The `＋` opens one level of the
+   forest in the shared popup (it cannot live in the row: the tree scrolls and would clip
+   an absolutely positioned menu). */
+.chip .x {
+  background: none; border: 0; color: inherit; opacity: .55; cursor: pointer;
+  font-size: 10px; line-height: 1; padding: 0 0 0 4px;
 }
-.fpath:hover { border-color: var(--sel); }
-.fmenu {
-  position: absolute; top: calc(var(--cap-h) + 4px); left: 0; z-index: 60;
-  display: flex; align-items: stretch; background: var(--bg);
-  border: 1px solid var(--line); border-radius: 7px; box-shadow: 0 6px 16px oklch(0 0 0 / 0.22);
-  padding: 4px;
-}
-/* The 4px gap above the menu is drawn, but it must not be a dead strip: the
-   pointer travels from the pill through it, and a strip that belongs to neither
-   side fires `mouseleave` and unmounts the menu before the hand arrives. The
-   bridge is part of the menu's own hit area (wiki §6). */
-.fmenu::before {
-  content: ""; position: absolute; left: 0; right: 0; top: -5px; height: 5px;
-}
-.fcol { display: flex; flex-direction: column; min-width: 88px; max-height: 320px; overflow-y: auto; padding: 4px; }
-.fcol + .fcol { border-left: 1px solid var(--line); }
-.fcol-h { font-size: 9px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); padding: 3px 6px 2px; }
+.chip .x:hover { opacity: 1; }
+.lmenu { display: flex; flex-direction: column; min-width: 88px; }
 .fitem {
   text-align: left; background: none; border: none; color: var(--fg); font-size: 11px;
   padding: 3px 6px; border-radius: 4px; cursor: pointer; white-space: nowrap;
