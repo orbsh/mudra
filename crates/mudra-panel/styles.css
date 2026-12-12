@@ -492,7 +492,12 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 }
 .set-sec:hover .set-reset { visibility: visible; }
 .set-sec h3 .set-reset:hover { color: var(--fg); background: var(--chip); }
-.set-row { position: relative; padding: 2px 0; }
+/* The row is a two-column grid: the name's column, then everything the key owns.
+   The help line starts where the slot does because it sits in that second column,
+   not because a hand-set 142px margin says so — 132px column + 10px gap, and the
+   grid does the arithmetic. */
+.set-row { position: relative; display: grid; grid-template-columns: 132px 1fr; column-gap: 10px;
+           grid-auto-rows: minmax(22px, auto); align-items: center; padding: 2px 0; }
 /* An open card hangs BELOW its row's box (it is absolute, so the rows below keep
    their place). That means the rows underneath are still drawn — and painted
    after this one, since every card used to sit at the same z-index. The card was
@@ -505,14 +510,17 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
    what keeping it open asked for. */
 .set-row:hover, .set-row.typing { z-index: 20; }
 .set-row.pin { z-index: 30; }
-.set-main { display: flex; align-items: center; gap: 10px; min-height: 22px; }
+/* `contents`: the name and the slot become the grid's own items, so there is no
+   wrapper between them and the columns — a nested container here would exist only to
+   hold the gap, which is the row's. */
+.set-main { display: contents; }
 .set-name {
-  flex: 0 0 132px; font-size: 12px; color: var(--fg);
+  font-size: 12px; color: var(--fg); min-width: 0;
   font-family: var(--mono, ui-monospace, monospace);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
 }
 .set-name:hover { color: var(--sel); }
-.set-help { margin: 1px 0 3px 142px; font-size: 10.5px; color: var(--muted); line-height: 1.35; }
+.set-help { grid-column: 2; padding: 1px 0 3px; font-size: 10.5px; color: var(--muted); line-height: 1.35; }
 .set-foot { margin-top: 14px; font-size: 11px; color: var(--muted); max-width: 62ch; line-height: 1.5; }
 
 /* read state: the value, exactly where it will stay */
