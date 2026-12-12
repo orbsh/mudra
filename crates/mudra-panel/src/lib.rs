@@ -76,6 +76,16 @@ type Roots = Arc<Vec<TagNode>>;
 type IdMap = Arc<HashMap<u32, std::sync::Arc<TagNode>>>;
 type Leaves = Arc<Vec<(u32, String)>>;
 
+/// One turn of the event loop, long enough for a DOM change to be laid out before it is measured.
+async fn turn() {
+    let p = js_sys::Promise::new(&mut |resolve, _reject| {
+        if let Some(win) = leptos::web_sys::window() {
+            let _ = win.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, 16);
+        }
+    });
+    let _ = wasm_bindgen_futures::JsFuture::from(p).await;
+}
+
 /// One row of the built page tree: the page, its nesting level, its
 /// children (already filtered/sorted), whether its subtree is expanded.
 #[derive(Clone)]
@@ -1448,6 +1458,12 @@ pub fn App() -> impl IntoView {
     // out. A scroll listener plus a post-render check rather than an IntersectionObserver: the
     // observer would want another web-sys feature for the same one line of arithmetic, and it does
     // not answer the "list shorter than the window" case any better than this does.
+    // Every view draws into the same <main class="tree">, so one view's offset is destroyed by
+    // whichever view follows it: a short one (the settings form, a two-row hook list) clamps the
+    // offset to its own height, and the reader comes back to a list already scrolled to the top.
+    // Each view therefore keeps its own place: saved as the reader scrolls, put back when that
+    // view comes up again.
+    let places: Rc<std::cell::RefCell<HashMap<String, i32>>> = Default::default();
     let tree_ref = NodeRef::<leptos::html::Main>::new();
     let maybe_grow = {
         let tree = tree;
@@ -1486,6 +1502,38 @@ pub fn App() -> impl IntoView {
             );
         });
     }
+    // Putting the place back. The scroller takes an offset only as deep as what it holds, so the
+    // offset is applied and then re-applied on the following frames while the box is still too
+    // short: a view whose rows arrive over HTTP (the settings form, the event log) is empty for a
+    // turn or two after the swap, and an empty box would clamp the offset to zero. The loop stops
+    // as soon as the box can hold it, when the reader has scrolled past it, or when another view
+    // comes up.
+    {
+        let places = places.clone();
+        Effect::new(move |_| {
+            let name = view.get();
+            let y = places.borrow().get(&name).copied().unwrap_or(0);
+            if y <= 0 {
+                return;
+            }
+            spawn_local(async move {
+                for _ in 0..40 {
+                    if view.get_untracked() != name {
+                        break;
+                    }
+                    let Some(el) = tree_ref.get_untracked() else {
+                        break;
+                    };
+                    let room = el.scroll_height() - el.client_height();
+                    let _ = el.set_scroll_top(y);
+                    if room >= y || el.scroll_top() > y {
+                        break;
+                    }
+                    turn().await;
+                }
+            });
+        });
+    }
     // The mark must already be right before the first scroll: overflow is only
     // known once the rows are in the DOM, so it is measured a turn later and
     // again whenever the list changes length.
@@ -1496,6 +1544,9 @@ pub fn App() -> impl IntoView {
             style=move || format!("--rowpad: {}px", row_pad.get())
             on:scroll=move |_ev| {
                 maybe_grow();
+                if let Some(el) = tree_ref.get_untracked() {
+                    places.borrow_mut().insert(view.get_untracked(), el.scroll_top());
+                }
             }
         >
             <Show when=move || view.get() == "page" fallback=|| ()>
