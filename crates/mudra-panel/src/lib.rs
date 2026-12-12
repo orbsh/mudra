@@ -446,6 +446,9 @@ struct PickCtx {
 struct Menu {
     x: f64,
     y: f64,
+    /// the height of the control that opened this popup (0 when it opened at the
+    /// pointer): a popup that has no room below stands on that control's top edge
+    h: f64,
     anchor: Option<MenuAnchor>,
     title: Option<String>,
     items: Arc<Vec<(u32, String)>>,
@@ -491,7 +494,7 @@ struct RowCtx {
     /// finishing a brief: the row and every link it brought in, in one act
     brief_done: Arc<dyn Fn(u64) + Send + Sync>,
     open_seg: Arc<dyn Fn(PageInfo, TagNode, usize, MenuAnchor) + Send + Sync>,
-    add_tag: Arc<dyn Fn(u64, Vec<u32>, f64, f64) + Send + Sync>,
+    add_tag: Arc<dyn Fn(u64, Vec<u32>, f64, f64, f64) + Send + Sync>,
     /// Both sides of the tag picker's hover: the row's `＋` keeps it open while the
     /// pointer is on it and only arms the close, so the hand can cross into the list.
     tag_hover: Arc<dyn Fn(bool) + Send + Sync>,
@@ -577,12 +580,14 @@ pub fn App() -> impl IntoView {
             ui.save_filters(&cur);
         })
     });
-    let open_filter_picker: StoredValue<Arc<dyn Fn(f64, f64) + Send + Sync>> = StoredValue::new({
+    let open_filter_picker: StoredValue<Arc<dyn Fn(f64, f64, f64) + Send + Sync>> =
+        StoredValue::new({
         let toggle = toggle_filter;
-        Arc::new(move |x: f64, y: f64| {
+        Arc::new(move |x: f64, y: f64, h: f64| {
             set_menu.set(Some(Menu {
                 x,
                 y,
+                h,
                 anchor: None,
                 title: None,
                 items: Arc::new(Vec::new()),
@@ -1055,6 +1060,7 @@ pub fn App() -> impl IntoView {
             set_menu.set(Some(Menu {
                 x: at.left,
                 y: at.top + at.h,
+                h: 0.0,
                 anchor: Some(at),
                 title: None,
                 pick: None,
@@ -1077,9 +1083,9 @@ pub fn App() -> impl IntoView {
     // the levels themselves and every entry is assignable in one click.
     // The row's `＋` opens the same picker the header's filter does — one level, a toggle
     // per tag — and only the callback differs: it writes the page's whole tag list.
-    let add_tag: Arc<dyn Fn(u64, Vec<u32>, f64, f64) + Send + Sync> = {
+    let add_tag: Arc<dyn Fn(u64, Vec<u32>, f64, f64, f64) + Send + Sync> = {
         let (set_menu, set_tags) = (set_menu, Arc::clone(&set_tags));
-        Arc::new(move |page_id: u64, cur: Vec<u32>, x: f64, y: f64| {
+        Arc::new(move |page_id: u64, cur: Vec<u32>, x: f64, y: f64, h: f64| {
             let set_tags = Arc::clone(&set_tags);
             let (chosen, set_chosen) = signal(Arc::new(cur));
             let cb: Arc<dyn Fn(u32) + Send + Sync> = Arc::new(move |id: u32| {
@@ -1096,6 +1102,7 @@ pub fn App() -> impl IntoView {
             set_menu.set(Some(Menu {
                 x,
                 y,
+                h,
                 anchor: None,
                 title: None,
                 items: Arc::new(Vec::new()),
@@ -1190,7 +1197,7 @@ pub fn App() -> impl IntoView {
         set_state: Arc::clone(&set_state),
         brief_done: Arc::clone(&brief_done),
         open_seg: Arc::clone(&open_seg),
-        add_tag: Arc::clone(&add_tag),
+        add_tag: Arc::clone(&add_tag) as Arc<dyn Fn(u64, Vec<u32>, f64, f64, f64) + Send + Sync>,
         tag_hover: Arc::clone(&tag_hover),
         hover,
         hover_end,
@@ -1386,15 +1393,15 @@ pub fn App() -> impl IntoView {
                                     let open = open_filter_picker;
                                     move |e: leptos::ev::MouseEvent| {
                                         hover_keep();
-                                        let (x, y) = e
+                                        let (x, y, h) = e
                                             .target()
                                             .and_then(|t| t.dyn_ref::<web_sys::HtmlElement>().cloned())
                                             .map(|el| {
                                                 let r = el.get_bounding_client_rect();
-                                                (r.left(), r.bottom() + 2.0)
+                                                (r.left(), r.bottom() + 2.0, r.height())
                                             })
-                                            .unwrap_or((e.client_x() as f64, e.client_y() as f64));
-                                        open.with_value(|f| f(x, y));
+                                            .unwrap_or((e.client_x() as f64, e.client_y() as f64, 0.0));
+                                        open.with_value(|f| f(x, y, h));
                                     }
                                 }
                                 on:mouseleave={
@@ -1403,15 +1410,15 @@ pub fn App() -> impl IntoView {
                                 }
                                 on:click=move |e: leptos::ev::MouseEvent| {
                                     e.stop_propagation();
-                                    let (x, y) = e
+                                    let (x, y, h) = e
                                         .target()
                                         .and_then(|t| t.dyn_ref::<web_sys::HtmlElement>().cloned())
                                         .map(|el| {
                                             let r = el.get_bounding_client_rect();
-                                            (r.left(), r.bottom() + 2.0)
+                                            (r.left(), r.bottom() + 2.0, r.height())
                                         })
-                                        .unwrap_or((e.client_x() as f64, e.client_y() as f64));
-                                    open_filter_picker.with_value(|f| f(x, y));
+                                        .unwrap_or((e.client_x() as f64, e.client_y() as f64, 0.0));
+                                    open_filter_picker.with_value(|f| f(x, y, h));
                                 }
                             >{tf::plus()}</button>
                         </div>
@@ -1646,11 +1653,21 @@ pub fn App() -> impl IntoView {
                             // head, so the popup contains what opened it and nothing
                             // on the row moves.
                             Some(a) => format!("left:{:.1}px;top:{:.1}px", a.left, a.top),
-                            None => format!(
-                                "left:{}px;top:{}px",
-                                m.x,
-                                m.y.min((window_height() - 336.0).max(8.0))
-                            ),
+                            None => {
+                                // Open downward while there is room for the tallest the
+                                // picker can grow to; otherwise stand the popup on the
+                                // control's TOP edge (its bottom = the control's top
+                                // minus the 2px gap the opener already added). The old
+                                // clamp line put a menu opened near the bottom of the
+                                // window in the middle of the screen.
+                                let ih = window_height();
+                                if m.y + 340.0 <= ih {
+                                    format!("left:{}px;top:{}px", m.x, m.y)
+                                } else {
+                                    let bottom = (ih - m.y + m.h + 4.0).max(4.0);
+                                    format!("left:{}px;bottom:{bottom}px", m.x)
+                                }
+                            }
                         })
                         .unwrap_or_default()
                 }
@@ -2535,15 +2552,15 @@ fn page_node(nd: Node, cx: RowCtx, depth: usize) -> AnyView {
                     let cur_tags = Arc::clone(&cur_tags);
                     move |e: leptos::ev::MouseEvent| {
                         (hover)(true);
-                        let (x, y) = e
+                        let (x, y, h) = e
                             .target()
                             .and_then(|t| t.dyn_ref::<web_sys::HtmlElement>().cloned())
                             .map(|el| {
                                 let r = el.get_bounding_client_rect();
-                                (r.left(), r.bottom() + 2.0)
+                                (r.left(), r.bottom() + 2.0, r.height())
                             })
-                            .unwrap_or((e.client_x() as f64, e.client_y() as f64));
-                        (add_tag)(page_id, (*cur_tags).clone(), x, y);
+                            .unwrap_or((e.client_x() as f64, e.client_y() as f64, 0.0));
+                        (add_tag)(page_id, (*cur_tags).clone(), x, y, h);
                     }
                 }
                 on:mouseleave={
@@ -2562,6 +2579,7 @@ fn page_node(nd: Node, cx: RowCtx, depth: usize) -> AnyView {
                             (*cur_tags).clone(),
                             e.client_x() as f64,
                             e.client_y() as f64,
+                            0.0,
                         );
                     }
                 }>{tf::plus()}</button>

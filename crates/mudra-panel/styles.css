@@ -156,12 +156,22 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
    hid the whole cascade behind the header. */
 .filts {
   display: flex; align-items: center; gap: 3px; flex: 0 1 auto; min-width: 0;
-  height: var(--cap-h); box-sizing: border-box; padding: 0;
+  /* One small margin, the same on all four sides and between the children. The frame
+     edge to the capsule is border(1) + padding(2) = 3, so the gap is 3 too: the `＋` is
+     equally far from the capsule and from the right edge. */
+  height: auto; box-sizing: border-box; padding: 2px;
   border: 1px solid var(--line); border-radius: 9px; overflow: visible;
 }
 .filts.only { border-color: transparent; }
 /* inside the pill a capsule is not a second pill: the strip is the frame */
-.filts .capsule { border: none; border-radius: 7px; }
+/* The wrapper carries the filter's tooltip, and an inline span would add its line-height
+   above and below the capsule — the pill grew to 24px with the capsule sitting low in it.
+   As a flex box it has no baseline of its own: the margins stay the padding's 2px. */
+.fcap { display: flex; align-items: center; }
+/* inside the pill a capsule is not a second pill: the strip is the frame. 14px inside a
+   14 + 2 + 2 + 2(border) pill — the row's own size, so both surfaces are one control. */
+.filts .capsule { border: none; border-radius: 7px; height: 14px; font-size: 10.5px; }
+.filts .b.add { width: 14px; height: 14px; font-size: 10.5px; }
 /* A filter is a name, not a set of controls: its segments are not clickable here
    (the row's are — there a segment opens its level's menu). */
 .filts .capsule .seg { cursor: default; }
@@ -179,7 +189,8 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 .capsule:focus-within .cp-x, .capsule:focus-within .cp-close { opacity: 1; }
 /* The picker is a cascade: the level you are at, then one card per level you hovered
    into. A gap, not a hairline — the cards stand apart the way menu levels do. */
-.lcols { display: flex; align-items: flex-start; gap: 6px; }
+/* No gap: a submenu stands against the level that opened it, the way a menu does. */
+.lcols { display: flex; align-items: flex-start; }
 /* Each level is its own rectangle. It starts where the row that opened it sits: `--top`
    is that row's y, and the `- 4px` is this card's own top padding, so the first row of a
    submenu lands exactly on its parent's line instead of 4px under it. */
@@ -281,7 +292,8 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
    (read, remove, add), so it reads as one box and the ＋ closes it on the right. */
 .tags { display: flex; align-items: center; gap: 3px; flex: 0 1 auto; min-width: 0;
         overflow-x: auto; scrollbar-width: none;
-        height: 18px; box-sizing: border-box; padding: 0;
+        /* the same 3px frame as the filter strip: padding + border on four sides, gap between */
+        height: auto; box-sizing: border-box; padding: 2px;
         border: 1px solid var(--line); border-radius: 9px; }
 /* Nothing to enclose yet: the ＋ stands alone, and it is the ring then — the
    pill's own outline would be a second circle around nothing. */
@@ -374,13 +386,21 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
    the dividers run the full height, and every child is itself a flex box, so
    its glyph sits on the centre line instead of on the text baseline — the
    height therefore stays `--cap-h` no matter which glyph is inside. */
-.capsule { display: inline-flex; align-items: stretch; flex: 0 0 auto;
+.capsule { position: relative; display: inline-flex; align-items: stretch; flex: 0 0 auto;
                   height: var(--cap-h); font-size: 11px; line-height: 1;
                   background: var(--chip); border: 1px solid var(--line);
                   border-radius: 12px; overflow: hidden; }
 .capsule > * { display: flex; align-items: center; height: auto; padding: 0 6px; white-space: nowrap; }
-.cp-x { background: none; border: none; color: var(--red); cursor: pointer; padding: 0 5px; font-size: 10px; opacity: .7; }
-.cp-x:hover { opacity: 1; }
+/* The ✕ floats over the capsule's left edge instead of being a cell inside it: laid out,
+   it took exactly the space its hiding was meant to save and left a gap that read as a
+   hole. Absolutely placed, the capsule is as wide as its name and nothing else. */
+.capsule > .cp-x {
+  position: absolute; left: 1px; top: 50%; transform: translateY(-50%);
+  width: 12px; height: 12px; display: flex; align-items: center; justify-content: center;
+  background: var(--chip); border-radius: 50%; border: none; padding: 0;
+  color: var(--red); font-size: 9px; line-height: 1; cursor: pointer; opacity: 0;
+}
+.capsule > .cp-x:hover { opacity: 1; }
 .seg { padding: 0 7px; cursor: pointer; border-right: 1px solid var(--line); }
 .seg:hover { background: var(--hover); }
 .seg.leaf { background: oklch(0.471 0.082 215.8 / 0.12); }
