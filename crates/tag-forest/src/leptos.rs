@@ -36,10 +36,13 @@ pub type PickCb = Arc<dyn Fn(i32) + Send + Sync>;
 /// `leaf_only` is the caller's choice of name, not of identity: the capsule is
 /// always handed the whole path (`[a, b, c, d]`) and a click still reports the real
 /// depth, so "d" opens "d"'s menu whether or not its parents are drawn.
+///
+/// `on_seg` is optional: without it a segment is a word, not a control. A tag is
+/// added or deleted; nothing here moves one to another parent.
 pub fn capsule(
     path: String,
     leaf_only: bool,
-    on_seg: SegCb,
+    on_seg: Option<SegCb>,
     on_remove: Option<VoidCb>,
     on_add_child: Option<VoidCb>,
 ) -> impl IntoView {
@@ -66,13 +69,19 @@ pub fn capsule(
                 .map(|(i, seg)| {
                     let cls = if i == last { "seg leaf" } else { "seg" };
                     let seg = seg.clone();
-                    let on_seg = Arc::clone(&on_seg);
-                    view! {
-                        <span class=cls on:click={move |e: leptos::ev::MouseEvent| {
-                            if let Some(el) = e.current_target().and_then(|t| t.dyn_ref::<HtmlElement>().cloned()) {
-                                (on_seg)(i, &el);
+                    match on_seg.as_ref() {
+                        Some(cb) => {
+                            let cb = Arc::clone(cb);
+                            view! {
+                                <span class=cls on:click={move |e: leptos::ev::MouseEvent| {
+                                    if let Some(el) = e.current_target().and_then(|t| t.dyn_ref::<HtmlElement>().cloned()) {
+                                        (cb)(i, &el);
+                                    }
+                                }}>{seg}</span>
                             }
-                        }}>{seg}</span>
+                            .into_any()
+                        }
+                        None => view! { <span class=cls>{seg}</span> }.into_any(),
                     }
                 })
                 .collect_view()}

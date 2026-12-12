@@ -383,19 +383,6 @@ fn index_forest(roots: &[TagNode]) -> ForestIndex {
 /// after a pick — assigning closes the menu, a drill level replaces it — so
 /// the view never closes it behind the callback's back.
 ///
-/// The capsule a menu belongs to: where it sits on screen and what it says. Present
-/// for a segment switch, so the card can be drawn FROM that capsule and contain it
-/// (aggregation, wiki §6); absent for the add picker, which opens at the pointer.
-#[derive(Clone)]
-struct MenuAnchor {
-    left: f64,
-    top: f64,
-    w: f64,
-    h: f64,
-    label: String,
-    leaf: bool,
-}
-
 /// The tag picker's own state: what the rows highlight. The list itself is read from
 /// the forest when the popup draws, so a re-pull cannot leave the menu showing tags
 /// that no longer exist.
@@ -449,8 +436,6 @@ struct Menu {
     /// the height of the control that opened this popup (0 when it opened at the
     /// pointer): a popup that has no room below stands on that control's top edge
     h: f64,
-    anchor: Option<MenuAnchor>,
-    title: Option<String>,
     items: Arc<Vec<(u32, String)>>,
     /// when set, the popup draws these columns instead of `items`: a head (may
     /// be empty) and entries as `(id, label, path)` — label is the last segment,
@@ -493,7 +478,6 @@ struct RowCtx {
     set_state: Arc<dyn Fn(u64, &'static str) + Send + Sync>,
     /// finishing a brief: the row and every link it brought in, in one act
     brief_done: Arc<dyn Fn(u64) + Send + Sync>,
-    open_seg: Arc<dyn Fn(PageInfo, TagNode, usize, MenuAnchor) + Send + Sync>,
     add_tag: Arc<dyn Fn(u64, Vec<u32>, f64, f64, f64) + Send + Sync>,
     /// Both sides of the tag picker's hover: the row's `＋` keeps it open while the
     /// pointer is on it and only arms the close, so the hand can cross into the list.
@@ -564,8 +548,8 @@ pub fn App() -> impl IntoView {
         }
     });
     // The tag picker when it serves the FILTER: one toggle per tag (several tags all have
-    // to match), and the popup anchored at the pointer. The same popup serves a page row's
-    // own tags; only the callback differs.
+    // to match), the popup opened at the control's own corner. The same popup serves a
+    // page row's tags; only the callback differs.
     let toggle_filter: StoredValue<Arc<dyn Fn(u32) + Send + Sync>> = StoredValue::new({
         let ui = ui.clone();
         Arc::new(move |id: u32| {
@@ -588,8 +572,6 @@ pub fn App() -> impl IntoView {
                 x,
                 y,
                 h,
-                anchor: None,
-                title: None,
                 items: Arc::new(Vec::new()),
                 cols: None,
                 pick: Some(Arc::new(PickCtx {
@@ -996,87 +978,6 @@ pub fn App() -> impl IntoView {
                 }
             });
         });
-    // segment click: sibling-switch menu (JS openSegMenu's drill by the path);
-    // the card is drawn from the clicked capsule and contains it, so the capsule
-    // never moves and the popup owns what opened it
-    let open_seg: Arc<dyn Fn(PageInfo, TagNode, usize, MenuAnchor) + Send + Sync> = {
-        let (roots, set_menu, set_tags) = (roots, set_menu, Arc::clone(&set_tags));
-        Arc::new(
-            move |p: PageInfo, node: TagNode, depth: usize, at: MenuAnchor| {
-            // clone the handle per call: this closure is `Fn`, the menu
-            // callback below owns its own clone
-            let set_tags = Arc::clone(&set_tags);
-            let parts: Vec<String> = node
-                .path
-                .clone()
-                .unwrap_or_default()
-                .split("::")
-                .map(str::to_string)
-                .collect();
-            // The menu offers the clicked segment's SIBLINGS, so step up to
-            // its parent first (the forest itself for the first segment):
-            // clicking `situation` lists the other roots, clicking `work`
-            // lists the other situation leaves. Labels are that level's own
-            // names — the whole list sits on one level, so repeating the
-            // parent path ("state::to-read") is noise.
-            let roots_now = roots.get();
-            let level: Vec<TagNode> = if depth == 0 {
-                (*roots_now).clone()
-            } else {
-                let mut cursor = match roots_now.iter().find(|r| r.name == parts[0]) {
-                    Some(r) => r.clone(),
-                    None => return,
-                };
-                let mut found = true;
-                for seg in parts.iter().skip(1).take(depth - 1) {
-                    match cursor.children.iter().find(|c| &c.name == seg) {
-                        Some(c) => cursor = c.clone(),
-                        None => {
-                            found = false;
-                            break;
-                        }
-                    }
-                }
-                if !found {
-                    return;
-                }
-                cursor.children
-            };
-            let siblings: Vec<(u32, String)> = level
-                .iter()
-                .filter(|c| plain_tag(c))
-                .map(|c| (c.id, c.name.clone()))
-                .collect();
-            // A level with nothing to switch to opens nothing — and closes
-            // whatever the previous segment opened: an empty popup drew a
-            // bare strip hanging under the segment.
-            if siblings.is_empty() {
-                set_menu.set(None);
-                return;
-            }
-            let tag_id = node.id;
-            let cur = p.tag_ids.clone();
-            let page_id = p.id;
-            set_menu.set(Some(Menu {
-                x: at.left,
-                y: at.top + at.h,
-                h: 0.0,
-                anchor: Some(at),
-                title: None,
-                pick: None,
-                items: Arc::new(siblings),
-                cols: None,
-                cb: Arc::new(move |id: u32| {
-                    let mut ids: Vec<u32> =
-                        cur.iter().copied().filter(|t| *t != tag_id).collect();
-                    ids.push(id);
-                    set_tags(page_id, ids);
-                    set_menu.set(None);
-                }),
-            }));
-            },
-        )
-    };
     // ＋ on the row: three columns — the tree's first three levels — straight
     // from the daemon's own scan. A page's tags are a set, not a place, so there
     // is no "current level" here to centre a neighbourhood on: the picker shows
@@ -1103,8 +1004,6 @@ pub fn App() -> impl IntoView {
                 x,
                 y,
                 h,
-                anchor: None,
-                title: None,
                 items: Arc::new(Vec::new()),
                 cols: None,
                 pick: Some(Arc::new(PickCtx {
@@ -1196,7 +1095,6 @@ pub fn App() -> impl IntoView {
         set_rank: Arc::clone(&set_rank),
         set_state: Arc::clone(&set_state),
         brief_done: Arc::clone(&brief_done),
-        open_seg: Arc::clone(&open_seg),
         add_tag: Arc::clone(&add_tag) as Arc<dyn Fn(u64, Vec<u32>, f64, f64, f64) + Send + Sync>,
         tag_hover: Arc::clone(&tag_hover),
         hover,
@@ -1369,15 +1267,13 @@ pub fn App() -> impl IntoView {
                                         let drop: tf::VoidCb = Arc::new(move || {
                                                         toggle_filter.with_value(|f| f(id));
                                         });
-                                        let no_pick: tf::SegCb =
-                                            Arc::new(|_: usize, _: &HtmlElement| {});
                                         view! {
                                             <span class="fcap" title=title>
                                                 {move || {
                                                     tf::capsule(
                                                         path.clone(),
                                                         chip_leaf.get(),
-                                                        Arc::clone(&no_pick),
+                                                        None,
                                                         Some(Arc::clone(&drop)),
                                                         None,
                                                     )
@@ -1639,7 +1535,6 @@ pub fn App() -> impl IntoView {
                     // around a box that changes size reads as an outline looking for
                     // something to contain.
                     Some(m) if m.pick.is_some() => "menu plain",
-                    Some(m) if m.anchor.is_some() => "menu anchored",
                     _ => "menu",
                 }
                 style=move || {
@@ -1647,26 +1542,18 @@ pub fn App() -> impl IntoView {
                         // never open past the bottom edge: the popup scrolls
                         // inside 320px, and a menu whose last rows sit under the
                         // window cannot be used at all
-                        .map(|m| match m.anchor {
-                            // The card IS the capsule's neighbourhood: it starts at
-                            // the capsule's own corner and draws the capsule as its
-                            // head, so the popup contains what opened it and nothing
-                            // on the row moves.
-                            Some(a) => format!("left:{:.1}px;top:{:.1}px", a.left, a.top),
-                            None => {
-                                // Open downward while there is room for the tallest the
-                                // picker can grow to; otherwise stand the popup on the
-                                // control's TOP edge (its bottom = the control's top
-                                // minus the 2px gap the opener already added). The old
-                                // clamp line put a menu opened near the bottom of the
-                                // window in the middle of the screen.
-                                let ih = window_height();
-                                if m.y + 340.0 <= ih {
-                                    format!("left:{}px;top:{}px", m.x, m.y)
-                                } else {
-                                    let bottom = (ih - m.y + m.h + 4.0).max(4.0);
-                                    format!("left:{}px;bottom:{bottom}px", m.x)
-                                }
+                        .map(|m| {
+                            // Open downward while there is room for the tallest the picker
+                            // can grow to; otherwise stand the popup on the control's TOP
+                            // edge (its bottom = the control's top minus the 2px gap the
+                            // opener already added). The old clamp line put a menu opened
+                            // near the bottom of the window in the middle of the screen.
+                            let ih = window_height();
+                            if m.y + 340.0 <= ih {
+                                format!("left:{}px;top:{}px", m.x, m.y)
+                            } else {
+                                let bottom = (ih - m.y + m.h + 4.0).max(4.0);
+                                format!("left:{}px;bottom:{bottom}px", m.x)
                             }
                         })
                         .unwrap_or_default()
@@ -1685,31 +1572,7 @@ pub fn App() -> impl IntoView {
                     }
                 }
             >
-                {move || {
-                    menu.get().and_then(|m| m.anchor).map(|a| {
-                        view! {
-                            <div class="menu-head">
-                                <span
-                                    class=if a.leaf { "seg leaf on" } else { "seg on" }
-                                    style=format!(
-                                        "width:{:.1}px;height:{:.1}px",
-                                        a.w,
-                                        a.h,
-                                    )
-                                >{a.label.clone()}</span>
-                            </div>
-                        }
-                    })
-                }}
                 <div class="menu-body">
-                    <Show
-                        when=move || menu.get().is_some_and(|m| m.title.is_some())
-                        fallback=|| ()
-                    >
-                        <div class="menu-title">
-                            {move || menu.get().and_then(|m| m.title).unwrap_or_default()}
-                        </div>
-                    </Show>
                     {move || {
                         let Some(m) = menu.get() else { return ().into_any() };
                         // The tag picker: one level of the forest, one toggle per row.
@@ -1735,23 +1598,6 @@ pub fn App() -> impl IntoView {
                                     let lvl = p.level;
                                     let tr = p.trail;
                                     let mut col: Vec<AnyView> = Vec::new();
-                                    // `..` belongs to this column only: it replaces the
-                                    // level with its parent, which the right-hand columns
-                                    // do not have (each of them IS a child level).
-                                    if !level.is_empty() {
-                                        let up = parent_of(&level).to_string();
-                                        col.push(
-                                            view! {
-                                                <button class="fitem up" title=up.clone()
-                                                    on:click=move |_| {
-                                                        lvl.set(up.clone());
-                                                        tr.set(Vec::new());
-                                                    }
-                                                >".."</button>
-                                            }
-                                            .into_any(),
-                                        );
-                                    }
                                     if level.is_empty() {
                                         // The forest's top is its roots: a path prefix, not a
                                         // tag, so its row opens a column instead of picking.
@@ -2478,7 +2324,6 @@ fn page_node(nd: Node, cx: RowCtx, depth: usize) -> AnyView {
                 key=|n| n.id
                 children={
                     let page = page.clone();
-                    let open_seg = Arc::clone(&cx.open_seg);
                     let set_tags = Arc::clone(&cx.set_tags);
                     let cur_tags = Arc::clone(&cur_tags);
                     move |t: Arc<TagNode>| {
@@ -2486,39 +2331,11 @@ fn page_node(nd: Node, cx: RowCtx, depth: usize) -> AnyView {
                         // captured Arcs/Vecs must be cloned into each
                         // callback rather than moved
                         let _ = &cur_tags;
-                        let open_seg = Arc::clone(&open_seg);
                         let set_tags = Arc::clone(&set_tags);
                         let path = t.path.clone().unwrap_or_default();
                         let tag = (*t).clone();
-                        let page2 = page.clone();
                         let page3 = page.clone();
                         let ids = page.tag_ids.clone();
-                        let on_seg: tf::SegCb = {
-                            let tag2 = tag.clone();
-                            let segs: Vec<String> = path
-                                .split("::")
-                                .map(str::to_string)
-                                .collect();
-                            Arc::new(move |depth: usize, el: &HtmlElement| {
-                                let r = el.get_bounding_client_rect();
-                                open_seg(
-                                    page2.clone(),
-                                    tag2.clone(),
-                                    depth,
-                                    MenuAnchor {
-                                        left: r.left(),
-                                        top: r.top(),
-                                        w: r.width(),
-                                        h: r.height(),
-                                        label: segs
-                                            .get(depth)
-                                            .cloned()
-                                            .unwrap_or_default(),
-                                        leaf: depth + 1 == segs.len(),
-                                    },
-                                );
-                            })
-                        };
                         let on_remove: tf::VoidCb = {
                             let tid = tag.id;
                             Arc::new(move || {
@@ -2534,7 +2351,7 @@ fn page_node(nd: Node, cx: RowCtx, depth: usize) -> AnyView {
                             tf::capsule(
                                 path.clone(),
                                 cx.row_leaf.get(),
-                                Arc::clone(&on_seg),
+                                None,
                                 Some(Arc::clone(&on_remove)),
                                 None,
                             )
