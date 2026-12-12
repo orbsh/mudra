@@ -29,19 +29,28 @@ pub type VoidCb = Arc<dyn Fn() + Send + Sync>;
 pub type PickCb = Arc<dyn Fn(i32) + Send + Sync>;
 
 /// Interactive capsule: leading ✕ (when a callback is given), one
-/// clickable `span.seg` per path level (last also `leaf`), trailing ＋
+/// clickable `span.seg` per displayed path level (last also `leaf`), trailing ＋
 /// (when given). Clicks stop propagation like the JS original, so row
 /// handlers don't fire through the capsule.
-pub fn capsule(path: String, on_seg: SegCb, on_remove: Option<VoidCb>, on_add_child: Option<VoidCb>) -> impl IntoView {
-    let segs: Vec<String> = crate::TagPath(&path).segments().map(str::to_string).collect();
+///
+/// `leaf_only` is the caller's choice of name, not of identity: the capsule is
+/// always handed the whole path (`[a, b, c, d]`) and a click still reports the real
+/// depth, so "d" opens "d"'s menu whether or not its parents are drawn.
+pub fn capsule(
+    path: String,
+    leaf_only: bool,
+    on_seg: SegCb,
+    on_remove: Option<VoidCb>,
+    on_add_child: Option<VoidCb>,
+) -> impl IntoView {
+    let segs: Vec<String> = crate::TagPath(&path)
+        .segments()
+        .map(str::to_string)
+        .collect();
     let last = segs.len().saturating_sub(1);
 
-    let remove = on_remove.map(|cb| {
-        move |_: leptos::ev::MouseEvent| cb()
-    });
-    let add = on_add_child.map(|cb| {
-        move |_: leptos::ev::MouseEvent| cb()
-    });
+    let remove = on_remove.map(|cb| move |_: leptos::ev::MouseEvent| cb());
+    let add = on_add_child.map(|cb| move |_: leptos::ev::MouseEvent| cb());
 
     view! {
         <span class="capsule" on:click=|e: leptos::ev::MouseEvent| {
@@ -51,7 +60,9 @@ pub fn capsule(path: String, on_seg: SegCb, on_remove: Option<VoidCb>, on_add_ch
             {remove.map(|cb| view! { <span class="cp-x" title="Delete this tag" on:click=cb>"✕"</span> })}
             {segs
                 .iter()
+                .cloned()
                 .enumerate()
+                .filter(|(i, _)| !leaf_only || *i == last)
                 .map(|(i, seg)| {
                     let cls = if i == last { "seg leaf" } else { "seg" };
                     let seg = seg.clone();
@@ -75,7 +86,11 @@ pub fn capsule(path: String, on_seg: SegCb, on_remove: Option<VoidCb>, on_add_ch
 // Reactive getters (`class=` attributes) cross leptos' Send bound even
 // on wasm — hosts pass closures over leptos signals (Send+Sync), never
 // over Rc/RefCell.
-pub fn chip(path: String, on: impl Fn() -> bool + 'static + Send + Sync, onclick: VoidCb) -> impl IntoView {
+pub fn chip(
+    path: String,
+    on: impl Fn() -> bool + 'static + Send + Sync,
+    onclick: VoidCb,
+) -> impl IntoView {
     view! {
         <button class=move || if on() { "chip on" } else { "chip" }
             on:click={move |_: leptos::ev::MouseEvent| onclick()}>{path}</button>

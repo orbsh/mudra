@@ -38,6 +38,8 @@ pub struct Ui {
     /// a tag names itself by its whole path (config.kdl `console.tagPath "full"`);
     /// the short answer is its last segment
     pub tag_path_full: bool,
+    /// the same for a page row's capsules (`console.rowTagPath`)
+    pub row_tag_path_full: bool,
 }
 
 /// The surface the console draws itself on. Empty means "not configured": the
@@ -106,9 +108,6 @@ pub fn apply_theme_push(patch: &serde_json::Map<String, serde_json::Value>) {
     if let Some(v) = patch.get("railRight") {
         apply_rail_side(v.as_bool().unwrap_or(false));
     }
-    if let Some(v) = patch.get("consoleTagPath") {
-        apply_tag_path(v.as_str());
-    }
     let Some(root) = web_sys::window()
         .and_then(|w| w.document())
         .and_then(|d| d.document_element())
@@ -129,18 +128,10 @@ pub fn apply_theme_push(patch: &serde_json::Map<String, serde_json::Value>) {
     }
 }
 
-/// `full` or `leaf`, one attribute on the root: the chip draws both labels and the
-/// stylesheet keeps the one this says, so the setting lands without rebuilding the view.
-pub fn apply_tag_path(value: Option<&str>) {
-    let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
-        return;
-    };
-    let Some(root) = doc.document_element() else { return };
-    let mode = match value {
-        Some(v) if v.eq_ignore_ascii_case("full") => "full",
-        _ => "leaf",
-    };
-    let _ = root.set_attribute("data-tagpath", mode);
+/// Does this setting ask a capsule to name itself by its whole path? Only `full`
+/// does; anything else (including nothing) means the leaf, the short name.
+pub fn wants_full_path(value: Option<&str>) -> bool {
+    matches!(value, Some(v) if v.eq_ignore_ascii_case("full"))
 }
 
 /// Write (or clear) one custom property on the document root. `None` clears it, so the
@@ -188,6 +179,7 @@ impl Default for Ui {
             theme: Theme::default(),
             // the short name: a strip of `situation::work` chips is a paragraph
             tag_path_full: false,
+            row_tag_path_full: false,
         }
     }
 }
@@ -217,6 +209,8 @@ pub async fn ui() -> Ui {
         consoleMuted: String,
         #[serde(default)]
         consoleTagPath: String,
+        #[serde(default)]
+        consoleRowTagPath: String,
     }
     fn default_indent() -> f64 {
         Ui::default().indent
@@ -255,6 +249,7 @@ pub async fn ui() -> Ui {
             upper: w.config.railUpper,
             right: w.config.railRight,
             tag_path_full: w.config.consoleTagPath.eq_ignore_ascii_case("full"),
+            row_tag_path_full: w.config.consoleRowTagPath.eq_ignore_ascii_case("full"),
             theme: Theme {
                 bg: w.config.consoleBg,
                 fg: w.config.consoleFg,
@@ -364,7 +359,6 @@ pub struct Pages {
     pub hidden: Option<u32>,
 }
 
-
 pub async fn forest() -> Result<Forest, String> {
     call_json("/forest", Value::Null).await
 }
@@ -383,9 +377,11 @@ struct ShotResp {
 }
 
 pub async fn shot(page_id: u64) -> Result<Option<String>, String> {
-    Ok(call_json::<ShotResp>("/shot", serde_json::json!({ "page_id": page_id }))
+    Ok(
+        call_json::<ShotResp>("/shot", serde_json::json!({ "page_id": page_id }))
         .await?
-        .data)
+            .data,
+    )
 }
 
 // ---- the two operator surfaces the CLI used to own alone -------------

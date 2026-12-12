@@ -79,7 +79,11 @@ const GROUP_TABLES: &[(&str, &[(&str, &str)])] = &[
             // How a tag names itself in the console's strips: the whole path
             // (`situation::work`) or just its last segment (`work`). "full" or
             // "leaf"; anything else reads as leaf, the short one.
+            // the same choice for the capsules on a page's title line, one key
+            // apart: a filter strip and a title line are read differently, so they
+            // are set differently.
             ("tagPath", "consoleTagPath"),
+            ("rowTagPath", "consoleRowTagPath"),
         ],
     ),
     (

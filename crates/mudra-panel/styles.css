@@ -149,26 +149,32 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
    has more tags than fit they scroll sideways rather than push a second line */
 /* One pill, not a strip: nothing to scroll, and the menu that opens under it must NOT be clipped
    by its container (an `overflow-x: auto` here hid the whole cascade behind the header). */
-.filts { display: flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 0; }
+/* The filter strip is the same shape as a page row's tags: ONE pill holding the
+   capsules and the `＋`. `overflow` must stay visible — an `overflow-x: auto` here
+   hid the whole cascade behind the header. */
+.filts {
+  display: flex; align-items: center; gap: 3px; flex: 0 1 auto; min-width: 0;
+  height: var(--cap-h); box-sizing: border-box; padding: 0;
+  border: 1px solid var(--line); border-radius: 9px; overflow: visible;
+}
+.filts.only { border-color: transparent; }
+/* inside the pill a capsule is not a second pill: the strip is the frame */
+.filts .capsule { border: none; border-radius: 7px; }
+/* A filter is a name, not a set of controls: its segments are not clickable here
+   (the row's are — there a segment opens its level's menu). */
+.filts .capsule .seg { cursor: default; }
+.filts .capsule .seg:hover { background: none; }
 /* The tag control: the header's filter and a page row's tags are the same shape — chips,
    then a circled `＋`, and at rest nothing but the `＋`. The `＋` opens one level of the
    forest in the shared popup (it cannot live in the row: the tree scrolls and would clip
    an absolutely positioned menu). */
-/* A tag's name: its last segment, or the whole path when config.kdl's
-   `console.tagPath` says "full". Both are in the chip and the root's
-   `data-tagpath` keeps one — no re-render, the setting lands as an attribute. */
-.chip .tp-full { display: none; }
-html[data-tagpath="full"] .chip .tp-full { display: inline; }
-html[data-tagpath="full"] .chip .tp-leaf { display: none; }
-/* The drop mark belongs to the chip, not to the strip: at rest a chip reads as a
-   name, and the ✕ appears when the pointer says you mean to change it. Keyboard
-   focus shows it too — a control reachable only by mouse is not reachable. */
-.chip .x {
-  background: none; border: 0; color: inherit; opacity: 0; cursor: pointer;
-  font-size: 10px; line-height: 1; padding: 0 0 0 4px;
-}
-.chip:hover .x, .chip:focus-within .x { opacity: .55; }
-.chip .x:hover { opacity: 1; }
+/* The marks that change a capsule — drop it, add a child — belong to the capsule, not
+   to the strip: at rest a tag reads as a name, and its controls appear under the
+   pointer. Keyboard focus shows them too: a control reachable only by mouse is not
+   reachable. */
+.capsule .cp-x, .capsule .cp-close { opacity: 0; }
+.capsule:hover .cp-x, .capsule:hover .cp-close,
+.capsule:focus-within .cp-x, .capsule:focus-within .cp-close { opacity: 1; }
 /* The picker is a cascade: the level you are at, then one column per level you hovered
    into. Columns are separated by a hairline, the same way the tree separates depth. */
 .lcols { display: flex; align-items: stretch; }

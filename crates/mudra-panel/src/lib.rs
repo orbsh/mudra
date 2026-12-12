@@ -26,20 +26,28 @@
 //! closures therefore compute their content from the snapshot they were
 //! built with (the JS panel's memo-rebuild did the same).
 
-
 // Unit tests may use the unwrap/panic vocabulary the production targets are
 // denied (a panicking test is a failing test). `cfg(test)` is on only for this
 // crate's own test build; `tests/` crates set the same line at their own root.
-#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unwrap_in_result, clippy::panic_in_result_fn))]
-pub mod event;
-pub mod hook;
-pub mod tag;
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unwrap_in_result,
+        clippy::panic_in_result_fn
+    )
+)]
 pub mod adblock;
+pub mod event;
 pub mod extractor;
-pub mod setting;
+pub mod hook;
 pub mod http;
 pub mod remote;
 pub mod schema;
+pub mod setting;
+pub mod tag;
 pub mod uistate;
 
 use std::cell::Cell;
@@ -83,7 +91,6 @@ struct Node {
 /// `/forest` and a delta's root subtree both land here, so a patched tree and a
 /// pulled one index the same — the panel never re-derives a tree shape.
 type ForestIndex = (HashMap<u32, Arc<TagNode>>, Vec<(u32, String)>);
-
 
 /// Urgency's glyph: a flame, eight curve commands, drawn on 256 units.
 ///
@@ -219,7 +226,9 @@ where
 
     let open = move |e: leptos::ev::MouseEvent| {
         use wasm_bindgen::JsCast;
-        let Some(target) = e.current_target() else { return };
+        let Some(target) = e.current_target() else {
+            return;
+        };
         let el: web_sys::Element = target.unchecked_into();
         let r = el.get_bounding_client_rect();
         // the rect is not rounded: half a pixel is a visible nudge on a 13px glyph
@@ -440,6 +449,9 @@ struct RowCtx {
     /// "current page" mark the list has, and the feedback a click makes.
     active: RwSignal<Option<u64>>,
     ui: crate::uistate::UiState,
+    /// A row's capsules name themselves by the leaf, or by the whole path when
+    /// `console.rowTagPath` says "full" (read here, so a change redraws the rows).
+    row_leaf: RwSignal<bool>,
     by_id: ReadSignal<IdMap>,
     shot: WriteSignal<Option<(u64, f64, f64, String)>>,
     thumbnails: ReadSignal<bool>,
@@ -562,13 +574,12 @@ pub fn App() -> impl IntoView {
     // a menu you cannot cancel without moving the pointer is a trap.
     {
         let set_menu = set_menu;
-        let esc = Closure::<dyn Fn(web_sys::KeyboardEvent)>::new(
-            move |e: web_sys::KeyboardEvent| {
+        let esc =
+            Closure::<dyn Fn(web_sys::KeyboardEvent)>::new(move |e: web_sys::KeyboardEvent| {
                 if e.key() == "Escape" {
                     set_menu.set(None);
                 }
-            },
-        );
+            });
         if let Some(win) = web_sys::window() {
             let _ = win.add_event_listener_with_callback("keydown", esc.as_ref().unchecked_ref());
         }
@@ -607,12 +618,14 @@ pub fn App() -> impl IntoView {
             extractor::VIEW,
             setting::VIEW,
         ];
-        let keys = Closure::<dyn Fn(web_sys::KeyboardEvent)>::new(
-            move |e: web_sys::KeyboardEvent| {
+        let keys =
+            Closure::<dyn Fn(web_sys::KeyboardEvent)>::new(move |e: web_sys::KeyboardEvent| {
                 if !e.alt_key() || e.ctrl_key() || e.meta_key() {
                     return;
                 }
-                let Some(t) = e.target().and_then(|t| t.dyn_into::<web_sys::HtmlElement>().ok())
+                let Some(t) = e
+                    .target()
+                    .and_then(|t| t.dyn_into::<web_sys::HtmlElement>().ok())
                 else {
                     return;
                 };
@@ -630,8 +643,7 @@ pub fn App() -> impl IntoView {
                     e.prevent_default();
                     set_view.set((*name).to_string());
                 }
-            },
-        );
+            });
         if let Some(win) = web_sys::window() {
             let _ = win.add_event_listener_with_callback("keydown", keys.as_ref().unchecked_ref());
         }
@@ -663,9 +675,7 @@ pub fn App() -> impl IntoView {
             match http::pages(&q).await {
                 Ok(r) => {
                     set_hidden.set(r.hidden);
-                    set_pages.update(|p| {
-                        *p = Arc::new(r.pages.into_iter().map(Arc::new).collect())
-                    })
+                    set_pages.update(|p| *p = Arc::new(r.pages.into_iter().map(Arc::new).collect()))
                 }
                 Err(e) => web_sys::console::warn_1(&format!("pages: {e}").into()),
             }
@@ -742,7 +752,21 @@ pub fn App() -> impl IntoView {
     // A console write redraws this page on the keys it moved — the console is one
     // of the surfaces those keys name, and it hears about them the same way every
     // other window does, on the socket it already holds.
-    link.on_config(|patch| http::apply_theme_push(&patch));
+    // A tag's name in the two strips: the whole path or only its leaf. Two signals
+    // because a filter chip and a title line are read for different things, and the
+    // capsule takes the answer as a parameter — the setting is a render input, not a
+    // stylesheet branch.
+    let chip_leaf = RwSignal::new(true);
+    let row_leaf = RwSignal::new(true);
+    link.on_config(move |patch| {
+        http::apply_theme_push(&patch);
+        if let Some(v) = patch.get("consoleTagPath") {
+            chip_leaf.set(!http::wants_full_path(v.as_str()));
+        }
+        if let Some(v) = patch.get("consoleRowTagPath") {
+            row_leaf.set(!http::wants_full_path(v.as_str()));
+        }
+    });
     let (resync_f, resync_p) = (do_forest, do_pages);
     link.on_resync(move |_| {
         resync_f(());
@@ -780,7 +804,8 @@ pub fn App() -> impl IntoView {
         // as CSS variables — the stylesheet already reads them, so this is the whole
         // theme application.
         ui.theme.apply();
-        http::apply_tag_path(if ui.tag_path_full { Some("full") } else { Some("leaf") });
+        chip_leaf.set(!ui.tag_path_full);
+        row_leaf.set(!ui.row_tag_path_full);
         // config.kdl `rail.upper` / `rail.right`: keywords on the root, the stylesheet reads them
         http::apply_side_case(ui.upper);
         http::apply_rail_side(ui.right);
@@ -794,7 +819,8 @@ pub fn App() -> impl IntoView {
     let (limit, set_limit) = signal(PAGE_BATCH);
     // What makes a list a different list: the filters, the order, the thresholds
     // and the query. Kept outside the effect so a PUSH is not mistaken for one.
-    let list_shape = RwSignal::new(None::<(std::sync::Arc<Vec<u32>>, SortKey, bool, u8, u8, String)>);
+    let list_shape =
+        RwSignal::new(None::<(std::sync::Arc<Vec<u32>>, SortKey, bool, u8, u8, String)>);
     {
         let (pages, filters, collapsed, qtext) = (pages, filters, collapsed, qtext);
         Effect::new(move || {
@@ -861,7 +887,11 @@ pub fn App() -> impl IntoView {
                             // and the clock both stay out of it.
                             kids.sort_by_key(|n| n.p.position);
                         }
-                        Node { open: !coll.contains(&p.id), p, kids }
+                        Node {
+                            open: !coll.contains(&p.id),
+                            p,
+                            kids,
+                        }
                     })
                     .collect()
             }
@@ -899,16 +929,15 @@ pub fn App() -> impl IntoView {
     // Finishing is a deliberate act: this and `z`/`:q` are its only two writers,
     // and a window that merely disappears stays unread, because the watcher
     // cannot tell "done" from "the window went".
-    let set_state: Arc<dyn Fn(u64, &'static str) + Send + Sync> = Arc::new(
-        move |page_id: u64, state: &'static str| {
+    let set_state: Arc<dyn Fn(u64, &'static str) + Send + Sync> =
+        Arc::new(move |page_id: u64, state: &'static str| {
             spawn_local(async move {
                 let body = serde_json::json!({ "page_id": page_id, "state": state });
                 if let Err(e) = http::verb("/set_state", body).await {
                     web_sys::console::warn_1(&format!("set_state: {e}").into());
                 }
             });
-        },
-    );
+        });
     // briefDone: the same "I am finished", applied to a whole brief. A digest is
     // dismissed as a whole; grinding through forty marks one by one is not it.
     let brief_done: Arc<dyn Fn(u64) + Send + Sync> = Arc::new(move |page_id: u64| {
@@ -922,8 +951,8 @@ pub fn App() -> impl IntoView {
     // setRank: the page's own number (1..=5, 0 clears). This is a page field,
     // not a tag swap — nothing in the tag graph moves, and no other row's tag
     // set has to be recomputed.
-    let set_rank: Arc<dyn Fn(u64, &'static str, u8) + Send + Sync> = Arc::new(
-        move |page_id: u64, axis: &'static str, value: u8| {
+    let set_rank: Arc<dyn Fn(u64, &'static str, u8) + Send + Sync> =
+        Arc::new(move |page_id: u64, axis: &'static str, value: u8| {
             spawn_local(async move {
                 let body = serde_json::json!({
                     "page_id": page_id,
@@ -934,14 +963,14 @@ pub fn App() -> impl IntoView {
                     web_sys::console::warn_1(&format!("set_rank: {e}").into());
                 }
             });
-        },
-    );
+        });
     // segment click: sibling-switch menu (JS openSegMenu's drill by the path);
     // the card is drawn from the clicked capsule and contains it, so the capsule
     // never moves and the popup owns what opened it
     let open_seg: Arc<dyn Fn(PageInfo, TagNode, usize, MenuAnchor) + Send + Sync> = {
         let (roots, set_menu, set_tags) = (roots, set_menu, Arc::clone(&set_tags));
-        Arc::new(move |p: PageInfo, node: TagNode, depth: usize, at: MenuAnchor| {
+        Arc::new(
+            move |p: PageInfo, node: TagNode, depth: usize, at: MenuAnchor| {
             // clone the handle per call: this closure is `Fn`, the menu
             // callback below owns its own clone
             let set_tags = Arc::clone(&set_tags);
@@ -1012,7 +1041,8 @@ pub fn App() -> impl IntoView {
                     set_menu.set(None);
                 }),
             }));
-        })
+            },
+        )
     };
     // ＋ on the row: three columns — the tree's first three levels — straight
     // from the daemon's own scan. A page's tags are a set, not a place, so there
@@ -1059,7 +1089,9 @@ pub fn App() -> impl IntoView {
     // so a shot only fires on a still pointer (the JS shotTimer rule,
     // which also bounds captureScreenshot volume)
     let fire = Closure::<dyn Fn()>::new(move || {
-        let Some((pid, x, y, g)) = pending.get_untracked() else { return };
+        let Some((pid, x, y, g)) = pending.get_untracked() else {
+            return;
+        };
         if g != generation.get_untracked() {
             return; // superseded by a newer hover
         }
@@ -1074,7 +1106,12 @@ pub fn App() -> impl IntoView {
     fire.forget();
     let hover: Arc<dyn Fn(u64, f64, f64) + Send + Sync> = {
         let (set_pending, generation, set_generation, timer_id, set_timer_id, fire_fn) = (
-            set_pending, generation, set_generation, timer_id, set_timer_id, fire_fn,
+            set_pending,
+            generation,
+            set_generation,
+            timer_id,
+            set_timer_id,
+            fire_fn,
         );
         Arc::new(move |pid: u64, x: f64, y: f64| {
             let Some(win) = web_sys::window() else { return };
@@ -1085,8 +1122,7 @@ pub fn App() -> impl IntoView {
             if last != 0 {
                 win.clear_timeout_with_handle(last);
             }
-            if let Ok(id) =
-                win.set_timeout_with_callback_and_timeout_and_arguments_0(&fire_fn, 250)
+            if let Ok(id) = win.set_timeout_with_callback_and_timeout_and_arguments_0(&fire_fn, 250)
             {
                 set_timer_id.set(id);
             }
@@ -1114,6 +1150,7 @@ pub fn App() -> impl IntoView {
 
     let active = RwSignal::new(None::<u64>);
     let cx = RowCtx {
+        row_leaf,
         collapsed: set_collapsed,
         tree,
         active,
@@ -1273,7 +1310,7 @@ pub fn App() -> impl IntoView {
                         // the `＋` opens the same one-level list. Here the chips are the filter
                         // (every chip has to match — AND), in the row they are the page's tags.
                         // At rest there is nothing but the `＋`.
-                        <div class="filts">
+                        <div class="filts" class:only=move || filters.get().is_empty()>
                             <For
                                 each={
                                     let by_id = by_id;
@@ -1292,16 +1329,25 @@ pub fn App() -> impl IntoView {
                                     move |t: Arc<TagNode>| {
                                         let id = t.id;
                                         let title = t.path.clone().unwrap_or_default();
-                                        view! {
-                                            <span class="chip on" title=title>
-                                                <span class="tp-full">{t.path.clone().unwrap_or_default()}</span>
-                                                <span class="tp-leaf">{t.name.clone()}</span>
-                                                <button class="x" title="drop this filter"
-                                                    on:click=move |e: leptos::ev::MouseEvent| {
-                                                        e.stop_propagation();
+                                        let path = t.path.clone().unwrap_or_default();
+                                        // the same capsule a page row uses, minus a child:
+                                        // a filter is a name and the way to drop it
+                                        let drop: tf::VoidCb = Arc::new(move || {
                                                         toggle_filter.with_value(|f| f(id));
-                                                    }
-                                                >"✕"</button>
+                                        });
+                                        let no_pick: tf::SegCb =
+                                            Arc::new(|_: usize, _: &HtmlElement| {});
+                                        view! {
+                                            <span class="fcap" title=title>
+                                                {move || {
+                                                    tf::capsule(
+                                                        path.clone(),
+                                                        chip_leaf.get(),
+                                                        Arc::clone(&no_pick),
+                                                        Some(Arc::clone(&drop)),
+                                                        None,
+                                                    )
+                                                }}
                                             </span>
                                         }
                                     }
@@ -1467,7 +1513,10 @@ pub fn App() -> impl IntoView {
             let _ = limit.get();
             let _ = tree.get();
             let grow = grow.clone();
-            leptos::leptos_dom::helpers::set_timeout(move || grow(), std::time::Duration::from_millis(0));
+            leptos::leptos_dom::helpers::set_timeout(
+                move || grow(),
+                std::time::Duration::from_millis(0),
+            );
         });
     }
     // The mark must already be right before the first scroll: overflow is only
@@ -1978,7 +2027,6 @@ fn page_node(nd: Node, cx: RowCtx, depth: usize) -> AnyView {
         s
     };
 
-
     // One slot, one verb at a time, and the verb is the shape: a hollow square closes the live
     // window, an X deletes the closed row, and that X is the only delete path in this list.
     //
@@ -2061,7 +2109,13 @@ fn page_node(nd: Node, cx: RowCtx, depth: usize) -> AnyView {
     // ▾/▸ collapse twisty (local UI state: persisted to localStorage,
     // never to the store — the node owns business data, the panel owns
     // its own cache, ADR-0028's boundary)
-    let tw = if nd.kids.is_empty() { "" } else if nd.open { "▾" } else { "▸" };
+    let tw = if nd.kids.is_empty() {
+        ""
+    } else if nd.open {
+        "▾"
+    } else {
+        "▸"
+    };
     let on_tw = {
         let collapsed = cx.collapsed; // Copy: no cx partial move
         let ui = cx.ui.clone();
@@ -2254,8 +2308,7 @@ fn page_node(nd: Node, cx: RowCtx, depth: usize) -> AnyView {
             .collect();
         if total > shown {
             lines.push(
-                view! { <li class="more">{format!("+{} earlier", total - shown)}</li> }
-                    .into_any(),
+                view! { <li class="more">{format!("+{} earlier", total - shown)}</li> }.into_any(),
             );
         }
         if total == 0 {
@@ -2267,7 +2320,9 @@ fn page_node(nd: Node, cx: RowCtx, depth: usize) -> AnyView {
     let (log_at, set_log_at) = signal(Option::<(f64, f64)>::None);
     let open_log = move |e: leptos::ev::MouseEvent| {
         use wasm_bindgen::JsCast;
-        let Some(target) = e.current_target() else { return };
+        let Some(target) = e.current_target() else {
+            return;
+        };
         let el: web_sys::Element = target.unchecked_into();
         let r = el.get_bounding_client_rect();
         // below the mark, unless that would run off the window — then above it
@@ -2318,7 +2373,13 @@ fn page_node(nd: Node, cx: RowCtx, depth: usize) -> AnyView {
         // colour says what the number is ABOUT, so it belongs to the call site, not to the stylesheet
         for (axis, class, label, cur, tint) in [
             ("importance", "imp", "importance", p.importance, "var(--on)"),
-            ("urgency", "urg", "urgency", p.urgency, "oklch(0.546 0.203 28.7)"),
+            (
+                "urgency",
+                "urg",
+                "urgency",
+                p.urgency,
+                "oklch(0.546 0.203 28.7)",
+            ),
         ] {
             let set = Arc::clone(&set);
             out.push(rank_fuse(
@@ -2407,7 +2468,15 @@ fn page_node(nd: Node, cx: RowCtx, depth: usize) -> AnyView {
                         // The row only ASSIGNS tags — the tree is where a tag is
                         // created, renamed or moved — so the capsule carries no
                         // "add child" arm: one control, one meaning.
-                        tf::capsule(path, on_seg, Some(on_remove), None)
+                        {move || {
+                            tf::capsule(
+                                path.clone(),
+                                cx.row_leaf.get(),
+                                Arc::clone(&on_seg),
+                                Some(Arc::clone(&on_remove)),
+                                None,
+                            )
+                        }}
                     }
                 }
             />
