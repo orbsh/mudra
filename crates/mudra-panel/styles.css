@@ -162,7 +162,12 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
   height: auto; box-sizing: border-box; padding: 2px;
   border: 1px solid var(--line); border-radius: 9px; overflow: visible;
 }
-.filts.only { border-color: transparent; }
+/* Nothing to enclose yet: the ＋ alone is the control, so it is the whole pill — 20px, the
+   height the pill has when it holds a tag. Left as a 14px dot in a transparent box, the
+   strip was small and then grew when a tag arrived; the control should not change size
+   with its contents. */
+.filts.only, .tags.only { padding: 0; border: 0; }
+.filts.only .b.add, .tags.only .b.add { width: 20px; height: 20px; }
 /* inside the pill a capsule is not a second pill: the strip is the frame */
 /* The wrapper carries the filter's tooltip, and an inline span would add its line-height
    above and below the capsule — the pill grew to 24px with the capsule sitting low in it.
@@ -295,9 +300,7 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
         /* the same 3px frame as the filter strip: padding + border on four sides, gap between */
         height: auto; box-sizing: border-box; padding: 2px;
         border: 1px solid var(--line); border-radius: 9px; }
-/* Nothing to enclose yet: the ＋ stands alone, and it is the ring then — the
-   pill's own outline would be a second circle around nothing. */
-.tags.only { border-color: transparent; }
+
 /* Inside the pill the ＋ is a glyph, not a second capsule: no ring of its own. */
 .tags:not(.only) .b.add { border: none; background: none; }
 /* the row's rule, one grammar: inside a pill the ＋ is a glyph, not a second capsule.
