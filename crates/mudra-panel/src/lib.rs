@@ -85,18 +85,24 @@ struct Node {
 type ForestIndex = (HashMap<u32, Arc<TagNode>>, Vec<(u32, String)>);
 
 
-/// Urgency's glyph: a flame taken from an icon set, not drawn here. The flag it
-/// replaced said "act on this" the way a marker says it on a map — a pole with a
-/// cloth, most of its ink off to one side — while fire is the word this axis uses
-/// (`🔥` in the docs) and a flame's body is wide enough to carry the score.
+/// Urgency's glyph: a flame, seven curves. Behind it are two attempts that both
+/// failed the same way — hand-built silhouettes from the emoji's proportions read
+/// as an onion or an apple, so the shape was taken from Bootstrap Icons' `bi-fire`
+/// (MIT) instead. Then that one failed three smaller tests, all of them visible
+/// only at the real size: it filled its 16-unit box, so its ink was 13px tall
+/// against the star's 10.3 and it looked oversized; its single small wisp left no
+/// notch once scaled; and its twelve curve segments describe five curvature
+/// changes.
 ///
-/// Source: Bootstrap Icons' `bi-fire` outer contour (MIT), verbatim and only
-/// scaled: 16-unit box, twelve curves, no polyline. Its inner highlight is
-/// dropped on purpose — that subpath is a hole, and the score sits at the centre
-/// of this glyph, so a hole there is a digit drawn in `--bg` on `--bg`.
-const FLAME_VIEWBOX: &str = "0 0 16 16";
-const FLAME: &str = "M8 16c3.314 0 6-2 6-5.5 0-1.5-.5-4-2.5-6 .25 1.5-1.25 2-1.25 2\
-C11 4 9 .5 6 0c.357 2 .5 4-2 6-1.25 1-2 2.729-2 4.5C2 14 4.686 16 8 16";
+/// So this is `bi-fire`'s skeleton redrawn at the star's weight — three prongs
+/// (tall centre leaning left, shorter left, rounded right), a notch on each side
+/// of the centre prong deep enough to survive 13px, and one cubic per curvature
+/// change. Measured ink at 13px: 8.9 x 10.8, against the star's 10.8 x 10.3, so
+/// the two marks carry the same height and the flame reads narrow, the way fire
+/// does. Twelve segments down to seven; nothing here is a straight line.
+const FLAME: &str = "M10.4 2.2C11 3.6 11.5 6.8 12.2 10.4C13.4 9.4 14.8 7.4 16.4 6.4\
+C18.4 7.6 20.2 11 20.2 16.2C20.2 24 3.8 24 3.8 16.2C3.8 11.4 4.6 7.6 6.4 5.4\
+C7 7 7.8 8.6 8.8 9.8C9.2 7 9.9 4 10.4 2.2Z";
 
 /// The three marks as inline SVG, not characters: a text glyph's ink size is the
 /// font's business (the heart drew small, the emoji drew wide), and an emoji's
@@ -117,7 +123,7 @@ fn rank_svg(kind: &'static str) -> impl IntoView {
         }
         .into_any(),
         _ => view! {
-            <svg viewBox=FLAME_VIEWBOX aria-hidden="true"><path d=FLAME fill="currentColor"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d=FLAME fill="currentColor"/></svg>
         }
         .into_any(),
     }
@@ -2250,7 +2256,7 @@ fn sort_svg(kind: &'static str) -> AnyView {
         }
         .into_any(),
         "urgency" => view! {
-            <svg viewBox=FLAME_VIEWBOX aria-hidden="true"><path d=FLAME fill="currentColor"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d=FLAME fill="currentColor"/></svg>
         }
         .into_any(),
         _ => view! {
