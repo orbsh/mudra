@@ -300,6 +300,9 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 .tags.only { border-color: transparent; }
 /* Inside the pill the ＋ is a glyph, not a second capsule: no ring of its own. */
 .tags:not(.only) .b.add { border: none; background: none; }
+/* the row's rule, one grammar: inside a pill the ＋ is a glyph, not a second capsule.
+   With nothing to enclose the pill is transparent and the ＋ carries the ring itself. */
+.filts:not(.only) .b.add { border: none; background: none; }
 /* the row's capsules and its ＋ are one notch smaller than the filter bar's: they sit on a line of
    title text, and at `--cap-h` they were taller than the chip they imitate, with padding to match */
 /* the segments inside that pill carry no frame of their own — a box inside a box
