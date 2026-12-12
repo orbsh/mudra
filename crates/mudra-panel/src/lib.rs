@@ -85,24 +85,24 @@ struct Node {
 type ForestIndex = (HashMap<u32, Arc<TagNode>>, Vec<(u32, String)>);
 
 
-/// Urgency's glyph: a flame, seven curves, narrow on purpose.
+/// Urgency's glyph: a flame, seven curves, normal proportions.
 ///
-/// Its history is a list of shapes that read as something else: hand-built ones
-/// came back as an onion and an apple; `bi-fire` (MIT) read correctly but filled
-/// its box, so at 13px its ink was 13 tall against the star's 10.3 and it looked
-/// oversized. The last failure was measurable — width over height. A flame that
-/// reads at 13px is narrow: the emoji is ~0.8, `bi-fire` ~0.75, and this one was
-/// drawn at 0.83, which is a round red blob, which is a fruit. At 0.61 the same
-/// silhouette reads as fire in the chip.
+/// What it replaced, in order: hand-built silhouettes that came back as an onion
+/// and an apple; `bi-fire` (MIT), which read correctly but filled its 16-unit box,
+/// so at 13px its ink was 13 tall against the star's 10.3; and a narrow 0.61
+/// redraw that stopped looking like fruit by stopping looking like fire. Width
+/// over height is what separates the two readings — the emoji is ~0.80, `bi-fire`
+/// ~0.75, a round red blob is ~0.85 — but proportion alone does not make a flame:
+/// what carries it at 13px is the notch.
 ///
-/// So: one tall tongue leaning left (the top 55% of the height), a notch cut deep
-/// on its right, a shorter right lobe, the widest point low, and one cubic per
-/// curvature change. The number cannot stay centred on it — at the vertical
-/// middle this glyph is 3px wide — so `.g-urg .mark-n` drops the number into the
-/// belly, where the ink is wide enough to hold it (see the stylesheet).
-const FLAME: &str = "M9.2 1.6C10 3.2 10.7 4.4 11.5 5.6C12 7.6 12.3 9.4 12.5 11\
-C13.3 9.2 14.4 7.4 15.6 6.6C17.1 7.8 18.2 11.2 18.4 16C18.4 23.4 6.2 23.4 6.2 16\
-C6.2 11.8 6.8 10.2 7.7 9C8.5 6.4 8.9 3.8 9.2 1.6Z";
+/// So this keeps `bi-fire`'s gesture (tongue leaning left, shorter rounded right
+/// lobe, widest point low) at 0.77, with the notch cut down to y=13 of 24 — deeper
+/// than the source's small wisp, which vanished when scaled — and one cubic per
+/// curvature change. The number stays centred over it, like the star's and the
+/// heart's: the flame's belly is wide enough at that height to hold it.
+const FLAME: &str = "M12 22C15 22 19.6 20 19.6 15.1C19.6 12.9 19.2 9.4 16.6 7.2\
+C17.2 8.8 15.4 10.2 13.8 13C12.6 10.2 11.4 5.4 9.4 1.8C8.9 4.6 8 7 6.3 9.4\
+C4.5 12.2 4 13.7 4 15.1C4 19.4 8.8 22 12 22Z";
 
 /// The three marks as inline SVG, not characters: a text glyph's ink size is the
 /// font's business (the heart drew small, the emoji drew wide), and an emoji's
@@ -178,9 +178,7 @@ where
     // so both are the same code and the same box
     let head = move || {
         view! {
-            // the kind rides on the span so the stylesheet can place the number per mark:
-            // a star and a heart are wide at their middle, a flame is not
-            <span class=format!("g g-{kind}")>
+            <span class="g">
                 {rank_svg(kind)}
                 <Show when=has fallback=|| ()>
                     <b class="mark-n">{shown}</b>

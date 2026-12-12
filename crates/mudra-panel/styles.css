@@ -308,11 +308,6 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 .rk.on .g { color: var(--tint); }
 .g svg { width: 13px; height: 13px; display: block; }
 
-/* The number sits where the ink is. A star and a heart are widest at their middle, so the
-   default is centred; the flame is not — at its vertical middle it is 3px wide, and the belly
-   that can hold a digit is at the bottom. One rule, for the one mark that differs. */
-.g-urg .mark-n { align-items: flex-end; padding-bottom: 1px; }
-
 /* The number is the page showing through the mark, not a second colour on top of it; the halo is
    the mark's own colour, so a beige digit survives a solid star and a thin flame alike. */
 .mark-n {
