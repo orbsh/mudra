@@ -536,6 +536,28 @@ pub fn App() -> impl IntoView {
     let (hidden, set_hidden) = signal(None::<u32>);
 
     let (filters, set_filters) = signal(Arc::new(ui.filters()));
+    // A filter names a tag, so a tag that is gone is not a filter. Deleting a tag unlinks it
+    // from every page (the store's own rule), and a filter left pointing at it then matched
+    // nothing while the strip had no chip to click — an empty list with no way out, and the
+    // dead id survived a reload because the filters are cached here.
+    {
+        let (by_id, filters, set_filters, ui) =
+            (by_id, filters, set_filters, ui.clone());
+        Effect::new(move |_| {
+            let m = by_id.get();
+            // before the first forest there is nothing to judge a filter by: an empty map
+            // here is "not loaded yet", not "every tag was deleted"
+            if m.is_empty() {
+                return;
+            }
+            let cur = filters.get_untracked();
+            let keep: Vec<u32> = cur.iter().copied().filter(|id| m.contains_key(id)).collect();
+            if keep.len() != cur.len() {
+                set_filters.set(Arc::new(keep.clone()));
+                ui.save_filters(&keep);
+            }
+        });
+    }
     let (collapsed, set_collapsed) = signal(Arc::new(ui.collapsed()));
     let (menu, set_menu) = signal(None::<Menu>);
     // The picker's hover, both sides: `true` = the pointer is on it, `false` = it left.
@@ -728,8 +750,14 @@ pub fn App() -> impl IntoView {
         }
         set_pages.set(Arc::new(list));
     };
-    let patch_roots = move |roots_delta: Vec<TagNode>| {
+    let patch_roots = move |roots_delta: Vec<TagNode>, gone: Vec<u32>| {
         let mut rs: Vec<TagNode> = (*roots.get_untracked()).clone();
+        if !gone.is_empty() {
+            // a root the forest no longer has: nothing replaces it, so the panel has to
+            // drop it — and with it every tag it carried, which is also what makes a
+            // filter pointing at a deleted tag let go (see the prune below)
+            rs.retain(|r| !gone.contains(&r.id));
+        }
         for root in roots_delta {
             match rs.iter_mut().find(|r| r.id == root.id) {
                 Some(slot) => *slot = root,
@@ -754,8 +782,8 @@ pub fn App() -> impl IntoView {
                 do_pages();
             }
         }
-        if !d.roots.is_empty() {
-            patch_roots(d.roots);
+        if !d.roots.is_empty() || !d.roots_gone.is_empty() {
+            patch_roots(d.roots, d.roots_gone);
         }
         // the log and hook views read the push as a counter (their
         // collections never bump the epoch themselves)
@@ -1260,8 +1288,17 @@ pub fn App() -> impl IntoView {
                                     let toggle_filter = toggle_filter;
                                     move |t: Arc<TagNode>| {
                                         let id = t.id;
-                                        let title = t.path.clone().unwrap_or_default();
-                                        let path = t.path.clone().unwrap_or_default();
+                                        let title = t
+                                            .path
+                                            .clone()
+                                            .unwrap_or_else(|| t.name.clone());
+                                        // a root has no path and its name IS the whole
+                                        // name: without this the chip drew an empty capsule
+                                        // you could filter by but not read
+                                        let path = t
+                                            .path
+                                            .clone()
+                                            .unwrap_or_else(|| t.name.clone());
                                         // the same capsule a page row uses, minus a child:
                                         // a filter is a name and the way to drop it
                                         let drop: tf::VoidCb = Arc::new(move || {

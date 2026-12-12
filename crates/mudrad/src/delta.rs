@@ -27,12 +27,18 @@ pub struct Delta {
     pub gone: Vec<u64>,
     /// Root subtrees to replace (or insert) by `id`.
     pub roots: Vec<Value>,
+    /// Roots that left the forest. A deleted root has no subtree to send, and a panel
+    /// that only ever replaces subtrees would keep drawing it for the life of the tab.
+    pub roots_gone: Vec<u32>,
 }
 
 impl Delta {
     /// A write that moved no pane-visible row.
     pub fn is_empty(&self) -> bool {
-        self.pages.is_empty() && self.gone.is_empty() && self.roots.is_empty()
+        self.pages.is_empty()
+            && self.gone.is_empty()
+            && self.roots.is_empty()
+            && self.roots_gone.is_empty()
     }
 
     pub fn to_json(&self) -> Value {
@@ -41,6 +47,7 @@ impl Delta {
             "pages": self.pages,
             "gone": self.gone,
             "roots": self.roots,
+            "roots_gone": self.roots_gone,
         })
     }
 }
@@ -63,6 +70,7 @@ pub fn build(store: &mut MudraStore, exclude: &[String]) -> Result<Delta, String
         pages: Vec::new(),
         gone: Vec::new(),
         roots: Vec::new(),
+        roots_gone: Vec::new(),
     };
     for id in touched.pages {
         match control::row_for_page(store, id, &tags)? {
@@ -78,6 +86,12 @@ pub fn build(store: &mut MudraStore, exclude: &[String]) -> Result<Delta, String
     }
     for id in touched.tags {
         let Some(root_id) = control::root_of(store, id)? else {
+            // no live root answers for this tag: either the tag itself was the root and
+            // was deleted, or its chain is broken. The id is named either way — a panel
+            // drops the root with that id and does nothing when no root has it.
+            if !out.roots_gone.contains(&id) {
+                out.roots_gone.push(id);
+            }
             continue;
         };
         let Some(root) = control::root_subtree(store, root_id)? else {

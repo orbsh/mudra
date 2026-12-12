@@ -40,6 +40,8 @@ pub struct Delta {
     pub gone: Vec<u64>,
     /// Root subtrees to replace (or insert) by `id`.
     pub roots: Vec<TagNode>,
+    /// Roots that left the forest (a deleted tag, or a broken chain).
+    pub roots_gone: Vec<u32>,
 }
 
 /// Push-list callback bags.
@@ -242,7 +244,11 @@ impl WsLink {
             .get("roots")
             .and_then(|r| serde_json::from_value::<Vec<TagNode>>(r.clone()).ok())
             .unwrap_or_default();
-        if pages.is_empty() && gone.is_empty() && roots.is_empty() {
+        let roots_gone = v
+            .get("roots_gone")
+            .and_then(|r| serde_json::from_value::<Vec<u32>>(r.clone()).ok())
+            .unwrap_or_default();
+        if pages.is_empty() && gone.is_empty() && roots.is_empty() && roots_gone.is_empty() {
             // a change the push cannot shape: the header's current context is
             // the one that exists today, and it lives in /forest
             for l in self.stale_listeners.borrow().iter() {
@@ -255,6 +261,7 @@ impl WsLink {
             pages,
             gone,
             roots,
+            roots_gone,
         };
         for l in self.delta_listeners.borrow().iter() {
             l(delta.clone());
