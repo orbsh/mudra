@@ -16,6 +16,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
 
 use crate::http::{self, TagNode};
+use tag_forest::leptos::plus;
 
 /// The view key the panel switches on (lib.rs's tab and branch read it).
 pub const VIEW: &str = "tag";
@@ -360,7 +361,7 @@ pub fn TagView(roots: ReadSignal<Arc<Vec<TagNode>>>, tick: ReadSignal<u64>) -> i
                                 (create)(None, taken);
                             }
                         }
-                    >"＋"</button>
+                    >{plus()}</button>
                     // The editor sits NEXT TO the rebuilt block, not inside a node. Any epoch push
                     // re-creates every node, so an editor rendered in one of them is
                     // destroyed mid-keystroke — the blur that follows then reads as "the

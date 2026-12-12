@@ -76,8 +76,26 @@ pub fn capsule(
                     }
                 })
                 .collect_view()}
-            {add.map(|cb| view! { <span class="cp-close" title="Add child" on:click=cb>"＋"</span> })}
+            {add.map(|cb| view! { <span class="cp-close" title="Add child" on:click=cb>{plus()}</span> })}
         </span>
+    }
+}
+
+/// The add mark, drawn instead of typed. A `＋` glyph carries its font's own ascent and
+/// side bearings, so it sits where that font puts it — off-centre in a box of a
+/// different size, and off-centre somewhere else when the font changes. Two strokes of
+/// `currentColor` are the same mark in every one of those boxes.
+pub fn plus() -> impl IntoView {
+    view! {
+        <svg class="plus" viewBox="0 0 12 12" aria-hidden="true" focusable="false">
+            <path
+                d="M6 2.6v6.8M2.6 6h6.8"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.3"
+                stroke-linecap="round"
+            ></path>
+        </svg>
     }
 }
 

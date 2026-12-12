@@ -144,6 +144,8 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 .b { background: var(--chip); border: 1px solid var(--line); color: var(--fg); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
 .b:hover { border-color: var(--sel); }
 .b.add { color: var(--green); font-weight: 700; border-radius: 50%; width: var(--cap-h); height: var(--cap-h); padding: 0;
+         /* the mark is an svg now, so the box centres it instead of the baseline deciding */
+         display: inline-flex; align-items: center; justify-content: center;
          line-height: 1; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; }
 /* the tag filters sit inline with the rest of the filter row; when a surface
    has more tags than fit they scroll sideways rather than push a second line */
@@ -175,19 +177,19 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 .capsule .cp-x, .capsule .cp-close { opacity: 0; }
 .capsule:hover .cp-x, .capsule:hover .cp-close,
 .capsule:focus-within .cp-x, .capsule:focus-within .cp-close { opacity: 1; }
-/* The picker is a cascade: the level you are at, then one column per level you hovered
-   into. Columns are separated by a hairline, the same way the tree separates depth. */
-/* Columns start at the top of the box and are pushed down by the row that opened
-   them (`margin-top`), so a cascade descends from the row you are on rather than from
-   the top of the popup. `flex-start` keeps a column's height its own content. */
-.lcols { display: flex; align-items: flex-start; }
-/* no vertical padding: a column's first row has to start exactly where the row that
-   opened it sits, so the two line up instead of the children landing 4px lower */
+/* The picker is a cascade: the level you are at, then one card per level you hovered
+   into. A gap, not a hairline — the cards stand apart the way menu levels do. */
+.lcols { display: flex; align-items: flex-start; gap: 6px; }
+/* Each level is its own rectangle. It starts where the row that opened it sits: `--top`
+   is that row's y, and the `- 4px` is this card's own top padding, so the first row of a
+   submenu lands exactly on its parent's line instead of 4px under it. */
 .lcol {
   display: flex; flex-direction: column; min-width: 88px; max-height: 320px;
-  overflow-y: auto; padding: 0 4px;
+  overflow-y: auto; padding: 4px;
+  background: var(--panel); border-radius: 8px;
+  box-shadow: 0 6px 18px var(--shadow);
+  margin-top: max(0px, calc(var(--top, 0px) - 4px));
 }
-.lcol + .lcol { border-left: 1px solid var(--line); }
 /* A row is the tag's own name (a pick) plus, when the tag has children, the `›` that
    opens its level: two verbs, two hit areas, so picking a parent stays possible. */
 .frow { display: flex; align-items: stretch; }
@@ -293,6 +295,11 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 .tags .capsule { height: 14px; font-size: 10.5px; border: none; border-radius: 7px; }
 .tags .capsule > * { padding: 0 2px; }
 .tags .b.add { width: 14px; height: 14px; font-size: 11px; }
+/* one size for the drawn mark, set where it is drawn: 8px inside a capsule mark, 9px in
+   a pill's button — the two are 14px and 18px boxes */
+.plus { display: block; width: 9px; height: 9px; }
+.tags .b.add .plus, .cp-close .plus { width: 8px; height: 8px; }
+.cp-close { display: inline-flex; align-items: center; justify-content: center; }
 .tags::-webkit-scrollbar { display: none; }
 /* ---- the meta line: the time, and the log behind it ---- */
 /* only the time; which instant it is, the row's leading mark says, and how often
@@ -389,7 +396,13 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 .menu.anchored { padding: 0; border: 0; box-shadow: 0 0 0 1px var(--sel), 0 8px 24px var(--shadow); }
 /* The tag picker: framed by its shadow, not by a border — no padding either, so the
    columns' own padding is the whole inset and the highlight reaches the menu's edge. */
-.menu.plain { padding: 4px 0; border: 0; border-radius: 8px; box-shadow: 0 8px 24px var(--shadow); }
+/* The cascade is a set of cards, not one box with lines inside it: every level is its own
+   rectangle, the way a submenu is its own popup. So this wrapper draws nothing at all — no
+   frame, no shadow, no clipping — and the columns below are the visible boxes. */
+.menu.plain {
+  padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none;
+  min-width: 0; max-height: none; overflow: visible; box-sizing: border-box;
+}
 .menu-head { display: flex; align-items: center; }
 .menu-head .seg {
   box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center;

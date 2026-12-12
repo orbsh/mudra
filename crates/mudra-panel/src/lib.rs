@@ -1413,7 +1413,7 @@ pub fn App() -> impl IntoView {
                                         .unwrap_or((e.client_x() as f64, e.client_y() as f64));
                                     open_filter_picker.with_value(|f| f(x, y));
                                 }
-                            >"＋"</button>
+                            >{tf::plus()}</button>
                         </div>
                         // the two numbers as view controls: "at least n",
                         // and what the tree is ordered by. A page that fails a
@@ -1878,7 +1878,7 @@ pub fn App() -> impl IntoView {
                                         let _ = sub3;
                                     }
                                     view! {
-                                        <div class="lcol" style:margin-top=format!("{top}px")>{col}</div>
+                                        <div class="lcol" style=format!("--top:{top}px")>{col}</div>
                                     }
                                     .into_any()
                                 }
@@ -2564,7 +2564,7 @@ fn page_node(nd: Node, cx: RowCtx, depth: usize) -> AnyView {
                             e.client_y() as f64,
                         );
                     }
-                }>"＋"</button>
+                }>{tf::plus()}</button>
         </div>
     };
 
