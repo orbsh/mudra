@@ -399,6 +399,33 @@ struct MenuAnchor {
 /// The tag picker's own state: what the rows highlight. The list itself is read from
 /// the forest when the popup draws, so a re-pull cannot leave the menu showing tags
 /// that no longer exist.
+/// One column of a cascade, and the y its row sat at: the column it opened starts on
+/// that line, so reaching it is a step sideways, not a step sideways and up.
+#[derive(Clone, PartialEq)]
+struct Step {
+    path: String,
+    top: f64,
+}
+
+/// How far down the popup the row under the pointer sits. The column that row opens
+/// starts on this line, so a hovered parent and its children meet at the same height
+/// and the pointer only has to move sideways — being pushed to the top of the box
+/// would mean moving right and then up, which is not a cascade.
+fn row_top(ev: &leptos::ev::MouseEvent) -> f64 {
+    let Some(el) = ev.current_target().and_then(|t| t.dyn_ref::<HtmlElement>().cloned()) else {
+        return 0.0;
+    };
+    // measured against the columns box, not the popup: the column is pushed by a margin
+    // on that box's content edge, so any padding of the popup is not part of the sum
+    let cols = el.closest(".lcols").ok().flatten();
+    match cols {
+        Some(box_) => {
+            el.get_bounding_client_rect().top() - box_.get_bounding_client_rect().top()
+        }
+        None => el.offset_top() as f64,
+    }
+}
+
 #[derive(Clone)]
 struct PickCtx {
     /// What the rows highlight. A signal, not a snapshot: picking a tag has to move the
@@ -410,7 +437,7 @@ struct PickCtx {
     /// The levels opened to the right by hovering: one column each, in order. Hovering a
     /// tag with children appends its path; hovering a leaf drops everything deeper, so the
     /// columns always read as one path into the forest.
-    trail: RwSignal<Vec<String>>,
+    trail: RwSignal<Vec<Step>>,
 }
 
 /// One popup: a list of picks, a column picker, or the tag picker, drawn either at the
@@ -1721,11 +1748,15 @@ pub fn App() -> impl IntoView {
                                             col.push(
                                                 view! {
                                                     <div class="frow"
-                                                        on:mousemove=move |_| {
+                                                        on:mousemove=move |ev: leptos::ev::MouseEvent| {
                                                             // `mousemove`, not `mouseenter`: the popup opens
                                                             // under a pointer that has not moved, so a row that
                                                             // lands there would unfold a column nobody asked for.
-                                                            let want = if kids { vec![hov1.clone()] } else { Vec::new() };
+                                                            let want = if kids {
+                                                                vec![Step { path: hov1.clone(), top: row_top(&ev) }]
+                                                            } else {
+                                                                Vec::new()
+                                                            };
                                                             if tr.with(|c| *c != want) {
                                                                 tr.set(want);
                                                             }
@@ -1733,7 +1764,7 @@ pub fn App() -> impl IntoView {
                                                     >
                                                         <button class="fitem" title=hov2
                                                             class:cur=move || {
-                                                                tr.get().first().is_some_and(|f| f == &hov3)
+                                                                tr.get().first().is_some_and(|f| f.path == hov3)
                                                             }
                                                             on:click=move |_| {
                                                                 lvl.set(go.clone());
@@ -1755,11 +1786,15 @@ pub fn App() -> impl IntoView {
                                             col.push(
                                                 view! {
                                                     <div class="frow"
-                                                        on:mousemove=move |_| {
+                                                        on:mousemove=move |ev: leptos::ev::MouseEvent| {
                                                             // `mousemove`, not `mouseenter`: the popup opens
                                                             // under a pointer that has not moved, so a row that
                                                             // lands there would unfold a column nobody asked for.
-                                                            let want = if kids { vec![hov1.clone()] } else { Vec::new() };
+                                                            let want = if kids {
+                                                                vec![Step { path: hov1.clone(), top: row_top(&ev) }]
+                                                            } else {
+                                                                Vec::new()
+                                                            };
                                                             if tr.with(|c| *c != want) {
                                                                 tr.set(want);
                                                             }
@@ -1767,7 +1802,7 @@ pub fn App() -> impl IntoView {
                                                     >
                                                         <button class="fitem" class:on=on title=hov2
                                                             class:cur=move || {
-                                                                tr.get().first().is_some_and(|f| f == &hov3)
+                                                                tr.get().first().is_some_and(|f| f.path == hov3)
                                                             }
                                                             on:click=move |_| (cb)(id)
                                                         >{label}</button>
@@ -1785,22 +1820,23 @@ pub fn App() -> impl IntoView {
                             let trail_list = {
                                 let p = Arc::clone(&p);
                                 move || {
-                                    p.trail
-                                        .get()
-                                        .into_iter()
-                                        .enumerate()
-                                        .collect::<Vec<(usize, String)>>()
+                                    p.trail.get().into_iter().enumerate().collect::<Vec<_>>()
                                 }
                             };
                             let trail_col = {
                                 let p = Arc::clone(&p);
                                 let cb = Arc::clone(&m.cb);
-                                move |(i, path): (usize, String)| {
+                                move |(i, step): (usize, Step)| {
+                                    let path = step.path.clone();
+                                    // the column starts on the line of the row that opened it
+                                    let top = step.top;
                                     let forest = roots.get();
                                     let levels = tag_levels(&forest);
                                     let chosen = p.chosen.get();
                                     let tr = p.trail;
-                                    let prefix: Vec<String> =
+                                    // the trail up to this column, tops and all: a deeper step
+                                    // has to leave the columns above it where they were
+                                    let prefix: Vec<Step> =
                                         p.trail.get().into_iter().take(i + 1).collect();
                                     let mut col: Vec<AnyView> = Vec::new();
                                     for (id, label, kids, sub) in level_rows(&levels, &path) {
@@ -1810,13 +1846,19 @@ pub fn App() -> impl IntoView {
                                             (sub.clone(), sub.clone(), sub.clone());
                                         let sub_col = i + 1;
                                         let leaf_cut = prefix.clone();
-                                        let mut deeper = prefix.clone();
-                                        deeper.push(sub.clone());
+                                        let deeper = prefix.clone();
+                                        let sub5 = sub.clone();
                                         col.push(
                                             view! {
                                                 <div class="frow"
-                                                    on:mousemove=move |_| {
-                                                        let want = if kids { deeper.clone() } else { leaf_cut.clone() };
+                                                    on:mousemove=move |ev: leptos::ev::MouseEvent| {
+                                                        let want = if kids {
+                                                            let mut d = deeper.clone();
+                                                            d.push(Step { path: sub5.clone(), top: row_top(&ev) });
+                                                            d
+                                                        } else {
+                                                            leaf_cut.clone()
+                                                        };
                                                         if tr.with(|c| *c != want) {
                                                             tr.set(want);
                                                         }
@@ -1824,7 +1866,7 @@ pub fn App() -> impl IntoView {
                                                 >
                                                     <button class="fitem" class:on=on title=sub2
                                                         class:cur=move || {
-                                                            tr.get().get(sub_col).is_some_and(|f| f == &sub4)
+                                                            tr.get().get(sub_col).is_some_and(|f| f.path == sub4)
                                                         }
                                                         on:click=move |_| (cb)(id)
                                                     >{label}</button>
@@ -1835,14 +1877,17 @@ pub fn App() -> impl IntoView {
                                         );
                                         let _ = sub3;
                                     }
-                                    view! { <div class="lcol">{col}</div> }.into_any()
+                                    view! {
+                                        <div class="lcol" style:margin-top=format!("{top}px")>{col}</div>
+                                    }
+                                    .into_any()
                                 }
                             };
 
                             return view! {
                                 <div class="lcols">
                                     {base_col}
-                                    <For each=trail_list key=|(_, s): &(usize, String)| s.clone()
+                                    <For each=trail_list key=|(_, s): &(usize, Step)| s.path.clone()
                                         children=trail_col />
                                 </div>
                             }

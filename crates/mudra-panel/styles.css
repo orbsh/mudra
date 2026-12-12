@@ -177,10 +177,15 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 .capsule:focus-within .cp-x, .capsule:focus-within .cp-close { opacity: 1; }
 /* The picker is a cascade: the level you are at, then one column per level you hovered
    into. Columns are separated by a hairline, the same way the tree separates depth. */
-.lcols { display: flex; align-items: stretch; }
+/* Columns start at the top of the box and are pushed down by the row that opened
+   them (`margin-top`), so a cascade descends from the row you are on rather than from
+   the top of the popup. `flex-start` keeps a column's height its own content. */
+.lcols { display: flex; align-items: flex-start; }
+/* no vertical padding: a column's first row has to start exactly where the row that
+   opened it sits, so the two line up instead of the children landing 4px lower */
 .lcol {
   display: flex; flex-direction: column; min-width: 88px; max-height: 320px;
-  overflow-y: auto; padding: 4px;
+  overflow-y: auto; padding: 0 4px;
 }
 .lcol + .lcol { border-left: 1px solid var(--line); }
 /* A row is the tag's own name (a pick) plus, when the tag has children, the `›` that
@@ -384,7 +389,7 @@ body { background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK SC",
 .menu.anchored { padding: 0; border: 0; box-shadow: 0 0 0 1px var(--sel), 0 8px 24px var(--shadow); }
 /* The tag picker: framed by its shadow, not by a border — no padding either, so the
    columns' own padding is the whole inset and the highlight reaches the menu's edge. */
-.menu.plain { padding: 0; border: 0; border-radius: 8px; box-shadow: 0 8px 24px var(--shadow); }
+.menu.plain { padding: 4px 0; border: 0; border-radius: 8px; box-shadow: 0 8px 24px var(--shadow); }
 .menu-head { display: flex; align-items: center; }
 .menu-head .seg {
   box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center;
