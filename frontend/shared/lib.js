@@ -440,7 +440,8 @@ const MudraBar = {
     this.tagUi = window.MudraUI.mount(this.tags, {
       state: () => this._pageState(),
       onTags: (ids) => this._setTags(ids),
-    }, window.MudraUI.TagLine);
+      onAdd: (anchor) => this._tagPicker(anchor),
+    }, window.MudraUI.TagPill);
     // the deferred path mounts after the first paint, so it has to be painted once more;
     // the immediate path just paints twice, which costs nothing
     this._sig = "";

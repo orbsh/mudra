@@ -166,12 +166,15 @@
       closeT = setTimeout(() => { setOpen(false); setHover(null); }, 160);
     };
     const place = () => {
+      // The card's head must land on the chip's own box: bottom edge flush with the chip's top,
+      // left edge on the chip's left — the console's card is anchored to the rect for the same
+      // reason. Only a card that would leave the window is nudged, and then sideways only.
       const r = chipHold.getBoundingClientRect();
       const w = host.offsetWidth || 120;
       const h = host.offsetHeight || 24;
       const up = props.place !== "down";
-      host.style.left = Math.max(4, Math.min(r.left, window.innerWidth - w - 4)) + "px";
-      host.style.top = (up ? r.top - h - 4 : r.bottom + 4) + "px";
+      host.style.left = Math.max(2, Math.min(r.left, window.innerWidth - w - 2)) + "px";
+      host.style.top = (up ? r.top - h : r.bottom) + "px";
     };
     const root = el("span", {
       class: "fuse " + (props.axisClass || ""),
@@ -210,9 +213,13 @@
   // named, the ✕ floating over the left edge (laid out, it would leave the hole its hiding saves).
   const Capsule = (props) => {
     const node = el("span", { class: "capsule", "data-hint": props.path });
-    const segs = String(props.path || "").split("::").filter(Boolean);
-    segs.forEach((s, i) => node.appendChild(
-      el("span", { class: "seg" + (i === segs.length - 1 ? " leaf" : "") }, s),
+    const all = String(props.path || "").split("::").filter(Boolean);
+    const last = all.length - 1;
+    // `leafOnly` is the row's rule (tag_forest::capsule with leaf_only): the capsule names the tag,
+    // and a path is named by its last segment. The whole path lives in the hint and the menu.
+    const segs = props.leafOnly === false ? all : all.slice(Math.max(0, last));
+    segs.forEach((s) => node.appendChild(
+      el("span", { class: "seg" + (all[last] === s ? " leaf" : "") }, s),
     ));
     if (props.onRemove) {
       const x = el("span", { class: "cp-x", "data-hint": "remove " + props.path }, "✕");
@@ -236,25 +243,34 @@
   // The bar (lib.js) knows how to talk to the daemon; this file knows how a mark, a rating and a
   // capsule look. `state()` returns `{ read, pinned, importance, urgency, tags, tagIds }`, or null on
   // a page mudrad does not track.
-  const TagLine = (props) => {
-    // The page's tags, drawn where a name would go: before the title, at the very left of the
-    // strip. Empty means empty — the line takes no room at all, so a page with no tags starts
-    // with its title rather than with a gap.
+  // ---- the tag pill --------------------------------------------------------------------------------
+  // The console's row holds its tags in one pill: `.tags` is an 18px frame with 1px of padding, the
+  // capsules inside wear no border of their own (a box in a box at this size reads as two tags), and
+  // the `＋` is a round 14px button with its own hairline — so an empty strip still shows one ring,
+  // and a filled one shows two around the mark. Copied from styles.css, not invented.
+  const TagPill = (props) => {
     const s = () => props.state() || {};
-    const root = el("span", { class: "mudra-ui mudra-tags", style: "display:contents" });
+    const pill = el("span", { class: "tags-pill" });
+    const list = el("span", { class: "tags-list" });
+    const add = el("button", { class: "b-add", "data-hint": props.title || "add a tag" },
+      svgOf("0 0 12 12", [{
+        t: "path", d: "M6 2.6v6.8M2.6 6h6.8", fill: "none", stroke: "currentColor",
+        "stroke-width": "1.3", "stroke-linecap": "round",
+      }]));
+    add.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); props.onAdd(add); });
+    pill.append(list, add);
     createEffect(() => {
       const st = props.state();
-      root.style.display = st ? "contents" : "none";
-      clear(root);
+      pill.style.display = st ? "inline-flex" : "none";
+      clear(list);
       if (!st) return;
       const ids = st.tagIds || [];
-      (st.tags || []).forEach((path, i) => root.appendChild(Capsule({
-        path,
+      (st.tags || []).forEach((path, i) => list.appendChild(Capsule({
+        path, leafOnly: true,
         onRemove: ids[i] != null ? () => props.onTags(ids.filter((_, k) => k !== i)) : null,
       })));
-      root.style.display = (st.tags || []).length ? "contents" : "none";
     });
-    return root;
+    return pill;
   };
 
   const Controls = (props) => {
@@ -274,7 +290,6 @@
         value: () => s().urgency || 0,
         onSet: (v) => props.onRank("urgency", v),
       }),
-      Plus({ onClick: (anchor) => props.onAdd(anchor) }),
     );
     createEffect(() => {
       root.style.display = props.state() ? "contents" : "none";
@@ -385,38 +400,50 @@
     styled = true;
     const css = `
 .mudra-ui { display: contents; }
+.mudra-ui .tags-pill { display: inline-flex; align-items: center; gap: 1px; flex: 0 1 auto;
+  min-width: 0; height: 18px; box-sizing: border-box; padding: 1px;
+  border: 1px solid color-mix(in oklab, currentColor 26%, transparent); border-radius: 9px; }
+.mudra-ui .tags-list { display: inline-flex; align-items: center; gap: 1px; min-width: 0; overflow: hidden; }
 .mudra-ui .capsule { position: relative; display: inline-flex; align-items: stretch; flex: 0 0 auto;
-  height: 13px; font-size: 10.5px; line-height: 1; color: inherit;
-  background: color-mix(in oklab, currentColor 10%, transparent);
-  border: 1px solid color-mix(in oklab, currentColor 16%, transparent);
-  border-radius: 7px; overflow: hidden; }
-.mudra-ui .capsule > * { display: flex; align-items: center; height: auto; padding: 0 5px; white-space: nowrap; }
-.mudra-ui .capsule .seg + .seg { border-left: 1px solid color-mix(in oklab, currentColor 16%, transparent); }
-.mudra-ui .capsule .seg.leaf { background: color-mix(in oklab, currentColor 8%, transparent); }
-.mudra-ui .capsule > .cp-x { position: absolute; left: 1px; top: 50%; transform: translateY(-50%);
+  height: 14px; font-size: 10.5px; line-height: 1; color: inherit;
+  background: color-mix(in oklab, currentColor 12%, transparent);
+  border: none; border-radius: 7px; overflow: hidden; }
+.mudra-ui .capsule > .seg { display: flex; align-items: center; height: auto; padding: 0 6px; white-space: nowrap; }
+.mudra-ui .capsule > .seg.leaf { background: color-mix(in oklab, currentColor 8%, transparent); }
+.mudra-ui .capsule > .cp-x { position: absolute; left: 0; top: 50%; transform: translateY(-50%);
   width: 11px; height: 11px; display: flex; align-items: center; justify-content: center;
-  border-radius: 50%; background: var(--mudra-bar-bg, oklch(0.2 0 0)); opacity: 0;
-  font-size: 8px; line-height: 1; cursor: pointer; }
+  border-radius: 50%; background: color-mix(in oklab, currentColor 22%, transparent);
+  opacity: 0; font-size: 8px; line-height: 1; cursor: pointer; }
 .mudra-ui .capsule:hover > .cp-x, .mudra-ui .capsule:focus-within > .cp-x { opacity: 1; }
+.mudra-ui .b-add { width: 14px; height: 14px; flex: 0 0 auto; padding: 0; margin: 0;
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+  color: inherit; background: none; border-radius: 50%;
+  border: 1px solid color-mix(in oklab, currentColor 30%, transparent); }
+.mudra-ui .b-add:hover { background: color-mix(in oklab, currentColor 12%, transparent); }
+.mudra-ui .b-add svg { width: 8px; height: 8px; display: block; }
 .mudra-ui .fuse { display: inline-flex; position: relative; }
 .mudra-ui .rk.hidden { visibility: hidden; }
-.mudra-ui .rk { position: relative; display: inline-flex; align-items: center; flex: 0 0 auto;
-  padding: 0 1px; cursor: pointer; }
-.mudra-ui .rk .g { color: currentColor; opacity: 0.45; }
+.mudra-ui .rk { position: relative; display: inline-flex; align-items: center; justify-content: center;
+  flex: 0 0 auto; height: 13px; padding: 0 2px; cursor: pointer; border-radius: 4px;
+  border: 1px solid transparent; }
+.mudra-ui .rk .g { color: currentColor; opacity: 0.55; }
+.mudra-ui .rk.on { border-color: var(--tint); }
 .mudra-ui .rk.on .g { color: var(--tint); opacity: 1; }
-.mudra-ui .fuse-card > .rk.on { background: color-mix(in oklab, currentColor 12%, transparent); border-radius: 5px; }
 .mudra-ui .g { position: relative; display: inline-flex; align-items: center; color: inherit; }
-.mudra-ui .g svg { width: 12px; height: 12px; display: block; }
+.mudra-ui .g svg { width: 13px; height: 13px; display: block; }
 .mudra-ui .mark-n { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   font-size: 7.5px; font-weight: 700; line-height: 1; color: var(--mudra-bar-bg, oklch(0.2 0 0));
   text-shadow: 0 0 1px var(--tint), 0 0 2px var(--tint); pointer-events: none; }
-.mudra-ui .fuse-card { display: flex; flex-direction: column-reverse; align-items: center; gap: 1px;
-  padding: 3px 4px; background: var(--mudra-bar-bg, oklch(0.2 0 0)); color: inherit;
-  box-shadow: 0 0 0 1px color-mix(in oklab, currentColor 22%, transparent), 0 6px 16px oklch(0 0 0 / 0.25);
-  border-radius: 6px; }
+.mudra-ui .fuse-card { display: flex; flex-direction: column-reverse; align-items: stretch; gap: 2px;
+  padding: 3px; color: inherit; border-radius: 7px;
+  background: var(--mudra-cmd-bg, oklch(0.2 0 0));
+  backdrop-filter: blur(var(--mudra-blur, 12px)) saturate(1.4);
+  -webkit-backdrop-filter: blur(var(--mudra-blur, 12px)) saturate(1.4);
+  box-shadow: 0 0 0 1px color-mix(in oklab, currentColor 30%, transparent), 0 6px 16px oklch(0 0 0 / 0.3); }
+.mudra-ui .fuse-card > .rk { align-self: center; margin: 0 6px; }
 .mudra-ui .fuse-list { display: flex; flex-direction: column-reverse; align-items: center; }
-.mudra-ui .fuse-pick { position: relative; background: none; border: none; padding: 0; cursor: pointer;
-  color: currentColor; opacity: 0.35; display: flex; justify-content: center; }
+.mudra-ui .fuse-pick { position: relative; background: none; border: 0; padding: 0; cursor: pointer;
+  color: currentColor; opacity: 0.3; display: flex; justify-content: center; }
 .mudra-ui .fuse-pick svg { width: 13px; height: 13px; display: block; }
 .mudra-ui .fuse-pick.lit { color: var(--tint); opacity: 1; }
 .mudra-ui .rd { background: none; border: 0; padding: 0 1px; margin: 0; cursor: pointer;
@@ -425,10 +452,12 @@
 .mudra-ui .rd.done { opacity: 0.6; }
 .mudra-ui .rd.pin { color: inherit; opacity: 1; font-weight: 700; }
 .mudra-ui .rd:hover { opacity: 1; }
-.mudra-ui .menu { background: var(--mudra-bar-bg, oklch(0.2 0 0)); color: inherit;
-  border: 1px solid color-mix(in oklab, currentColor 22%, transparent); border-radius: 8px;
-  min-width: 170px; max-height: 46vh; overflow: auto; padding: 4px;
-  box-shadow: 0 8px 24px oklch(0 0 0 / 0.25); }
+.mudra-ui .menu { color: inherit; border-radius: 8px; min-width: 170px; max-height: 46vh;
+  overflow: auto; padding: 2px;
+  background: var(--mudra-cmd-bg, oklch(0.2 0 0));
+  backdrop-filter: blur(var(--mudra-blur, 12px)) saturate(1.4);
+  -webkit-backdrop-filter: blur(var(--mudra-blur, 12px)) saturate(1.4);
+  box-shadow: 0 0 0 1px color-mix(in oklab, currentColor 30%, transparent), 0 8px 24px oklch(0 0 0 / 0.3); }
 .mudra-ui .menu.cascade { display: flex; align-items: flex-start; gap: 2px; }
 .mudra-ui .menu-col { display: flex; flex-direction: column; gap: 1px; min-width: 118px;
   max-height: 44vh; overflow: auto; padding: 3px; }
@@ -439,7 +468,7 @@
   white-space: nowrap; }
 .mudra-ui .frow:hover > .fitem, .mudra-ui .fitem:hover {
   background: color-mix(in oklab, currentColor 14%, transparent); }
-.mudra-ui .fitem.on { background: color-mix(in oklab, currentColor 30%, transparent); font-weight: 600; }
+.mudra-ui .fitem.on { background: oklch(0.725 0.143 77.7); color: oklch(0.344 0.007 48.5); font-weight: 600; }
 .mudra-ui .fgo { flex: 0 0 auto; align-self: center; width: 16px; background: none; border: 0;
   color: inherit; opacity: 0.6; font-size: 12px; line-height: 1; cursor: pointer; padding: 0; }
 .mudra-ui .fgo:hover { opacity: 1; }
@@ -466,5 +495,5 @@
     return { set: (v) => setState(v) };
   };
 
-  window.MudraUI = { Mark, RankFuse, Capsule, Plus, Controls, TagLine, TagPicker, openPicker, mount, style, rankMark };
+  window.MudraUI = { Mark, RankFuse, Capsule, Plus, Controls, TagPill, TagPicker, openPicker, mount, style, rankMark };
 })();
