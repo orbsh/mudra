@@ -86,13 +86,13 @@
   };
 
   const Mark = (props) => {
-    const btn = el("button", { class: "rd", title: "unread — click to mark read" }, readGlyph(false, false));
+    const btn = el("button", { class: "rd", "data-hint": "unread — click to mark read" }, readGlyph(false, false));
     btn.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); props.onNext(); });
     createEffect(() => {
       const read = !!props.read();
       const pinned = !!props.pinned();
       btn.className = "rd" + (read && !pinned ? " done" : "") + (pinned ? " pin" : "");
-      btn.title = pinned ? "pinned — click to unpin" : read ? "read — click to pin" : "unread — click to mark read";
+      btn.dataset.hint = pinned ? "pinned — click to unpin" : read ? "read — click to pin" : "unread — click to mark read";
       clear(btn);
       btn.appendChild(readGlyph(read, pinned));
     });
@@ -133,14 +133,14 @@
       setOpen(false);
     };
     const chip = () => {
-      const c = el("span", { class: props.chipClass + " " + (props.axisClass || ""), title: chipTitle }, head());
+      const c = el("span", { class: props.chipClass + " " + (props.axisClass || ""), "data-hint": chipTitle }, head());
       c.addEventListener("click", (e) => { e.stopPropagation(); toggle(); });
       return c;
     };
     const chipHold = chip();
     const chipHead = chip();
     const picks = [1, 2, 3, 4, 5].map((n, i) => {
-      const b = el("button", { class: "fuse-pick", title: props.label + " " + n }, rankMark(props.kind));
+      const b = el("button", { class: "fuse-pick", "data-hint": props.label + " " + n }, rankMark(props.kind));
       b.addEventListener("mouseenter", () => setHover(i));
       b.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -209,13 +209,13 @@
   // Same markup as `tag_forest::capsule_html` and the console's capsule: one cell per segment, the leaf
   // named, the ✕ floating over the left edge (laid out, it would leave the hole its hiding saves).
   const Capsule = (props) => {
-    const node = el("span", { class: "capsule", title: props.path });
+    const node = el("span", { class: "capsule", "data-hint": props.path });
     const segs = String(props.path || "").split("::").filter(Boolean);
     segs.forEach((s, i) => node.appendChild(
       el("span", { class: "seg" + (i === segs.length - 1 ? " leaf" : "") }, s),
     ));
     if (props.onRemove) {
-      const x = el("span", { class: "cp-x", title: "remove " + props.path }, "✕");
+      const x = el("span", { class: "cp-x", "data-hint": "remove " + props.path }, "✕");
       x.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); props.onRemove(); });
       node.appendChild(x);
     }
@@ -223,7 +223,7 @@
   };
 
   const Plus = (props) => {
-    const b = el("button", { class: "plus-b", title: props.title || "add a tag" },
+    const b = el("button", { class: "plus-b", "data-hint": props.title || "add a tag" },
       svgOf("0 0 12 12", [{
         t: "path", d: "M6 2.6v6.8M2.6 6h6.8", fill: "none", stroke: "currentColor",
         "stroke-width": "1.3", "stroke-linecap": "round",
@@ -279,52 +279,42 @@
   // rules: two verbs, two hit areas — picking a parent stays possible while its children are one
   // click away.
   const TagPicker = (props) => {
-    // props: { rows: [{id, name, path}], chosen: () => Set, onToggle(id), onClose() }
-    const [level, setLevel] = createSignal("");
-    const at = () => {
-      const p = level();
-      return (props.rows() || [])
-        .filter((r) => (p ? r.path.startsWith(p + "::") : true))
-        .filter((r) => !(p ? r.path.slice(p.length + 2) : r.path).includes("::"));
-    };
+    // props: { rows: [{id, name, path, pick}], chosen: () => Set, onToggle(id) }
+    const [levels, setLevels] = createSignal([""]);
+    const at = (p) => (props.rows() || [])
+      .filter((r) => (p ? r.path.startsWith(p + "::") : true))
+      .filter((r) => !(p ? r.path.slice(p.length + 2) : r.path).includes("::"));
     const hasKids = (r) => (props.rows() || []).some((o) => o.path.startsWith(r.path + "::"));
-    const menu = el("div", { class: "menu", role: "menu" });
-    const body = el("div", { class: "menu-body" });
-    menu.appendChild(body);
+    const openAt = (idx, path) => setLevels(levels().slice(0, idx + 1).concat([path]));
+    const menu = el("div", { class: "menu cascade" });
     createEffect(() => {
-      clear(body);
-      const p = level();
-      if (p) {
-        const back = el("button", { class: "mback", title: "back one level" }, "‹ " + p.split("::").pop());
-        back.addEventListener("click", (e) => {
-          e.stopPropagation();
-          setLevel(p.includes("::") ? p.slice(0, p.lastIndexOf("::")) : "");
-        });
-        body.appendChild(back);
-      }
+      clear(menu);
       const chosen = props.chosen() || new Set();
-      const rows = at();
-      if (!rows.length) body.appendChild(el("div", { class: "mempty" }, "no tags here"));
-      for (const r of rows) {
-        const kids = hasKids(r);
-        const pickable = r.pick !== false;
-        const item = el("button", {
-          class: "fitem" + (p && pickable && chosen.has(r.id) ? " on" : ""),
-          title: r.path,
-        }, r.name || r.path.split("::").pop());
-        item.addEventListener("click", (e) => {
-          e.stopPropagation();
-          if (!p || !pickable) { setLevel(r.path); return; }
-          props.onToggle(r.id);
-        });
-        const row = el("div", { class: "frow" }, item);
-        if (kids) {
-          const go = el("button", { class: "fgo", title: "open " + r.path }, "›");
-          go.addEventListener("click", (e) => { e.stopPropagation(); setLevel(r.path); });
-          row.appendChild(go);
+      levels().forEach((p, idx) => {
+        const col = el("div", { class: "menu-col" });
+        const rows = at(p);
+        if (!rows.length) col.appendChild(el("div", { class: "mempty" }, "no tags here"));
+        for (const r of rows) {
+          const pickable = r.pick !== false;
+          const item = el("button", {
+            class: "fitem" + (p && pickable && chosen.has(r.id) ? " on" : ""),
+            "data-hint": r.path,
+          }, r.name || r.path.split("::").pop());
+          item.addEventListener("click", (e) => {
+            e.stopPropagation();
+            if (!p || !pickable) { openAt(idx, r.path); return; }
+            props.onToggle(r.id);
+          });
+          const row = el("div", { class: "frow" }, item);
+          if (hasKids(r)) {
+            const go = el("button", { class: "fgo", "data-hint": "open " + r.path }, "›");
+            go.addEventListener("click", (e) => { e.stopPropagation(); openAt(idx, r.path); });
+            row.appendChild(go);
+          }
+          col.appendChild(row);
         }
-        body.appendChild(row);
-      }
+        menu.appendChild(col);
+      });
     });
     return menu;
   };
@@ -335,7 +325,10 @@
     const [rows, setRows] = createSignal(opts.rows || []);
     const [chosen, setChosen] = createSignal(opts.chosen || new Set());
     const host = el("div", { class: "mudra-ui" });
-    host.style.cssText = "position:fixed;z-index:2147483647";
+    // `display:block` is not decoration: `.mudra-ui` is `display:contents` (the strip's cluster is
+    // laid out by the bar), and `contents` ignores `position`, which would drop the layer back into
+    // the page's flow — a full-width menu under the article instead of a card above the bar.
+    host.style.cssText = "position:fixed;z-index:2147483647;display:block";
     document.body.appendChild(host);
     render(() => TagPicker({
       rows, chosen,
@@ -406,11 +399,11 @@
 .mudra-ui .mark-n { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   font-size: 7.5px; font-weight: 700; line-height: 1; color: var(--mudra-bar-bg, oklch(0.2 0 0));
   text-shadow: 0 0 1px var(--tint), 0 0 2px var(--tint); pointer-events: none; }
-.mudra-ui .fuse-card { display: flex; flex-direction: row; align-items: center; gap: 1px;
+.mudra-ui .fuse-card { display: flex; flex-direction: column-reverse; align-items: center; gap: 1px;
   padding: 3px 4px; background: var(--mudra-bar-bg, oklch(0.2 0 0)); color: inherit;
   box-shadow: 0 0 0 1px color-mix(in oklab, currentColor 22%, transparent), 0 6px 16px oklch(0 0 0 / 0.25);
   border-radius: 6px; }
-.mudra-ui .fuse-list { display: flex; flex-direction: row; align-items: center; }
+.mudra-ui .fuse-list { display: flex; flex-direction: column-reverse; align-items: center; }
 .mudra-ui .fuse-pick { position: relative; background: none; border: none; padding: 0; cursor: pointer;
   color: currentColor; opacity: 0.35; display: flex; justify-content: center; }
 .mudra-ui .fuse-pick svg { width: 13px; height: 13px; display: block; }
@@ -425,7 +418,10 @@
   border: 1px solid color-mix(in oklab, currentColor 22%, transparent); border-radius: 8px;
   min-width: 170px; max-height: 46vh; overflow: auto; padding: 4px;
   box-shadow: 0 8px 24px oklch(0 0 0 / 0.25); }
-.mudra-ui .menu-body { display: flex; flex-direction: column; gap: 1px; }
+.mudra-ui .menu.cascade { display: flex; align-items: flex-start; gap: 2px; }
+.mudra-ui .menu-col { display: flex; flex-direction: column; gap: 1px; min-width: 118px;
+  max-height: 44vh; overflow: auto; padding: 3px; }
+.mudra-ui .menu-col + .menu-col { border-left: 1px solid color-mix(in oklab, currentColor 14%, transparent); }
 .mudra-ui .frow { display: flex; align-items: stretch; }
 .mudra-ui .fitem { flex: 1 1 auto; text-align: left; background: none; border: 0; color: inherit;
   font: inherit; font-size: 11px; padding: 3px 6px; border-radius: 4px; cursor: pointer;

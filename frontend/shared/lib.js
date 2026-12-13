@@ -364,22 +364,44 @@ const MudraBar = {
 
     const bar = document.createElement("div");
     bar.id = "mudra-bar";
-    // The left half is the page's own controls — the same three the console's
-    // row carries (the mark, the two ratings, the tags) — and the right half is
-    // the status a reader glances at. The two never share a slot: a control that
-    // moves when the url changes longer is a control nobody can aim at.
+    // Three slots, left to right: what this page IS (its title, or the link when the page has
+    // no title — the console's own rule), the message line in the middle, and on the right the
+    // controls with the scroll position. A control that moves when the title changes length is a
+    // control nobody can aim at, so the title owns the left and the controls own the right edge.
+    const title = document.createElement("span");
+    title.id = "mudra-bar-title";
+    title.style.cssText = "flex:0 1 auto;min-width:0;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:auto";
+    const msg = document.createElement("span");
+    msg.id = "mudra-bar-msg";
+    msg.style.cssText = "flex:1 1 auto;min-width:0;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:0.9";
     const left = document.createElement("span");
     left.id = "mudra-bar-left";
-    left.style.cssText = "display:flex;align-items:center;gap:9px;flex:0 0 auto;pointer-events:auto";
-    const right = document.createElement("span");
-    right.id = "mudra-bar-right";
-    right.style.cssText = "display:flex;gap:10px;align-items:center;overflow:hidden;flex:1 1 auto;justify-content:flex-end;min-width:0";
-    bar.append(left, right);
+    left.style.cssText = "display:flex;align-items:center;gap:9px;flex:0 0 auto;pointer-events:auto;margin-left:auto";
+    const scroll = document.createElement("span");
+    scroll.id = "mudra-bar-scroll";
+    scroll.style.cssText = "flex:0 0 auto;min-width:3.2em;text-align:right;opacity:0.8";
+    bar.append(title, msg, left, scroll);
     root.appendChild(bar);
     this.el = root;
     this.bar = bar;
     this.left = left;
-    this.right = right;
+    this.title = title;
+    this.msg = msg;
+    this.scroll = scroll;
+    // Native tooltips are off: the middle slot is the one place a hint is shown, so a page's own
+    // tooltip and ours can never fight, and a link can be read without leaving the page.
+    bar.addEventListener("mouseover", (e) => {
+      const t = e.target.closest("[data-hint]");
+      const hint = (t && t.dataset.hint) || "";
+      if (hint === this._hint) return;
+      this._hint = hint;
+      this._paintMessage();
+    });
+    bar.addEventListener("mouseleave", () => {
+      if (!this._hint) return;
+      this._hint = "";
+      this._paintMessage();
+    });
     this._build();
     this._paint();
     return this;
@@ -606,18 +628,23 @@ const MudraBar = {
           "pointer-events:none", "white-space:nowrap", "overflow:hidden",
         ].join(";");
     this.left.style.display = on ? "flex" : "none";
-    this.right.style.justifyContent = on ? "flex-end" : "flex-start";
-    this.right.style.textAlign = on ? "right" : "left";
+    this.title.style.maxWidth = on ? "40%" : "60%";
     if (on) this._paintControls(page, d);
     else if (this.ui) this.ui.set(null);
+    // the title is the page's, the link is the fallback (the console's own rule: a page
+    // without a title is named by where it is), and hovering the title reads out the address
+    this.title.textContent = d.title || d.url || "";
+    this.title.dataset.hint = d.title && d.url ? d.url : "";
+    this.scroll.textContent = d.scroll != null ? d.scroll : "";
+    this._paintMessage();
+  },
 
-    // The chip carries the right-hand status only (title · url · scroll).
-    // ctx/tags/mode are not drawn: they were the strip's left half, and a
-    // 4-corner chip has no room for a second block. Mode still reads off the
-    // tint: the token rule picks the background from the mode.
-    this.right.textContent = d.message != null
-      ? d.message
-      : `${d.title || ""} ${d.url || ""}${d.scroll != null ? " " + d.scroll : ""}`;
+  // The middle slot: a message from the bar itself wins, then the hint the pointer is over,
+  // and nothing otherwise — an empty strip in the middle is the normal state.
+  _paintMessage() {
+    if (!this.msg) return;
+    const m = this._state.message;
+    this.msg.textContent = m != null ? m : (this._hint || "");
   },
 
   // One write into the Solid app per change. The signature keeps a scroll tick
@@ -937,7 +964,7 @@ const MudraBar = {
     if (this.el) this.el.remove();
     this.el = null;
     this.bar = null;
-    this.right = null;
+    this.left = this.title = this.msg = this.scroll = null;
     this._state = {};
   },
 };

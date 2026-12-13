@@ -2041,6 +2041,32 @@
     // the browser shows as one <pre>, and the rest of the boot (status bar, ctx) is about pages.
     if (isMarkdownPage()) renderMarkdownPage();
     await MudraBar.mount();
+    // A page's title usually lands after its first paint (weixin fills it from a script, a SPA
+    // renames itself on every route): without watching it the bar keeps whatever `document.title`
+    // was at document_start — empty — while the page has a perfectly good name a second later.
+    // The bar shows the title, and the link when there is none, so the name has to be current.
+    let lastTitle = document.title;
+    let titleT = 0;
+    const watchTitle = () => {
+      const el = document.querySelector("title");
+      if (!el) return;
+      const obs = new MutationObserver(() => {
+        if (document.title === lastTitle) return;
+        lastTitle = document.title;
+        clearTimeout(titleT);
+        titleT = setTimeout(() => { refreshBar(); }, 120);
+      });
+      obs.observe(el, { childList: true, characterData: true, subtree: true });
+    };
+    watchTitle();
+    if (!document.querySelector("title") && document.head) {
+      const headObs = new MutationObserver(() => {
+        if (!document.querySelector("title")) return;
+        headObs.disconnect();
+        watchTitle();
+      });
+      headObs.observe(document.head, { childList: true });
+    }
     // A control that wrote something asks for one more read: the paths behind
     // the ids (a tag just assigned) only exist on the daemon's side, and the
     // mark that landed is the store's answer, not this page's guess.
