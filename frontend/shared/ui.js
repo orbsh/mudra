@@ -236,10 +236,30 @@
   // The bar (lib.js) knows how to talk to the daemon; this file knows how a mark, a rating and a
   // capsule look. `state()` returns `{ read, pinned, importance, urgency, tags, tagIds }`, or null on
   // a page mudrad does not track.
+  const TagLine = (props) => {
+    // The page's tags, drawn where a name would go: before the title, at the very left of the
+    // strip. Empty means empty — the line takes no room at all, so a page with no tags starts
+    // with its title rather than with a gap.
+    const s = () => props.state() || {};
+    const root = el("span", { class: "mudra-ui mudra-tags", style: "display:contents" });
+    createEffect(() => {
+      const st = props.state();
+      root.style.display = st ? "contents" : "none";
+      clear(root);
+      if (!st) return;
+      const ids = st.tagIds || [];
+      (st.tags || []).forEach((path, i) => root.appendChild(Capsule({
+        path,
+        onRemove: ids[i] != null ? () => props.onTags(ids.filter((_, k) => k !== i)) : null,
+      })));
+      root.style.display = (st.tags || []).length ? "contents" : "none";
+    });
+    return root;
+  };
+
   const Controls = (props) => {
     const s = () => props.state() || {};
     const root = el("span", { class: "mudra-ui", style: "display:contents" });
-    const tags = el("span", { class: "mudra-tags", style: "display:contents" });
     root.append(
       Mark({ read: () => s().read, pinned: () => s().pinned, onNext: () => props.onNext() }),
       RankFuse({
@@ -254,19 +274,10 @@
         value: () => s().urgency || 0,
         onSet: (v) => props.onRank("urgency", v),
       }),
-      tags,
       Plus({ onClick: (anchor) => props.onAdd(anchor) }),
     );
     createEffect(() => {
-      const st = props.state();
-      root.style.display = st ? "contents" : "none";
-      clear(tags);
-      if (!st) return;
-      const ids = st.tagIds || [];
-      (st.tags || []).forEach((path, i) => tags.appendChild(Capsule({
-        path,
-        onRemove: ids[i] != null ? () => props.onTags(ids.filter((_, k) => k !== i)) : null,
-      })));
+      root.style.display = props.state() ? "contents" : "none";
     });
     return root;
   };
@@ -455,5 +466,5 @@
     return { set: (v) => setState(v) };
   };
 
-  window.MudraUI = { Mark, RankFuse, Capsule, Plus, Controls, TagPicker, openPicker, mount, style, rankMark };
+  window.MudraUI = { Mark, RankFuse, Capsule, Plus, Controls, TagLine, TagPicker, openPicker, mount, style, rankMark };
 })();

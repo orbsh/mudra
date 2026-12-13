@@ -368,6 +368,11 @@ const MudraBar = {
     // no title — the console's own rule), the message line in the middle, and on the right the
     // controls with the scroll position. A control that moves when the title changes length is a
     // control nobody can aim at, so the title owns the left and the controls own the right edge.
+    // The page's tags own the very left: they name the page before its title does, the way the
+    // console's row shows the capsule next to the name rather than behind a control.
+    const tags = document.createElement("span");
+    tags.id = "mudra-bar-tags";
+    tags.style.cssText = "display:flex;align-items:center;gap:4px;flex:0 0 auto;max-width:34%;overflow:hidden;pointer-events:auto";
     const title = document.createElement("span");
     title.id = "mudra-bar-title";
     title.style.cssText = "flex:0 1 auto;min-width:0;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:auto";
@@ -380,11 +385,12 @@ const MudraBar = {
     const scroll = document.createElement("span");
     scroll.id = "mudra-bar-scroll";
     scroll.style.cssText = "flex:0 0 auto;min-width:3.2em;text-align:right;opacity:0.8";
-    bar.append(title, msg, left, scroll);
+    bar.append(tags, title, msg, left, scroll);
     root.appendChild(bar);
     this.el = root;
     this.bar = bar;
     this.left = left;
+    this.tags = tags;
     this.title = title;
     this.msg = msg;
     this.scroll = scroll;
@@ -428,6 +434,10 @@ const MudraBar = {
       onTags: (ids) => this._setTags(ids),
       onAdd: (anchor) => this._tagPicker(anchor),
     }, window.MudraUI.Controls);
+    this.tagUi = window.MudraUI.mount(this.tags, {
+      state: () => this._pageState(),
+      onTags: (ids) => this._setTags(ids),
+    }, window.MudraUI.TagLine);
     // the deferred path mounts after the first paint, so it has to be painted once more;
     // the immediate path just paints twice, which costs nothing
     this._sig = "";
@@ -628,6 +638,7 @@ const MudraBar = {
           "pointer-events:none", "white-space:nowrap", "overflow:hidden",
         ].join(";");
     this.left.style.display = on ? "flex" : "none";
+    this.tags.style.display = on ? "flex" : "none";
     this.title.style.maxWidth = on ? "40%" : "60%";
     if (on) this._paintControls(page, d);
     else if (this.ui) this.ui.set(null);
@@ -657,6 +668,7 @@ const MudraBar = {
     this._sig = sig;
     this._state.tags = d.tags || [];
     this.ui.set(this._pageState());
+    if (this.tagUi) this.tagUi.set(this._pageState());
   },
 
   // data: {ctx, mode, title, url, scroll, tags(path array), message, count}
@@ -964,7 +976,7 @@ const MudraBar = {
     if (this.el) this.el.remove();
     this.el = null;
     this.bar = null;
-    this.left = this.title = this.msg = this.scroll = null;
+    this.left = this.tags = this.title = this.msg = this.scroll = null;
     this._state = {};
   },
 };
