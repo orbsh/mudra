@@ -97,6 +97,12 @@ default {
         insertFg "auto"
         insertBg "oklch(0.931 0 0 / 0.1)"
         blur 12                   // frosted-glass radius px (the strip, command panel and hint labels); 0 = off
+        // The bar's left half: the page's own controls — the mark, the two
+        // ratings, the tags — the same three the console's row carries, so a
+        // page can be rated while it is read instead of from the list. They
+        // make the bar a full-width strip (controls left, status right); false
+        // keeps the corner chip with the status alone.
+        actions true
     }
 
     hint {

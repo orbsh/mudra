@@ -192,9 +192,20 @@ textarea + `execCommand("copy")`。成功与否都在状态条上落一行字（
 
 **`:set` / `:unset`**：地址行写的是同一个 store。`:set key value` 走 `/setting_set`（值要按类型解析，`keybindings.x=y` 以 JSON 文本存成一行），`:unset key` 走 `/setting_unset` 把键交还给文件值；两者都通过同一条广播回到所有窗口，包括敲命令的这个。
 
-**状态栏形态**：右下角一块单行高的 chip（`#mudra-bar`），宽度随文字长（上限 `70vw`），
-四角 4px 圆角，**只显示右侧那段状态**——`title · url · 滚动百分比`（消息态改成一整行提示）。
-ctx、数字前缀、模式名、tag 胶囊都不再画：chip 让掉了左半边，模式只从底色色相看出来。
+**状态栏形态**：一个页面被 mudrad 记录时（daemon 的 `/ctx_status` 认得出它的行），栏是全宽的
+单行条（`#mudra-bar`，`left:0; right:0`）：**左边是这一页自己的控件**——同一行三样，和 console
+里那一行标题上的三个是同一套语言：
+- **已读状态**：`●` 未读 → `✓` 已读 → `◉` 固定（`set_state`），再点回到未读；
+- **两个 rank**：`★` 重要、`🔥` 紧急，一枚标记带分值，悬停弹出一张**朝上**的五格卡（栏贴底，卡只能向上；
+  console 的表头朝下、行里的 meta 朝右，是同一组件的三种 `place`），点当前那一格清掉；
+- **tag**：已分配的胶囊（末级名，`✕` 去掉）加一枚 `＋`：打开 tag 森林的选择器，一行一层——根只展开、
+  `›` 进下一层、`‹` 回上一层，点一行加/去；tag 的创建、改名、移动仍只在 console 的 tag 树里做。
+这三样不是页面自己画的：`frontend/shared/ui.js` 里是 Solid 组件（`Mark`/`RankFuse`/`Capsule`/`TagPicker`），
+和 console 共用同一套类名与几何（`.capsule/.seg/.cp-x`、`.fuse/.fuse-card/.fuse-pick`、`.menu/.frow/.fitem/.fgo`）；
+右侧仍是原来那段状态：`title · url · 滚动百分比`（消息态改成一整行提示）。
+没有 `page_id` 的页面（console 自己、mudrad 没记的页）和 `status { actions false }` 时，栏退回**右下角
+单行 chip**：宽度随文字长（上限 `70vw`）、四角 4px 圆角、**只显示右侧那段状态**，模式只从底色色相看出来。
+写操作是乐观的（先改这一枚，daemon 的 `/ctx_status` 回来再校准），失败就退回原样并在栏上留一行字。
 **颜色**：chip 底色默认 `oklch(0 0 0 / 0.1)`（insert 模式 `oklch(0.931 0 0 / 0.1)`），
 **alpha 写在颜色里**，没有第二个透明度旋钮——`status { opacity }` 已被删除：它接管 A 通道后，
 配置里写的 alpha 和控制台色卡的 A 滑块都失效了，一个数两个旋钮，颜色那个输。毛玻璃半径是

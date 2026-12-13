@@ -20,6 +20,10 @@ const MudraConfig = {
     hintOpacity: 0.42,               // hint label alpha: the page reads through the frost; a white label still clears 3:1 on a light page (radius is `statusBlur`)
     hintTextUpper: false,            // label text in capitals; the pool stays lowercase, only the painted glyph case changes
     statusBlur: 12,                  // px of frosted glass; 0 = translucency only
+    // The bar's left half: the page's own mark, ratings and tags. On a tracked
+    // page they make the strip; off (or on a page mudrad does not track) it is
+    // the chip in the corner, which is what a status line was before them.
+    statusActions: true,
     cmdBg: "oklch(0.956 0.055 96.2)", // command panel hue: same gruvbox light yellow
     cmdOpacity: 0.62,                // command panel alpha; lower = more frost, higher = more colour
     cmdFg: "oklch(0.344 0.007 48.5)", // command panel text: gruvbox dark gray
@@ -333,8 +337,14 @@ const MudraBar = {
   el: null,
   bar: null,
   right: null,
+  left: null,
   _cfg: null,
   _state: {},
+  // What the left block was last painted from: a strip that rebuilt its
+  // capsules on every scroll event would be the bar's own jank, and _paint
+  // runs on each one (refreshBar follows the page's scroll).
+  _sig: "",
+  _menu: null,
 
   async mount() {
     if (this.el && this.el.isConnected) return this;
@@ -354,16 +364,210 @@ const MudraBar = {
 
     const bar = document.createElement("div");
     bar.id = "mudra-bar";
+    // The left half is the page's own controls — the same three the console's
+    // row carries (the mark, the two ratings, the tags) — and the right half is
+    // the status a reader glances at. The two never share a slot: a control that
+    // moves when the url changes longer is a control nobody can aim at.
+    const left = document.createElement("span");
+    left.id = "mudra-bar-left";
+    left.style.cssText = "display:flex;align-items:center;gap:9px;flex:0 0 auto;pointer-events:auto";
     const right = document.createElement("span");
     right.id = "mudra-bar-right";
-    right.style.cssText = "display:flex;gap:10px;align-items:center;overflow:hidden;flex-direction:row";
-    bar.appendChild(right);
+    right.style.cssText = "display:flex;gap:10px;align-items:center;overflow:hidden;flex:1 1 auto;justify-content:flex-end;min-width:0";
+    bar.append(left, right);
     root.appendChild(bar);
     this.el = root;
     this.bar = bar;
+    this.left = left;
     this.right = right;
+    this._build();
     this._paint();
     return this;
+  },
+
+  // ---- the page's own controls -------------------------------------------
+  // The cluster is a Solid app (`frontend/shared/ui.js`): the mark, the two
+  // rating fuses and the capsules are components, and they own their own
+  // clicks. This file hands them state and the three things only the bar can
+  // do — talk to the daemon, open the tag picker, ask for a re-read.
+  _build() {
+    // The cluster is a Solid app from `frontend/shared/ui.js`. It is loaded as its own content
+    // script, and at document_start the script order is not a promise this file can rely on:
+    // if the runtime is not there yet, wait a turn instead of drawing nothing for the page's
+    // whole lifetime (the bar would then be a status line with no controls, forever).
+    if (!window.MudraUI) {
+      this._buildTimer = setTimeout(() => this._build(), 0);
+      return;
+    }
+    this.ui = window.MudraUI.mount(this.left, {
+      state: () => this._pageState(),
+      onNext: () => this._act(this._nextMark()),
+      onRank: (axis, value) => this._rank(axis, value == null ? 0 : value),
+      onTags: (ids) => this._setTags(ids),
+      onAdd: (anchor) => this._tagPicker(anchor),
+    }, window.MudraUI.Controls);
+    // the deferred path mounts after the first paint, so it has to be painted once more;
+    // the immediate path just paints twice, which costs nothing
+    this._sig = "";
+    this._paint();
+  },
+
+  // what the components read; null on a page mudrad does not track
+  _pageState() {
+    const p = this.page;
+    if (!p) return null;
+    return {
+      read: !!p.read,
+      pinned: !!p.pinned,
+      importance: p.importance || 0,
+      urgency: p.urgency || 0,
+      tags: this._state.tags || [],
+      tagIds: p.tagIds || [],
+    };
+  },
+
+  get page() {
+    return this._state.page || null;
+  },
+
+  // unread -> read -> pinned -> unread, the console row's cycle
+  _nextMark() {
+    const p = this.page;
+    if (!p) return null;
+    return !p.read ? "read" : !p.pinned ? "pinned" : "unread";
+  },
+
+  async _act(state) {
+    const p = this.page;
+    if (!p || !state) return;
+    // Optimistic on the bar's own copy: the daemon answers the write and the
+    // next /ctx_status is the truth, but a mark that lands a round trip late
+    // reads as a click that missed.
+    p.read = state !== "unread";
+    p.pinned = state === "pinned";
+    this._paint();
+    const r = await this._send({ type: "page_state", page_id: p.id, state });
+    if (r && r.ok === false) {
+      p.read = false;
+      p.pinned = false;
+      this._paint();
+    } else if (this.onChange) this.onChange(state);
+  },
+
+  async _send(msg) {
+    try {
+      return await chrome.runtime.sendMessage(msg);
+    } catch (e) {
+      this._flash(String((e && e.message) || e));
+      return { ok: false };
+    }
+  },
+
+  async _rank(axis, value) {
+    const p = this.page;
+    if (!p) return;
+    p[axis] = value;
+    this._paint();
+    const r = await this._send({ type: "page_rank", page_id: p.id, axis, value });
+    if (r && r.ok === false) p[axis] = 0;
+    this._paint();
+    if (this.onChange) this.onChange();
+  },
+
+  async _setTags(ids) {
+    const p = this.page;
+    if (!p) return;
+    const r = await this._send({ type: "page_tags", page_id: p.id, tag_ids: ids });
+    if (r && r.ok === false) return;
+    p.tagIds = ids.slice();
+    this._paint();
+    // the path behind a new id is the daemon's to say
+    if (this.onChange) this.onChange();
+  },
+
+  // The picker: every tag, flat, with the page's own set already checked.
+  // Drilling into a tree inside a 16px strip would be two menus deep for the
+  // one thing this control does (assign an existing tag).
+  // The picker itself is a component (`frontend/shared/ui.js`): the forest, one level at a time,
+  // with the console's own rows (`.frow > .fitem + .fgo`). This method only fetches the tree and
+  // owns the two verbs the bar can do — write the ids, close on the next frame.
+  async _tagPicker(anchor) {
+    if (this._picker) return this._picker.close();
+    const p = this.page;
+    if (!p) return;
+    const forest = await this._send({ type: "forest" });
+    if (!forest || forest.ok === false || !Array.isArray(forest.forest)) {
+      return this._flash((forest && forest.err) || "tags: no answer");
+    }
+    const rows = [];
+    const walk = (nodes, prefix) => {
+      for (const n of nodes || []) {
+        const path = prefix ? `${prefix}::${n.name}` : n.name;
+        // a root and a rank axis are the pips' business, not a page's tags
+        // (the console's row filters on the same three: no root, no axis, no rank);
+        // the subtree under them is still walked — the path is what names a tag
+        // roots and rank axes are not picks, but they ARE the picker's first level: a root
+        // opens a column, an axis is the pips' business (the console draws the same two rules)
+        rows.push({ id: n.id, name: n.name, path, pick: !n.root && n.rank == null && n.rank_axis == null });
+        if (n.children && n.children.length) walk(n.children, path);
+      }
+    };
+    walk(forest.forest, "");
+    this._picker = window.MudraUI.openPicker(anchor, {
+      rows,
+      chosen: new Set(p.tagIds || []),
+      onToggle: async (id) => {
+        const cur = p.tagIds || [];
+        const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
+        await this._setTags(next);
+        if (this._picker) this._picker.setChosen(new Set(p.tagIds || []));
+      },
+      onClose: () => { this._picker = null; },
+    });
+  },
+
+  // Above the anchor, never off the left edge; the strip is at the bottom of the
+  // viewport, so the menu grows upward from the bar's own height.
+  _placeMenu(wrap, anchor) {
+    this._closeMenu();
+    document.getElementById("mudra-bar-root").appendChild(wrap);
+    const r = anchor.getBoundingClientRect();
+    const left = Math.max(6, Math.min(r.left, (window.innerWidth || 1024) - (wrap.offsetWidth || 240) - 6));
+    wrap.style.left = `${left}px`;
+    this._menu = wrap;
+    const away = (e) => {
+      if (this._menu && !this._menu.contains(e.target)) this._closeMenu();
+    };
+    const key = (e) => {
+      if (e.key === "Escape") this._closeMenu();
+    };
+    // armed on the next turn: this click is still travelling
+    setTimeout(() => document.addEventListener("mousedown", away, true), 0);
+    document.addEventListener("keydown", key, true);
+    this._menuOff = () => {
+      document.removeEventListener("mousedown", away, true);
+      document.removeEventListener("keydown", key, true);
+    };
+  },
+
+  _closeMenu() {
+    if (this._menu) {
+      this._menu.remove();
+      this._menu = null;
+    }
+    if (this._menuOff) {
+      this._menuOff();
+      this._menuOff = null;
+    }
+  },
+
+  _flash(text) {
+    this._state.message = text;
+    this._paint();
+    setTimeout(() => {
+      this._state.message = null;
+      this._paint();
+    }, 2500);
   },
 
   // Frosted glass on the bar's own surfaces (strip + the command panel it
@@ -378,15 +582,34 @@ const MudraBar = {
     // this attribute: a mode switch repaints nothing, and a config change never
     // has to come through here at all.
     this.bar.dataset.mode = mode;
-    // A chip, not a strip: the box is only as wide as its text and tucks into
-    // the bottom-right corner — `left` must stay unset or it spans the viewport.
-    this.bar.style.cssText = [
-      "position:fixed", "right:0", "bottom:0", "z-index:2147483647",
-      "max-width:70vw", "border-radius:4px",
-      "display:flex", "align-items:center",
-      "padding:0 8px", "box-sizing:border-box", "user-select:none",
-      "pointer-events:none", "white-space:nowrap", "overflow:hidden",
-    ].join(";");
+    // The controls exist only on a tracked page, and only when the file says so
+    // (`status { actions }`): the console is a management surface, not a page,
+    // and a strip of controls on it would edit nothing.
+    const page = d.page;
+    const on = !!(this._cfg && this._cfg.statusActions) && !!page;
+    // A strip while there are controls in it, a chip when there are not: the
+    // chip tucks into the corner (right:0, width follows the text), the strip
+    // spans the viewport and gives the controls a fixed left edge.
+    this.bar.style.cssText = on
+      ? [
+          "position:fixed", "left:0", "right:0", "bottom:0", "z-index:2147483647",
+          "display:flex", "align-items:center", "gap:12px",
+          "padding:0 8px", "box-sizing:border-box", "user-select:none",
+          "pointer-events:none", "white-space:nowrap", "overflow:hidden",
+          "height:var(--mudra-h)", "font:var(--mudra-font)",
+        ].join(";")
+      : [
+          "position:fixed", "right:0", "bottom:0", "z-index:2147483647",
+          "max-width:70vw", "border-radius:4px",
+          "display:flex", "align-items:center",
+          "padding:0 8px", "box-sizing:border-box", "user-select:none",
+          "pointer-events:none", "white-space:nowrap", "overflow:hidden",
+        ].join(";");
+    this.left.style.display = on ? "flex" : "none";
+    this.right.style.justifyContent = on ? "flex-end" : "flex-start";
+    this.right.style.textAlign = on ? "right" : "left";
+    if (on) this._paintControls(page, d);
+    else if (this.ui) this.ui.set(null);
 
     // The chip carries the right-hand status only (title · url · scroll).
     // ctx/tags/mode are not drawn: they were the strip's left half, and a
@@ -395,6 +618,18 @@ const MudraBar = {
     this.right.textContent = d.message != null
       ? d.message
       : `${d.title || ""} ${d.url || ""}${d.scroll != null ? " " + d.scroll : ""}`;
+  },
+
+  // One write into the Solid app per change. The signature keeps a scroll tick
+  // from re-rendering a cluster that did not change (the components are cheap,
+  // but a hover card mid-aim must not be replaced under the pointer).
+  _paintControls(p, d) {
+    if (!this.ui) return;
+    const sig = [p.read, p.pinned, p.importance, p.urgency, (p.tagIds || []).join(","), (d.tags || []).join("::")].join("|");
+    if (sig === this._sig) return;
+    this._sig = sig;
+    this._state.tags = d.tags || [];
+    this.ui.set(this._pageState());
   },
 
   // data: {ctx, mode, title, url, scroll, tags(path array), message, count}
@@ -414,6 +649,10 @@ const MudraBar = {
     if (!this.el) return;
     this._cfg = await MudraConfig.all();
     MudraStyle.apply(this._cfg);
+    // the shape is a setting too: `status { actions }` decides strip or chip,
+    // and a config push that names it must land without a reload
+    this._sig = "";
+    this._paint();
   },
 
   // ---- key menus (sequence hints and the ? keymap) ----

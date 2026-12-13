@@ -24,6 +24,8 @@
         "<all_urls>"
       ],
       "js": [
+        "/shared/solid.js",
+        "/shared/ui.js",
         "/shared/lib.js",
         "/extension/content.js"
       ],

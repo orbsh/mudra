@@ -104,6 +104,24 @@ async function handle(msg, tabId) {
       // tag tree listing (for completion): {parent?} -> {tags: [...]}
       return post("/tags", { parent: msg.parent });
     }
+    case "forest": {
+      // the bar's tag picker: every tag with its path, so the list can be
+      // offered flat (a 16px strip has no room for a drill-down of its own)
+      return post("/forest", {});
+    }
+    case "page_state": {
+      // the bar's mark: unread -> read -> pinned -> unread, one verb per step
+      return post("/set_state", { page_id: msg.page_id, state: msg.state });
+    }
+    case "page_rank": {
+      // one rating axis (importance / urgency), 0 clears it
+      return post("/set_rank", { page_id: msg.page_id, axis: msg.axis, value: msg.value });
+    }
+    case "page_tags": {
+      // a whole-set replace, like the console's row: the page's tags are a set,
+      // and one write that names it cannot half-apply under a fast second click
+      return post("/set_tags", { page_id: msg.page_id, tag_ids: msg.tag_ids });
+    }
     case "pages": {
       // open page list across contexts (command `pages`)
       return post("/pages", { ctx: msg.ctx });

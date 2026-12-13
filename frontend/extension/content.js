@@ -101,6 +101,11 @@
   let ctx = "";
   let role = "page";   // page | console (decided by mudrad, the frontend does not guess)
   let pageTags = [];   // tags on the current page (mudrad is authoritative; local is display cache only)
+  // The row behind this page, as the bar's controls see it: the mark, the two
+  // ratings and the tag ids (the paths above are for reading, these are for
+  // writing). null on a page mudrad does not track (the console itself).
+  let pageRow = null;
+  let pageRanks = [];  // the two rating axes as tag-forest's HTML strings (`/ctx_status`)
   let pageCapsules;  // server-rendered capsule HTML (tag-forest crate); undefined = old mudrad, JS fallback stays
   let hintSession = null;   // {overlay, nodes} link hints
   let inputHintSession = null; // {overlay, nodes} input picker in insert mode
@@ -196,6 +201,7 @@
   const refreshBar = async () => {
     await MudraBar.render({
       ctx, mode, modeLabel, tags: pageTags, capsules: pageCapsules,
+      page: pageRow, ranks: pageRanks,
       title: document.title.slice(0, 60),
       url: location.host + location.pathname,
       scroll: scrollPct(),
@@ -210,6 +216,19 @@
       ctx = r.ctx || "";
       role = r.role || "page";
       pageTags = r.tags || [];
+      pageRanks = Array.isArray(r.ranks) ? r.ranks : [];
+      // The bar's own controls: the daemon hands back the row it just found, so
+      // the mark is the store's answer rather than this page's memory of a click.
+      pageRow = r.page_id != null
+        ? {
+            id: r.page_id,
+            read: !!r.read,
+            pinned: !!r.pinned,
+            importance: r.importance || 0,
+            urgency: r.urgency || 0,
+            tagIds: Array.isArray(r.tag_ids) ? r.tag_ids.slice() : [],
+          }
+        : null;
       if (r.capsules != null) pageCapsules = r.capsules; // old mudrad: keep JS fallback active
       await refreshBar(); // render only once status arrives (boot first renders a ctx-less version)
     } else {
@@ -1819,7 +1838,7 @@
     await tagRender();
   }
   async function flashBar(text) {
-    await MudraBar.render({ ctx, mode, modeLabel, tags: pageTags, capsules: pageCapsules, message: text });
+    await MudraBar.render({ ctx, mode, modeLabel, tags: pageTags, capsules: pageCapsules, page: pageRow, message: text });
     setTimeout(refreshBar, 1500);
   }
 
@@ -2022,8 +2041,16 @@
     // the browser shows as one <pre>, and the rest of the boot (status bar, ctx) is about pages.
     if (isMarkdownPage()) renderMarkdownPage();
     await MudraBar.mount();
-    await refreshBar();
-    if (role !== "console") await syncStatus(); // the console page belongs to no ctx; skip the reverse lookup
+    // A control that wrote something asks for one more read: the paths behind
+    // the ids (a tag just assigned) only exist on the daemon's side, and the
+    // mark that landed is the store's answer, not this page's guess.
+    MudraBar.onChange = () => { syncStatus(); };
+    // One round trip answers ctx, role AND the controls. The first read can lose
+    // the race with the extension's own boot (the worker is still starting and the
+    // message goes nowhere), so a page that came back with no row is asked once
+    // more instead of sitting there as a chip with no controls at all.
+    await syncStatus();
+    if (!pageRow && role !== "console") setTimeout(syncStatus, 1200);
     // capture, not bubble: `scroll` does not bubble, so a listener on `window`
     // only ever sees the document's own scroll. Any page that scrolls a
     // container instead (the console's .tree) then never refreshes the chip —
