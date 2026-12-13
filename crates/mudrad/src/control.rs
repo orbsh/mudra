@@ -1565,7 +1565,10 @@ impl<'a, R: Runtime> Controller<'a, R> {
             "page"
         };
         if role == "console" {
-            return Ok(json!({"ctx": Value::Null, "tags": [], "capsules": "", "role": role}));
+            return Ok(json!({
+                "ctx": Value::Null, "tags": [], "capsules": "", "role": role,
+                "page_id": Value::Null,
+            }));
         }
         let by_tab = self.ctx_for_tab(&tab_id, if url.is_empty() { None } else { Some(&url) })?;
         let ctx = match by_tab {
@@ -1573,6 +1576,12 @@ impl<'a, R: Runtime> Controller<'a, R> {
             None => self.ctx_for_url(&url)?,
         };
         let mut tags: Vec<String> = Vec::new();
+        // The bar draws the page's own controls, so the answer carries the row's
+        // mark and numbers as well: one round trip already has the page in hand,
+        // and a second verb per control would make every click two.
+        let mut page_id: Option<u64> = None;
+        let mut tag_ids: Vec<u32> = Vec::new();
+        let mut st = mudra_store::PageStateBlob::default();
         let prefix = url.split('#').next().unwrap_or(&url);
         if let Some(ref c) = ctx
             && let Some((k, _)) = self.store.instance_for_context(c).map_err(serr)?
@@ -1584,17 +1593,24 @@ impl<'a, R: Runtime> Controller<'a, R> {
                 .filter(|(_, p)| p.closed_at == 0 && p.url.starts_with(prefix))
                 .max_by_key(|(k, _)| k.id)
         {
+            page_id = Some(pk.id);
+            st = self.store.page_state(pk.id).map_err(serr)?;
             for tk in self.store.tags_of_page(&pk).map_err(serr)? {
                 tags.push(self.store.tag_path_string(&tk).map_err(serr)?);
+                tag_ids.push(tk.id);
             }
         }
         // SSR capsules: the bar drops this string in verbatim (the tag
-        // type component lives once, in the tag-forest crate — content
-        // scripts cannot compile wasm under page CSP). `tags` stays for
-        // the cmd-palette drill-down, which consumes paths, not HTML.
+        // forest renders it, the content script cannot compile the crate).
         let owned: Vec<&str> = tags.iter().map(String::as_str).collect();
         let capsules = tag_forest::capsules_html(&owned);
-        Ok(json!({"ctx": ctx, "tags": tags, "capsules": capsules, "role": role}))
+        Ok(json!({
+            "ctx": ctx, "tags": tags, "capsules": capsules, "role": role,
+            "page_id": page_id,
+            "read": st.read(), "pinned": st.is_pinned(),
+            "importance": st.importance, "urgency": st.urgency,
+            "tag_ids": tag_ids,
+        }))
     }
 
     // ============ R2 slice 2: panel control-plane verbs ============

@@ -1111,6 +1111,25 @@ fn ctx_status_resolves_page_role_with_tag_paths() {
         .unwrap();
     let pk = h.store.page_by_target("T1").unwrap().unwrap().0;
     h.store.link_page_tag(&pk, &unread).unwrap();
+    // The bar's controls read the row it just found: one answer carries the
+    // mark and the numbers as well as the tag paths, so a click can name the
+    // page without a second lookup.
+    h.verb(
+        "/set_rank",
+        json!({"page_id": pk.id, "axis": "importance", "value": 4}),
+    )
+    .unwrap();
+    h.verb(
+        "/set_rank",
+        json!({"page_id": pk.id, "axis": "urgency", "value": 2}),
+    )
+    .unwrap();
+    // read first, then pin: pinning keeps the finish it already had (the bar's
+    // cycle reaches `pinned` only through `read`, so the pair always agrees)
+    h.verb("/set_state", json!({"page_id": pk.id, "state": "read"}))
+        .unwrap();
+    h.verb("/set_state", json!({"page_id": pk.id, "state": "pinned"}))
+        .unwrap();
 
     let r = h
         .verb(
@@ -1121,6 +1140,12 @@ fn ctx_status_resolves_page_role_with_tag_paths() {
     assert_eq!(r["role"], "page");
     assert_eq!(r["ctx"], "work");
     assert_eq!(r["tags"], json!(["state::unread"]));
+    assert_eq!(r["page_id"], pk.id);
+    assert_eq!(r["read"], true);
+    assert_eq!(r["pinned"], true);
+    assert_eq!(r["importance"], 4);
+    assert_eq!(r["urgency"], 2);
+    assert_eq!(r["tag_ids"], json!([unread.id]));
     // SSR capsule row from the tag-forest crate (read-only shape: the
     // last segment carries .leaf; the bar drops this string in verbatim)
     assert_eq!(
