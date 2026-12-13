@@ -151,21 +151,52 @@
     });
     const list = el("span", { class: "fuse-list" }, picks);
     list.addEventListener("mouseleave", () => setHover(null));
-    const card = el("span", { class: "fuse-card " + (props.place === "down" ? "down" : "up") }, chipHead, list);
+    // The card cannot live inside the bar: the strip is `overflow:hidden` (the url on the right
+    // has to clip, not push the controls off the edge), so a child card is simply cut away. It
+    // goes into a fixed layer under <body>, anchored to the chip's own rect — the console does the
+    // same thing for the same reason (its tree scrolls and clips).
+    const card = el("span", { class: "fuse-card" }, chipHead, list);
+    const host = el("div", { class: "mudra-ui" });
+    host.style.cssText = "position:fixed;z-index:2147483647;display:none";
+    host.appendChild(card);
+    let closeT = 0;
+    const cancel = () => { if (closeT) { clearTimeout(closeT); closeT = 0; } };
+    const scheduleClose = () => {
+      cancel();
+      closeT = setTimeout(() => { setOpen(false); setHover(null); }, 160);
+    };
+    const place = () => {
+      const r = chipHold.getBoundingClientRect();
+      const w = host.offsetWidth || 120;
+      const h = host.offsetHeight || 24;
+      const up = props.place !== "down";
+      host.style.left = Math.max(4, Math.min(r.left, window.innerWidth - w - 4)) + "px";
+      host.style.top = (up ? r.top - h - 4 : r.bottom + 4) + "px";
+    };
     const root = el("span", {
       class: "fuse " + (props.axisClass || ""),
       style: "--tint:" + (props.tint || "currentColor"),
-    }, chipHold, card);
-    root.addEventListener("mouseenter", () => setOpen(true));
-    root.addEventListener("mouseleave", () => { setOpen(false); setHover(null); });
+    }, chipHold);
+    root.addEventListener("mouseenter", () => { cancel(); setOpen(true); });
+    root.addEventListener("mouseleave", scheduleClose);
+    host.addEventListener("mouseenter", cancel);
+    host.addEventListener("mouseleave", scheduleClose);
 
     createEffect(() => {
       const lit = hover() != null ? hover() : cur();
       const base = props.chipClass + " " + (props.axisClass || "");
-      chipHold.className = base + (cur() > 0 ? " on" : "") + (open() ? " hidden" : "");
+      chipHold.className = base + (cur() > 0 ? " on" : "");
       chipHead.className = base + (has() ? " on" : "");
-      card.className = "fuse-card " + (props.place === "down" ? "down" : "up") + (open() ? " open" : "");
+      card.className = "fuse-card";
       for (let i = 0; i < picks.length; i++) picks[i].className = "fuse-pick" + (i < lit ? " lit" : "");
+      if (open()) {
+        if (!host.isConnected) document.body.appendChild(host);
+        host.style.display = "block";
+        place();
+      } else {
+        host.style.display = "none";
+        host.remove();
+      }
       clear(chipHold);
       chipHold.appendChild(head());
       clear(chipHead);
@@ -375,14 +406,10 @@
 .mudra-ui .mark-n { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   font-size: 7.5px; font-weight: 700; line-height: 1; color: var(--mudra-bar-bg, oklch(0.2 0 0));
   text-shadow: 0 0 1px var(--tint), 0 0 2px var(--tint); pointer-events: none; }
-.mudra-ui .fuse-card { position: absolute; z-index: 40; display: none; flex-direction: row;
-  align-items: center; gap: 1px; padding: 3px 4px;
-  background: var(--mudra-bar-bg, oklch(0.2 0 0)); color: inherit;
+.mudra-ui .fuse-card { display: flex; flex-direction: row; align-items: center; gap: 1px;
+  padding: 3px 4px; background: var(--mudra-bar-bg, oklch(0.2 0 0)); color: inherit;
   box-shadow: 0 0 0 1px color-mix(in oklab, currentColor 22%, transparent), 0 6px 16px oklch(0 0 0 / 0.25);
   border-radius: 6px; }
-.mudra-ui .fuse-card.up { bottom: calc(100% + 4px); left: 0; }
-.mudra-ui .fuse-card.down { top: calc(100% + 4px); left: 0; }
-.mudra-ui .fuse-card.open { display: flex; }
 .mudra-ui .fuse-list { display: flex; flex-direction: row; align-items: center; }
 .mudra-ui .fuse-pick { position: relative; background: none; border: none; padding: 0; cursor: pointer;
   color: currentColor; opacity: 0.35; display: flex; justify-content: center; }
