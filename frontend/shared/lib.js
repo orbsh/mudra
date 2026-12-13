@@ -372,7 +372,10 @@ const MudraBar = {
     // console's row shows the capsule next to the name rather than behind a control.
     const tags = document.createElement("span");
     tags.id = "mudra-bar-tags";
-    tags.style.cssText = "display:flex;align-items:center;gap:4px;flex:0 0 auto;max-width:34%;overflow:hidden;pointer-events:auto";
+    // The tags open the action area: they belong to the same group as the mark, the ratings and
+    // the plus, and sit at its left edge — `margin-left:auto` is what pushes the whole right-hand
+    // block over, so the title keeps the left of the strip no matter how many tags there are.
+    tags.style.cssText = "display:flex;align-items:center;gap:4px;flex:0 0 auto;max-width:30%;overflow:hidden;pointer-events:auto;margin-left:auto";
     const title = document.createElement("span");
     title.id = "mudra-bar-title";
     title.style.cssText = "flex:0 1 auto;min-width:0;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:auto";
@@ -381,11 +384,11 @@ const MudraBar = {
     msg.style.cssText = "flex:1 1 auto;min-width:0;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:0.9";
     const left = document.createElement("span");
     left.id = "mudra-bar-left";
-    left.style.cssText = "display:flex;align-items:center;gap:9px;flex:0 0 auto;pointer-events:auto;margin-left:auto";
+    left.style.cssText = "display:flex;align-items:center;gap:9px;flex:0 0 auto;pointer-events:auto";
     const scroll = document.createElement("span");
     scroll.id = "mudra-bar-scroll";
     scroll.style.cssText = "flex:0 0 auto;min-width:3.2em;text-align:right;opacity:0.8";
-    bar.append(tags, title, msg, left, scroll);
+    bar.append(title, msg, tags, left, scroll);
     root.appendChild(bar);
     this.el = root;
     this.bar = bar;
