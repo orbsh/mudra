@@ -171,7 +171,13 @@ impl WsLink {
     fn schedule_reconnect(self: &Rc<Self>) {
         // 800ms backoff, mirroring the retired JS client
         let weak = Rc::downgrade(self);
-        let cb = Closure::<dyn Fn()>::new(move || {
+        // The callback must outlive this function: a plain `Closure` is dropped
+        // when it returns, and the timer would then invoke a closure that no
+        // longer exists — the first close killed the reconnect chain for good,
+        // and the panel went on answering nothing (a verb queued behind the dead
+        // socket waits for a `open` that never comes). One shot, so the closure
+        // frees itself after it fires instead of leaking per reconnect.
+        let cb = Closure::<dyn FnMut()>::once_into_js(move || {
             if let Some(s) = weak.upgrade() {
                 s.open();
             }
@@ -180,12 +186,10 @@ impl WsLink {
         // a window; the reconnect timer has nowhere else to be armed.
         #[allow(clippy::expect_used)]
         let win = web_sys::window().expect("no window");
-        if win
-            .set_timeout_with_callback_and_timeout_and_arguments_0(cb.as_ref().unchecked_ref(), 800)
-            .is_err()
-        {
-            cb.forget(); // timer never armed: do not drop a leaked JS reference
-        }
+        let _ = win.set_timeout_with_callback_and_timeout_and_arguments_0(
+            cb.unchecked_ref::<js_sys::Function>(),
+            800,
+        );
     }
 
     /// Decode one frame and fan it out. Epochs only move forward: a frame the
