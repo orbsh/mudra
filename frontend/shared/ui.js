@@ -401,13 +401,13 @@
     const css = `
 .mudra-ui { display: contents; }
 .mudra-ui .tags-pill { display: inline-flex; align-items: center; gap: 1px; flex: 0 1 auto;
-  min-width: 0; height: 18px; box-sizing: border-box; padding: 1px;
+  min-width: 0; height: 16px; box-sizing: border-box; padding: 1px;
   border: 1px solid color-mix(in oklab, currentColor 26%, transparent); border-radius: 9px; }
 .mudra-ui .tags-list { display: inline-flex; align-items: center; gap: 1px; min-width: 0; overflow: hidden; }
 .mudra-ui .capsule { position: relative; display: inline-flex; align-items: stretch; flex: 0 0 auto;
-  height: 14px; font-size: 10.5px; line-height: 1; color: inherit;
+  height: 13px; font-size: 10px; line-height: 1; color: inherit;
   background: color-mix(in oklab, currentColor 12%, transparent);
-  border: none; border-radius: 7px; overflow: hidden; }
+  border: none; border-radius: 6px; overflow: hidden; }
 .mudra-ui .capsule > .seg { display: flex; align-items: center; height: auto; padding: 0 6px; white-space: nowrap; }
 .mudra-ui .capsule > .seg.leaf { background: color-mix(in oklab, currentColor 8%, transparent); }
 .mudra-ui .capsule > .cp-x { position: absolute; left: 0; top: 50%; transform: translateY(-50%);
@@ -415,12 +415,12 @@
   border-radius: 50%; background: color-mix(in oklab, currentColor 22%, transparent);
   opacity: 0; font-size: 8px; line-height: 1; cursor: pointer; }
 .mudra-ui .capsule:hover > .cp-x, .mudra-ui .capsule:focus-within > .cp-x { opacity: 1; }
-.mudra-ui .b-add { width: 14px; height: 14px; flex: 0 0 auto; padding: 0; margin: 0;
+.mudra-ui .b-add { width: 13px; height: 13px; flex: 0 0 auto; padding: 0; margin: 0;
   display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
   color: inherit; background: none; border-radius: 50%;
   border: 1px solid color-mix(in oklab, currentColor 30%, transparent); }
 .mudra-ui .b-add:hover { background: color-mix(in oklab, currentColor 12%, transparent); }
-.mudra-ui .b-add svg { width: 8px; height: 8px; display: block; }
+.mudra-ui .b-add svg { width: 7px; height: 7px; display: block; }
 .mudra-ui .fuse { display: inline-flex; position: relative; }
 .mudra-ui .rk.hidden { visibility: hidden; }
 .mudra-ui .rk { position: relative; display: inline-flex; align-items: center; justify-content: center;
