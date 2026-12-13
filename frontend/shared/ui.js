@@ -133,7 +133,7 @@
       setOpen(false);
     };
     const chip = () => {
-      const c = el("span", { class: props.chipClass + " " + (props.axisClass || ""), "data-hint": chipTitle }, head());
+      const c = el("span", { class: "thr " + (props.axisClass || ""), "data-hint": chipTitle }, head());
       c.addEventListener("click", (e) => { e.stopPropagation(); toggle(); });
       return c;
     };
@@ -157,7 +157,9 @@
     // same thing for the same reason (its tree scrolls and clips).
     const card = el("span", { class: "fuse-card" }, chipHead, list);
     const host = el("div", { class: "mudra-ui" });
-    host.style.cssText = "position:fixed;z-index:2147483647;display:none";
+    // the layer is a child of <body>, not of `.fuse`, so the tint does not inherit into it: the
+    // head and the lit picks would lose their colour the moment the card left the strip
+    host.style.cssText = "position:fixed;z-index:2147483647;display:none;--tint:" + (props.tint || "currentColor");
     host.appendChild(card);
     let closeT = 0;
     const cancel = () => { if (closeT) { clearTimeout(closeT); closeT = 0; } };
@@ -187,7 +189,7 @@
 
     createEffect(() => {
       const lit = hover() != null ? hover() : cur();
-      const base = props.chipClass + " " + (props.axisClass || "");
+      const base = "thr " + (props.axisClass || "");
       chipHold.className = base + (cur() > 0 ? " on" : "");
       chipHead.className = base + (has() ? " on" : "");
       card.className = "fuse-card";
@@ -250,6 +252,9 @@
   // and a filled one shows two around the mark. Copied from styles.css, not invented.
   const TagPill = (props) => {
     const s = () => props.state() || {};
+    // the mount root carries the scope class: `.mudra-ui` is display:contents there, so the pill
+    // inside stays a flex box while every rule keyed on `.mudra-ui` still reaches it
+    const scope = el("span", { class: "mudra-ui", style: "display:contents" });
     const pill = el("span", { class: "tags-pill" });
     const list = el("span", { class: "tags-list" });
     const add = el("button", { class: "b-add", "data-hint": props.title || "add a tag" },
@@ -262,6 +267,7 @@
     createEffect(() => {
       const st = props.state();
       pill.style.display = st ? "inline-flex" : "none";
+      scope.style.display = st ? "contents" : "none";
       clear(list);
       if (!st) return;
       const ids = st.tagIds || [];
@@ -270,7 +276,8 @@
         onRemove: ids[i] != null ? () => props.onTags(ids.filter((_, k) => k !== i)) : null,
       })));
     });
-    return pill;
+    scope.appendChild(pill);
+    return scope;
   };
 
   const Controls = (props) => {
@@ -279,13 +286,13 @@
     root.append(
       Mark({ read: () => s().read, pinned: () => s().pinned, onNext: () => props.onNext() }),
       RankFuse({
-        kind: "imp", label: "importance", chipClass: "rk", axisClass: "imp",
+        kind: "imp", label: "importance", axisClass: "imp",
         tint: "oklch(0.78 0.14 75)", place: "up",
         value: () => s().importance || 0,
         onSet: (v) => props.onRank("importance", v),
       }),
       RankFuse({
-        kind: "urg", label: "urgency", chipClass: "rk", axisClass: "urg",
+        kind: "urg", label: "urgency", axisClass: "urg",
         tint: "oklch(0.63 0.19 28.7)", place: "up",
         value: () => s().urgency || 0,
         onSet: (v) => props.onRank("urgency", v),
@@ -400,61 +407,92 @@
     styled = true;
     const css = `
 .mudra-ui { display: contents; }
+/* The roles, named as the console names them, painted with the strip's palette. Geometry is copied
+   from crates/mudra-panel/styles.css; only the colours differ, because the console is paper and this
+   is a translucent strip over someone else's page. */
+.mudra-ui { display: contents;
+  --m-line: color-mix(in oklab, currentColor 26%, transparent);
+  --m-chip: color-mix(in oklab, currentColor 13%, transparent);
+  --m-muted: color-mix(in oklab, currentColor 58%, transparent);
+  --m-bg: var(--mudra-cmd-bg, oklch(0.22 0.01 60));
+  --m-sel: oklch(0.72 0.11 215.8);
+  --m-on: oklch(0.78 0.14 75);
+  --m-red: oklch(0.65 0.19 28);
+  --m-green: oklch(0.75 0.13 140); }
+
+/* ---- the tag pill: `.tags` in styles.css, 18px there, 16 here (the strip's own row) -------------- */
 .mudra-ui .tags-pill { display: inline-flex; align-items: center; gap: 1px; flex: 0 1 auto;
   min-width: 0; height: 16px; box-sizing: border-box; padding: 1px;
-  border: 1px solid color-mix(in oklab, currentColor 26%, transparent); border-radius: 9px; }
+  border: 1px solid var(--m-line); border-radius: 8px; }
 .mudra-ui .tags-list { display: inline-flex; align-items: center; gap: 1px; min-width: 0; overflow: hidden; }
+
+/* ---- capsule: `.tags .capsule` — no frame of its own, the pill is the frame ----------------------- */
 .mudra-ui .capsule { position: relative; display: inline-flex; align-items: stretch; flex: 0 0 auto;
-  height: 13px; font-size: 10px; line-height: 1; color: inherit;
-  background: color-mix(in oklab, currentColor 12%, transparent);
-  border: none; border-radius: 6px; overflow: hidden; }
-.mudra-ui .capsule > .seg { display: flex; align-items: center; height: auto; padding: 0 6px; white-space: nowrap; }
-.mudra-ui .capsule > .seg.leaf { background: color-mix(in oklab, currentColor 8%, transparent); }
-.mudra-ui .capsule > .cp-x { position: absolute; left: 0; top: 50%; transform: translateY(-50%);
-  width: 11px; height: 11px; display: flex; align-items: center; justify-content: center;
-  border-radius: 50%; background: color-mix(in oklab, currentColor 22%, transparent);
-  opacity: 0; font-size: 8px; line-height: 1; cursor: pointer; }
+  height: 13px; font-size: 10.5px; line-height: 1; color: inherit;
+  background: var(--m-chip); border: none; border-radius: 6px; overflow: hidden; }
+.mudra-ui .capsule > .seg { display: flex; align-items: center; height: auto; padding: 0 7px; white-space: nowrap; }
+.mudra-ui .capsule > .seg.leaf { background: oklch(0.72 0.11 215.8 / 0.18); }
+/* the ✕ floats over the left edge (laid out it would leave the hole its hiding saves) */
+.mudra-ui .capsule > .cp-x { position: absolute; left: 1px; top: 50%; transform: translateY(-50%);
+  width: 12px; height: 12px; display: flex; align-items: center; justify-content: center;
+  background: var(--m-chip); border-radius: 50%; border: none; padding: 0;
+  color: var(--m-red); font-size: 9px; line-height: 1; cursor: pointer; opacity: 0; }
 .mudra-ui .capsule:hover > .cp-x, .mudra-ui .capsule:focus-within > .cp-x { opacity: 1; }
+
+/* the circled ＋ wears the capsule's edge: empty, the pill shows two frames, which is the truth */
 .mudra-ui .b-add { width: 13px; height: 13px; flex: 0 0 auto; padding: 0; margin: 0;
   display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
-  color: inherit; background: none; border-radius: 50%;
-  border: 1px solid color-mix(in oklab, currentColor 30%, transparent); }
-.mudra-ui .b-add:hover { background: color-mix(in oklab, currentColor 12%, transparent); }
-.mudra-ui .b-add svg { width: 7px; height: 7px; display: block; }
+  color: var(--m-green); background: var(--m-chip); border-radius: 50%;
+  border: 1px solid var(--m-line); }
+.mudra-ui .b-add:hover { border-color: var(--m-sel); }
+.mudra-ui .b-add svg { width: 8px; height: 8px; display: block; }
+
+/* ---- the mark: `.thr` is a framed readout, the number sits inside the glyph ----------------------- */
 .mudra-ui .fuse { display: inline-flex; position: relative; }
-.mudra-ui .rk.hidden { visibility: hidden; }
-.mudra-ui .rk { position: relative; display: inline-flex; align-items: center; justify-content: center;
-  flex: 0 0 auto; height: 13px; padding: 0 2px; cursor: pointer; border-radius: 4px;
-  border: 1px solid transparent; }
-.mudra-ui .rk .g { color: currentColor; opacity: 0.55; }
-.mudra-ui .rk.on { border-color: var(--tint); }
-.mudra-ui .rk.on .g { color: var(--tint); opacity: 1; }
+.mudra-ui .thr { display: inline-flex; align-items: center; gap: 1px; flex: 0 0 auto;
+  height: 16px; box-sizing: border-box; padding: 0 5px; cursor: pointer;
+  color: var(--m-muted); background: none;
+  border: 1px solid var(--m-line); border-radius: 5px; }
+.mudra-ui .thr:hover { color: inherit; border-color: var(--m-sel); }
+.mudra-ui .thr.on { color: var(--tint); border-color: var(--tint); background: var(--m-chip); }
+.mudra-ui .thr svg { width: 13px; height: 13px; display: block; }
+.mudra-ui .thr b { font-weight: 600; }
 .mudra-ui .g { position: relative; display: inline-flex; align-items: center; color: inherit; }
 .mudra-ui .g svg { width: 13px; height: 13px; display: block; }
+/* The number is the surface showing through the mark; the halo is the mark's own colour, so a thin
+   flame and a solid star both carry a readable digit. */
 .mudra-ui .mark-n { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-  font-size: 7.5px; font-weight: 700; line-height: 1; color: var(--mudra-bar-bg, oklch(0.2 0 0));
+  font-size: 8px; font-weight: 700; line-height: 1; color: var(--m-bg);
   text-shadow: 0 0 1px var(--tint), 0 0 2px var(--tint); pointer-events: none; }
-.mudra-ui .fuse-card { display: flex; flex-direction: column-reverse; align-items: stretch; gap: 0;
-  padding: 3px; color: inherit; border-radius: 7px;
-  background: var(--mudra-cmd-bg, oklch(0.2 0 0));
+
+/* ---- the card: `.fuse-card` — head on top, the ladder under it, its bottom edge on the chip -------- */
+.mudra-ui .fuse-card { display: flex; flex-direction: column; align-items: flex-start;
+  background: var(--m-bg); border-radius: 6px; padding: 0 0 3px; color: inherit;
   backdrop-filter: blur(var(--mudra-blur, 12px)) saturate(1.4);
   -webkit-backdrop-filter: blur(var(--mudra-blur, 12px)) saturate(1.4);
-  box-shadow: 0 0 0 1px color-mix(in oklab, currentColor 30%, transparent), 0 6px 16px oklch(0 0 0 / 0.3); }
-/* The head is the sixth box, and it is contiguous with the five: same width, no gap, same edge.
-   Its position cannot move when the card opens: the card is a fixed layer, and the chip keeps its
-   own box in the strip (the hidden class only hides it visually). */
-.mudra-ui .fuse-card > .rk { align-self: center; margin: 0; }
-.mudra-ui .fuse-list { display: flex; flex-direction: column-reverse; align-items: center; }
-.mudra-ui .fuse-pick { position: relative; background: none; border: 0; padding: 0; cursor: pointer;
-  color: currentColor; opacity: 0.3; display: flex; justify-content: center; }
+  box-shadow: 0 0 0 1px var(--m-line), 0 6px 16px oklch(0 0 0 / 0.28); }
+/* the chip in the card is the same box as the chip in the line; only the edge belongs to the card,
+   and the pointer resting on it must not light a ring inside it */
+.mudra-ui .fuse-card > .thr { border-color: transparent; border-radius: 6px 6px 0 0; }
+.mudra-ui .fuse-card > .thr:hover { border-color: transparent; color: var(--m-muted); }
+.mudra-ui .fuse-card > .thr.on { color: var(--tint); border-color: var(--tint); background: transparent; }
+.mudra-ui .fuse-list { align-self: stretch; display: flex; flex-direction: column; align-items: center;
+  padding: 1px 0 0; }
+/* no padding and no gap: the marks touch, so the lit run reads as one bar of ink */
+.mudra-ui .fuse-pick { position: relative; background: none; border: none; padding: 0; cursor: pointer;
+  color: var(--m-muted); display: flex; justify-content: center; }
 .mudra-ui .fuse-pick svg { width: 13px; height: 13px; display: block; }
-.mudra-ui .fuse-pick.lit { color: var(--tint); opacity: 1; }
-.mudra-ui .rd { background: none; border: 0; padding: 0 1px; margin: 0; cursor: pointer;
-  color: currentColor; opacity: 0.45; display: inline-flex; align-items: center; }
+.mudra-ui .fuse-pick.lit { color: var(--tint); }
+
+/* ---- read mark: `.rd` — the dot nobody has finished, then a faint check, then the pinned ring ------ */
+.mudra-ui .rd { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
+  width: 13px; height: 13px; padding: 0; margin: 0 3px 0 0; background: none; border: none;
+  cursor: pointer; color: var(--m-sel); }
 .mudra-ui .rd svg { width: 11px; height: 11px; display: block; }
-.mudra-ui .rd.done { opacity: 0.6; }
-.mudra-ui .rd.pin { color: inherit; opacity: 1; font-weight: 700; }
-.mudra-ui .rd:hover { opacity: 1; }
+.mudra-ui .rd.done { color: var(--m-line); }
+.mudra-ui .rd.pin { color: var(--m-on); }
+.mudra-ui .rd:hover { color: inherit; }
+
 .mudra-ui .menu { color: inherit; border-radius: 8px; min-width: 170px; max-height: 46vh;
   overflow: auto; padding: 2px;
   background: var(--mudra-cmd-bg, oklch(0.2 0 0));
