@@ -201,7 +201,7 @@
   const refreshBar = async () => {
     await MudraBar.render({
       ctx, mode, modeLabel, tags: pageTags, capsules: pageCapsules,
-      page: pageRow, ranks: pageRanks,
+      page: pageRow, ranks: pageRanks, role,
       title: document.title.slice(0, 60),
       url: location.host + location.pathname,
       scroll: scrollPct(),
@@ -1838,7 +1838,7 @@
     await tagRender();
   }
   async function flashBar(text) {
-    await MudraBar.render({ ctx, mode, modeLabel, tags: pageTags, capsules: pageCapsules, page: pageRow, message: text });
+    await MudraBar.render({ ctx, mode, modeLabel, tags: pageTags, capsules: pageCapsules, page: pageRow, role, message: text });
     setTimeout(refreshBar, 1500);
   }
 

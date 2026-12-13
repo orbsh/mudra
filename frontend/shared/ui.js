@@ -434,13 +434,16 @@
 .mudra-ui .mark-n { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   font-size: 7.5px; font-weight: 700; line-height: 1; color: var(--mudra-bar-bg, oklch(0.2 0 0));
   text-shadow: 0 0 1px var(--tint), 0 0 2px var(--tint); pointer-events: none; }
-.mudra-ui .fuse-card { display: flex; flex-direction: column-reverse; align-items: stretch; gap: 2px;
+.mudra-ui .fuse-card { display: flex; flex-direction: column-reverse; align-items: stretch; gap: 0;
   padding: 3px; color: inherit; border-radius: 7px;
   background: var(--mudra-cmd-bg, oklch(0.2 0 0));
   backdrop-filter: blur(var(--mudra-blur, 12px)) saturate(1.4);
   -webkit-backdrop-filter: blur(var(--mudra-blur, 12px)) saturate(1.4);
   box-shadow: 0 0 0 1px color-mix(in oklab, currentColor 30%, transparent), 0 6px 16px oklch(0 0 0 / 0.3); }
-.mudra-ui .fuse-card > .rk { align-self: center; margin: 0 6px; }
+/* The head is the sixth box, and it is contiguous with the five: same width, no gap, same edge.
+   Its position cannot move when the card opens: the card is a fixed layer, and the chip keeps its
+   own box in the strip (the hidden class only hides it visually). */
+.mudra-ui .fuse-card > .rk { align-self: center; margin: 0; }
 .mudra-ui .fuse-list { display: flex; flex-direction: column-reverse; align-items: center; }
 .mudra-ui .fuse-pick { position: relative; background: none; border: 0; padding: 0; cursor: pointer;
   color: currentColor; opacity: 0.3; display: flex; justify-content: center; }

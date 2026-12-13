@@ -411,6 +411,24 @@ const MudraBar = {
       this._hint = "";
       this._paintMessage();
     });
+    // The browser's status bubble is drawn by the browser and cannot be switched off; what it says
+    // can be said here instead. A link's target, and our own controls' hints, land in the message
+    // slot — one place, and it is inside the window rather than under the cursor.
+    const linkTarget = (e) => (e.target.closest ? e.target.closest("a[href]") : null);
+    document.addEventListener("mouseover", (e) => {
+      const a = linkTarget(e);
+      if (!a || !a.href || a.href.startsWith("javascript:")) return;
+      if (e.target.closest("[data-hint]")) return;
+      if (a.href === this._link) return;
+      this._link = a.href;
+      this._paintMessage();
+    });
+    document.addEventListener("mouseout", (e) => {
+      if (!linkTarget(e)) return;
+      if (!this._link) return;
+      this._link = "";
+      this._paintMessage();
+    });
     this._build();
     this._paint();
     return this;
@@ -646,11 +664,16 @@ const MudraBar = {
     this.title.style.maxWidth = on ? "40%" : "60%";
     if (on) this._paintControls(page, d);
     else if (this.ui) this.ui.set(null);
-    // the title is the page's, the link is the fallback (the console's own rule: a page
-    // without a title is named by where it is), and hovering the title reads out the address
-    this.title.textContent = d.title || d.url || "";
-    this.title.dataset.hint = d.title && d.url ? d.url : "";
-    this.scroll.textContent = d.scroll != null ? d.scroll : "";
+    // The console is a surface, not a page: it has no address worth reading out, so it carries
+    // the hint (native tooltips are off here too) and the position, nothing else. A page keeps
+    // its title, and its link when it has none.
+    const isConsole = d.role === "console";
+    this.title.textContent = isConsole ? "" : d.title || d.url || "";
+    this.title.dataset.hint = isConsole ? "" : d.title && d.url ? d.url : "";
+    this.title.style.display = isConsole ? "none" : "";
+    // "all" is the daemon-side word for "nothing scrolls": it is not a position, and a corner
+    // that says "all" reads as a bug (the console's tree scrolls, its document does not)
+    this.scroll.textContent = d.scroll == null || d.scroll === "all" ? "" : d.scroll;
     this._paintMessage();
   },
 
@@ -659,7 +682,10 @@ const MudraBar = {
   _paintMessage() {
     if (!this.msg) return;
     const m = this._state.message;
-    this.msg.textContent = m != null ? m : (this._hint || "");
+    this.msg.textContent = m != null ? m : (this._hint || this._link || "");
+    // the strip centres the hint (it has a title and controls to sit between); the corner chip
+    // has neither, so the hint runs up against the position instead of floating in the middle
+    this.msg.style.textAlign = this._state.role === "console" ? "right" : "center";
   },
 
   // One write into the Solid app per change. The signature keeps a scroll tick
