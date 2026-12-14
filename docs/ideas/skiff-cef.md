@@ -1,6 +1,6 @@
 # Idea: skiff — mudra's successor is one CEF process, not a browser we drive
 
-**Status**: idea, recorded 2026-12-13. A direction and a name, not a decision that has been built: no ADR, no PLAN item, no code. The reader's call is that mudra's shape cannot be patched any further ("现在这个破破烂烂的就补不好了"), and the plan below is the shape the next thing should have.
+**Status**: idea, recorded 2026-12-13; **became a project 2026-12-14** — `~/world/skiff` holds the accepted design (`README.md`, `PLAN.md`, `docs/ADR-0001-own-the-renderer.md`, `docs/ADR-0002-one-process.md`, `docs/ADR-0003-window-modes.md`, `docs/MIGRATION.md`). This file stays as the record of why mudra is not patched further; the live documents are there. The reader's call is that mudra's shape cannot be patched any further ("现在这个破破烂烂的就补不好了"), and the plan below is the shape the next thing should have.
 
 ## 1. Why mudra cannot be repaired this time
 
